@@ -250,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     # the command line contradicting itself is an error here: an --ignore of
     # a rule the config selects just mutes it, as in ruff.
     if overlap := _config.contradictions(cli_select, cli_ignore):
-        print(f"error: select and ignore both cover: {', '.join(overlap)}", file=sys.stderr)
+        print(f"error: --select and --ignore both cover: {', '.join(overlap)}", file=sys.stderr)
         return 2
 
     if args.verbose:

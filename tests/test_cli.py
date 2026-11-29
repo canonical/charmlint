@@ -63,12 +63,41 @@ class TestCLI:
         data = json.loads(capsys.readouterr().out)
         assert [d for d in data["diagnostics"] if d["rule_id"] == "METADATA-001"]
 
+    def test_select_wider_than_config_select(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
+        (tmp_charm / "pyproject.toml").write_text('[tool.charmlint]\nselect = ["METADATA-001"]\n')
+        main([str(tmp_charm), "--format", "json", "--select", "METADATA"])
+        rule_ids = {d["rule_id"] for d in json.loads(capsys.readouterr().out)["diagnostics"]}
+        assert {"METADATA-001", "METADATA-002"} <= rule_ids
+
+    def test_select_narrower_than_config_select(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
+        (tmp_charm / "pyproject.toml").write_text('[tool.charmlint]\nselect = ["METADATA"]\n')
+        main([str(tmp_charm), "--format", "json", "--select", "METADATA-002"])
+        rule_ids = {d["rule_id"] for d in json.loads(capsys.readouterr().out)["diagnostics"]}
+        assert rule_ids == {"METADATA-002"}
+
+    def test_select_overrides_config_select_and_ignore(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
+        (tmp_charm / "pyproject.toml").write_text(
+            '[tool.charmlint]\nselect = ["METADATA-001"]\nignore = ["METADATA-002"]\n'
+        )
+        main([str(tmp_charm), "--format", "json", "--select", "METADATA-002"])
+        rule_ids = {d["rule_id"] for d in json.loads(capsys.readouterr().out)["diagnostics"]}
+        assert rule_ids == {"METADATA-002"}
+
     def test_select_and_ignore_contradict_on_command_line(
         self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
     ):
         exit_code = main([str(tmp_charm), "--select", "METADATA-001", "--ignore", "METADATA-001"])
         assert exit_code == 2
-        assert "select and ignore both cover: METADATA-001" in capsys.readouterr().err
+        assert "--select and --ignore both cover: METADATA-001" in capsys.readouterr().err
 
     def test_ignore_beats_a_category_select(
         self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
