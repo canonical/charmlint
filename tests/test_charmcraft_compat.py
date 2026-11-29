@@ -1532,6 +1532,11 @@ class TestRedeclaredExtensionRelation:
             tmp_charm, "requires:\n  database:\n    interface: postgresql_client\n"
         )
 
+    def test_metadata_yaml_declaration_is_clean(self, tmp_charm: pathlib.Path):
+        """charmcraft only checks charmcraft.yaml for overlap; metadata.yaml packs fine."""
+        (tmp_charm / "metadata.yaml").write_text("requires:\n  ingress:\n    interface: ingress\n")
+        assert not self._lint(tmp_charm, "")
+
     def test_noqa_suppresses(self, tmp_charm: pathlib.Path):
         assert not self._lint(
             tmp_charm, "requires:\n  ingress:  # noqa: CHARMCRAFT-013\n    interface: other\n"

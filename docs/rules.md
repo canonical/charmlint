@@ -333,8 +333,10 @@ The `*-framework` extensions declare `ingress` and `logging` in
 `provides`. charmcraft refuses to pack a `charmcraft.yaml` that
 declares any of them again, whatever the value, because the
 extension's `requires` and `provides` may not overlap the charm's.
-Reporting it here names the problem before a pack rather than partway
-through one.
+A declaration in a separate `metadata.yaml` is not part of that
+check — charmcraft packs it, and the charm's own entry is the one that
+ships — so only `charmcraft.yaml` is reported. Reporting it here
+names the problem before a pack rather than partway through one.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/extensions/>
 
