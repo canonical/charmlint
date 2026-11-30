@@ -458,6 +458,20 @@ class TestOpsPinningRules:
         report = lint(tmp_charm)
         assert [d for d in report if d.rule_id == "SUPPLYCHAIN-006"]
 
+    @pytest.mark.parametrize("part", ["uv", "poetry"])
+    @pytest.mark.parametrize("plugin", [None, ""])
+    def test_part_named_for_a_lockfile_plugin_uses_it(
+        self, tmp_charm: pathlib.Path, part: str, plugin: str | None
+    ):
+        # craft-parts uses the part name as the plugin when ``plugin`` is
+        # empty, so a bare ``uv:`` part resolves from the lock file and the
+        # stray requirements.txt isn't where ops is declared.
+        spec = {} if plugin is None else {"plugin": plugin}
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "parts": {part: spec}})
+        (tmp_charm / "requirements.txt").write_text("ops==3.7.1\n")
+        report = lint(tmp_charm)
+        assert not [d for d in report if d.rule_id in {"SUPPLYCHAIN-005", "SUPPLYCHAIN-006"}]
+
     def test_non_dependency_plugin_checks_requirements_txt(self, tmp_charm: pathlib.Path):
         # nil and dump put files in the payload without resolving
         # anything, so they say nothing about where ops is declared and
@@ -544,6 +558,24 @@ class TestOpsPinningRules:
         assert len(unpinned) == 1
         assert unpinned[0].path == "requirements.txt"
         assert not [d for d in report if d.rule_id == "SUPPLYCHAIN-006"]
+
+    @pytest.mark.parametrize("plugin", [None, ""])
+    def test_part_named_python_reads_declared_requirements_files(
+        self, tmp_charm: pathlib.Path, plugin: str | None
+    ):
+        # A bare ``python:`` part builds with the python plugin, so its
+        # python-requirements are what get read, not requirements.txt.
+        spec: dict[str, object] = {"python-requirements": ["deps/runtime.txt"]}
+        if plugin is not None:
+            spec["plugin"] = plugin
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "parts": {"python": spec}})
+        (tmp_charm / "deps").mkdir()
+        (tmp_charm / "deps" / "runtime.txt").write_text("ops==3.7.1\n")
+        (tmp_charm / "requirements.txt").write_text("ops>=2.23,<4\n")
+        report = lint(tmp_charm)
+        pinned = [d for d in report if d.rule_id == "SUPPLYCHAIN-006"]
+        assert len(pinned) == 1
+        assert pinned[0].path == "deps/runtime.txt"
 
     def test_python_plugin_without_declaration_falls_back(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(
