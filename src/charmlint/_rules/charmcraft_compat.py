@@ -6,7 +6,7 @@ import pathlib
 import re
 from collections.abc import Iterator
 
-from .. import _ast
+from .. import _ast, _yaml
 from .. import _models as models
 from ._base import Rule
 
@@ -30,7 +30,7 @@ class DeprecatedSeries(Rule):
     name = "deprecated-series"
     description = "Deprecated 'series' attribute in metadata"
     default_severity = models.Severity.WARNING
-    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-platforms"
+    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/platforms/"
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         series = context.metadata.get("series")
@@ -578,7 +578,57 @@ class ContainerRunsAsRoot(Rule):
         return None
 
 
-# --- Helpers ---------------------------------------------------------------
+class RedeclaredExtensionRelation(Rule):
+    """Flag a 12-factor charm that re-declares a relation its extension provides.
+
+    The ``*-framework`` extensions declare ``ingress`` and ``logging`` in
+    ``requires``, and ``metrics-endpoint`` and ``grafana-dashboard`` in
+    ``provides``. charmcraft refuses to pack a ``charmcraft.yaml`` that
+    declares any of them again, whatever the value, because the
+    extension's ``requires`` and ``provides`` may not overlap the charm's.
+    A declaration in a separate ``metadata.yaml`` is not part of that
+    check — charmcraft packs it, and the charm's own entry is the one that
+    ships — so only ``charmcraft.yaml`` is reported. Reporting it here
+    names the problem before a pack rather than partway through one.
+    """
+
+    category = "CHARMCRAFT"
+    number = 13
+    name = "redeclared-extension-relation"
+    description = "12-factor charm re-declares a relation its extension already provides"
+    default_severity = models.Severity.ERROR
+    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/extensions/"
+
+    def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        extension = next(
+            (
+                element.value
+                for element in context.metadata.get("extensions").elements or ()
+                if isinstance(element.value, str) and element.value in _FRAMEWORK_EXTENSIONS
+            ),
+            None,
+        )
+        if extension is None:
+            return []
+        diagnostics: list[models.Diagnostic] = []
+        for section, names in _EXTENSION_RELATIONS.items():
+            declared = context.metadata.get(section)
+            for name in sorted(names):
+                relation = declared.get(name)
+                if not relation.present or relation.source != "charmcraft.yaml":
+                    continue
+                diagnostics.append(
+                    self.diagnostic(
+                        f"{section}.{name} is already declared by the {extension} "
+                        'extension, so charmcraft pack will fail with "overlapping keys '
+                        f"{{'{name}'}} in {section} of charmcraft.yaml which conflict with "
+                        f'the {extension} extension"',
+                        path=relation.source,
+                        line=relation.line,
+                        fix_hint=f"Remove '{name}' from '{section}'",
+                    )
+                )
+        return diagnostics
 
 
 class LegacyBases(Rule):
@@ -598,7 +648,7 @@ class LegacyBases(Rule):
     name = "legacy-bases"
     description = "Legacy 'bases' block instead of 'base' and 'platforms'"
     default_severity = models.Severity.INFO
-    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-platforms"
+    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/platforms/"
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         bases = context.metadata.get("bases")
@@ -632,6 +682,66 @@ class LegacyBases(Rule):
         ]
 
 
+class OverrideBuildSkipsDefault(Rule):
+    """Flag an ``override-build`` that never runs the plugin's own build.
+
+    An ``override-build`` script replaces the part's build step entirely
+    unless it calls ``craftctl default``. For the ``charm``, ``python``,
+    ``uv`` and ``poetry`` plugins the default step is what installs the
+    charm code, its dependencies and ``dispatch`` into the part. Without
+    it, ``charmcraft pack`` still succeeds, but the charm holds only its
+    metadata, so Juju has nothing to run for any hook.
+
+    A script that uses ``snapcraftctl`` is left alone: there is no
+    ``snapcraftctl`` in Charmcraft, so the build fails on that before the
+    missing default matters. A deliberate reimplementation of the build,
+    such as the legacy way of building a reactive charm with the ``charm``
+    plugin as a shell around ``charm build``, should be suppressed with a
+    ``noqa`` on the ``override-build`` line.
+    """
+
+    category = "CHARMCRAFT"
+    number = 10
+    name = "override-build-skips-default"
+    description = "override-build never runs 'craftctl default' for a Python plugin"
+    default_severity = models.Severity.WARNING
+    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/common/craft-parts/reference/part_properties/#override-build"
+
+    def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        parts = context.metadata.get("parts")
+        if parts.source != "charmcraft.yaml":
+            return []
+        diagnostics: list[models.Diagnostic] = []
+        for part_name, part in parts.items():
+            plugin = _yaml.part_plugin(part_name, part)
+            if plugin not in _PYTHON_PLUGINS:
+                continue
+            override = part.get("override-build")
+            if not isinstance(override.value, str):
+                continue
+            if _runs_default(override.value) or _SNAPCRAFTCTL.search(
+                _strip_shell_comments(override.value)
+            ):
+                continue
+            # An unquoted ``on:`` key is the boolean ``True`` under YAML 1.1.
+            described = f"the '{part_name}' part" if isinstance(part_name, str) else "a part"
+            diagnostics.append(
+                self.diagnostic(
+                    f"override-build for {described} never runs "
+                    f"'craftctl default', so the {plugin} plugin's build step is "
+                    f"skipped and the charm and its dependencies are not installed",
+                    path=override.source,
+                    line=override.line,
+                    fix_hint="Call 'craftctl default' in override-build, before or after "
+                    "the extra commands",
+                )
+            )
+        return diagnostics
+
+
+# --- Helpers ---------------------------------------------------------------
+
+
 def _entrypoint(context: models.CharmContext) -> str:
     """Return the charm-relative path of the entrypoint charmcraft will use.
 
@@ -645,6 +755,22 @@ def _entrypoint(context: models.CharmContext) -> str:
         configured = "src/charm.py"
     return pathlib.PurePosixPath(configured).as_posix()
 
+
+_FRAMEWORK_EXTENSIONS: frozenset[str] = frozenset({
+    "flask-framework",
+    "django-framework",
+    "fastapi-framework",
+    "go-framework",
+    "expressjs-framework",
+    "spring-boot-framework",
+})
+
+# The relations the framework extensions declare (charmcraft's
+# ``extensions/app.py``). Update this when the extensions change.
+_EXTENSION_RELATIONS: dict[str, frozenset[str]] = {
+    "requires": frozenset({"ingress", "logging"}),
+    "provides": frozenset({"metrics-endpoint", "grafana-dashboard"}),
+}
 
 _VALID_CHARM_USERS: frozenset[str] = frozenset({"root", "sudoer", "non-root"})
 
@@ -896,3 +1022,34 @@ def _edit_distance(a: str, b: str, threshold: int) -> int:
             curr[j + 1] = min(prev[j + 1] + 1, curr[j] + 1, prev[j] + cost)
         prev = curr
     return prev[len(b)]
+
+
+# The plugins whose default build step installs the charm and its Python
+# dependencies into the part. ``nil`` and ``dump`` have little or nothing to
+# skip, ``reactive`` builds a reactive charm without a Python build step to
+# skip, and the other plugins aren't how a charm gets built.
+_PYTHON_PLUGINS: frozenset[str] = frozenset({"charm", "python", "uv", "poetry"})
+
+# ``(?:\s|\\)+`` spans a backslash line continuation as well as spaces.
+_CRAFTCTL_DEFAULT = re.compile(r"\bcraftctl(?:\s|\\)+default\b")
+_SNAPCRAFTCTL = re.compile(r"\bsnapcraftctl\b")
+
+
+def _runs_default(script: str) -> bool:
+    """Report whether *script* calls ``craftctl default`` outside a comment."""
+    return _CRAFTCTL_DEFAULT.search(_strip_shell_comments(script)) is not None
+
+
+def _strip_shell_comments(script: str) -> str:
+    """Return *script* with its shell comments removed.
+
+    A ``#`` starts a comment at the start of a word, so one at the start
+    of a line or after whitespace is cut along with the rest of the line,
+    while one inside a word (``$#``, a URL fragment) is kept. Quoting is
+    not tracked, so a quoted ``" #"`` is cut too, along with any
+    ``craftctl default`` later on the same line. That is the expensive
+    direction for this rule, which then warns about a build that works,
+    but it is rare, and tracking quotes is what it costs to also catch a
+    trailing ``# craftctl default runs later``.
+    """
+    return "\n".join(re.sub(r"(^|\s)#.*", "", line) for line in script.splitlines())
