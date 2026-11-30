@@ -73,6 +73,15 @@ class TestNoAssumesJujuVersion:
         write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": [{"juju": ">=3.6"}]})
         assert not _hits(tmp_charm)
 
+    @pytest.mark.parametrize(
+        "expression", ["juju > 3.6", "juju == 3.6", "juju = 3.6", "JUJU >= 3.6"]
+    )
+    def test_expression_juju_rejects_flagged(self, tmp_charm: pathlib.Path, expression: str):
+        # Juju's assumes parser only accepts a lowercase feature name with
+        # `>=` or `<`, so none of these sets a minimum version.
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": [expression]})
+        assert len(_hits(tmp_charm)) == 1
+
     def test_operator_without_version_flagged(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju >="]})
         assert len(_hits(tmp_charm)) == 1

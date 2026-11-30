@@ -19,26 +19,13 @@ from ._base import Rule
 _GROUP_KEYS = ("any-of", "all-of")
 
 
-# A Juju version expression: the feature name, a comparison operator,
-# and a version. Juju's own parser allows no spaces around the operator
-# as readily as one or more, so `juju>=3.6` is as much a constraint as
-# `juju >= 3.6`.
-_JUJU_EXPRESSION = re.compile(
-    r"juju\s*(?P<op>>=|<=|==|>|<|=)?\s*(?P<version>\S.*)?", re.IGNORECASE
-)
-_VERSION_EXPRESSION = re.compile(r"(?P<op>>=|<=|==|>|<|=)?\s*(?P<version>\S.*)?")
-
-# Only these operators put a floor under the Juju version. `juju < 4`
-# caps it, which says nothing about how old a controller may be.
-_MINIMUM_OPERATORS = frozenset((">=", ">"))
-
-
-def _is_minimum(match: re.Match[str] | None) -> bool:
-    return (
-        match is not None
-        and match.group("op") in _MINIMUM_OPERATORS
-        and match.group("version") is not None
-    )
+# A minimum Juju version, as Juju's assumes parser reads it: the
+# lowercase feature name, then `>=` and a version, with or without
+# spaces around the operator. The only other operator Juju accepts is
+# `<`, and `juju < 4` caps the version, which says nothing about how
+# old a controller may be.
+_JUJU_MINIMUM = re.compile(r"juju\s*>=\s*\S+")
+_MINIMUM_VERSION = re.compile(r">=\s*\S+")
 
 
 def _is_juju_entry(entry: models.Yaml) -> bool:
@@ -52,13 +39,13 @@ def _is_juju_entry(entry: models.Yaml) -> bool:
     """
     value = entry.value
     if isinstance(value, str):
-        return _is_minimum(_JUJU_EXPRESSION.fullmatch(value.strip()))
+        return _JUJU_MINIMUM.fullmatch(value.strip()) is not None
     if isinstance(value, dict):
         return any(
             isinstance(key, str)
             and key.strip().lower() == "juju"
             and isinstance(val, str)
-            and _is_minimum(_VERSION_EXPRESSION.fullmatch(val.strip()))
+            and _MINIMUM_VERSION.fullmatch(val.strip()) is not None
             for key, val in value.items()
         )
     return False
