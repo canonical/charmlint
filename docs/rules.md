@@ -36,6 +36,7 @@ config file overrides it per rule.
 | [CHARMCRAFT-008](#charmcraft-008-charm-user) | `charm-user` | Warning | Kubernetes charm runs its hooks as root, or declares an invalid 'charm-user' |
 | [CHARMCRAFT-009](#charmcraft-009-container-runs-as-root) | `container-runs-as-root` | Warning | Workload container runs as root, has mismatched uid/gid, or uses a nonstandard identity |
 | [CHARMCRAFT-010](#charmcraft-010-override-build-skips-default) | `override-build-skips-default` | Warning | override-build never runs 'craftctl default' for a Python plugin |
+| [CHARMCRAFT-013](#charmcraft-013-redeclared-extension-relation) | `redeclared-extension-relation` | Error | 12-factor charm re-declares a relation its extension already provides |
 | [CONFIG-001](#config-001-config-missing-type) | `config-missing-type` | Warning | Config option is missing a type |
 | [CONFIG-002](#config-002-config-missing-default) | `config-missing-default` | Info | Config option is missing a default value |
 | [CONFIG-003](#config-003-config-missing-description) | `config-missing-description` | Warning | Config option is missing a description |
@@ -66,6 +67,7 @@ config file overrides it per rule.
 | [METADATA-010](#metadata-010-circular-website-link) | `circular-website-link` | Info | 'website' link points to the charm's own Charmhub page |
 | [PEBBLE-005](#pebble-005-pebble-env-non-string) | `pebble-env-non-string` | Info | Pebble layer environment value is not a string |
 | [PEBBLE-006](#pebble-006-pebble-check-level-alive) | `pebble-check-level-alive` | Info | Pebble check uses level 'alive', which drives the Kubernetes liveness probe |
+| [PERFORMANCE-001](#performance-001-logging-in-loop) | `logging-in-loop` | Info | Logging inside a loop over relations or units runs juju-log at least once per iteration |
 | [SECURITY-001](#security-001-secret-in-plain-config) | `secret-in-plain-config` | Error | Secret-like config option found — use Juju secrets instead |
 | [STATUS-001](#status-001-blocked-status-in-non-repeating-handler) | `blocked-status-in-non-repeating-handler` | Warning | BlockedStatus set in an install/start/stop/remove handler |
 | [STRUCTURE-001](#structure-001-no-licence) | `no-licence` | Info | No LICENSE/LICENCE file found |
@@ -153,7 +155,7 @@ Presence is the whole test: an empty `series:` is flagged like
 any other, because the key itself is the finding rather than what
 it says.
 
-Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-platforms>
+Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/platforms/>
 
 ### CHARMCRAFT-002 naming-conventions
 
@@ -250,7 +252,7 @@ accepted for bases supported before 2024-01-01, so a charm that names
 builds fine and has only migration ahead of it. Reported as a warning
 in the first case and info in the second.
 
-Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-platforms>
+Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/platforms/>
 
 ### CHARMCRAFT-008 charm-user
 
@@ -320,6 +322,24 @@ plugin as a shell around `charm build`, should be suppressed with a
 `noqa` on the `override-build` line.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/common/craft-parts/reference/part_properties/#override-build>
+
+### CHARMCRAFT-013 redeclared-extension-relation
+
+**Error** — 12-factor charm re-declares a relation its extension already provides
+
+Flag a 12-factor charm that re-declares a relation its extension provides.
+
+The `*-framework` extensions declare `ingress` and `logging` in
+`requires`, and `metrics-endpoint` and `grafana-dashboard` in
+`provides`. charmcraft refuses to pack a `charmcraft.yaml` that
+declares any of them again, whatever the value, because the
+extension's `requires` and `provides` may not overlap the charm's.
+A declaration in a separate `metadata.yaml` is not part of that
+check — charmcraft packs it, and the charm's own entry is the one that
+ships — so only `charmcraft.yaml` is reported. Reporting it here
+names the problem before a pack rather than partway through one.
+
+Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/extensions/>
 
 ## CONFIG
 
@@ -845,6 +865,14 @@ Pebble.
 
 Detect non-string literals in a Pebble layer's service `environment`.
 
+Pebble accepts non-string values (`None` becomes `""`, `True` becomes
+`"true"`), but `ops.pebble.Layer` keeps the Python value, so the layer
+never equals the plan Pebble returns and a charm that compares them
+replans on every hook. `None` is a warning rather than info: the
+variable ends up set but empty rather than absent, so a workload that
+checks whether it is set, or falls back to a default when it isn't,
+behaves differently from what the charm meant.
+
 Only constant values are flagged. A value built by `str(...)`, an
 f-string, or any other expression is left alone: the rule can't tell
 what it evaluates to, and the common cases are already strings.
@@ -875,6 +903,45 @@ workload whose author really does want Kubernetes to restart the
 container can suppress the rule on that line.
 
 Reference: <https://canonical.com/juju/docs/ops/latest/howto/manage-containers/manage-pebble-health-checks/>
+
+## PERFORMANCE
+
+Performance.
+
+### PERFORMANCE-001 logging-in-loop
+
+**Info** — Logging inside a loop over relations or units runs juju-log at least once per iteration
+
+Check for logging calls inside a loop over relations or units.
+
+Under Juju, ops sends each log record to the controller by running the
+`juju-log` hook tool, which is a subprocess. A loop that logs on every
+iteration therefore starts a process per iteration. That's cheap for a
+handful of items, but a loop over relations or units grows with the
+deployment, and a charm at the centre of a large one (an aggregator
+with hundreds of relations, say) can spend most of a hook in
+`juju-log`.
+
+The rule looks at `for` loops whose iterable names a relation or
+units (`self.model.relations[...]`, `relation.units`,
+`self._peer_relations()`, `relation_ids`, ...). Loops over other
+collections, `while` loops, and retry loops usually run a few times,
+so they aren't reported. It reports once per outermost such loop, at
+the first logging call in its body, and says how many calls there are.
+It recognises calls on a receiver named like a logger (`logger`,
+`log`, `logging`, `self._logger`, ...) using the standard level
+methods; a call on an inline `logging.getLogger(...)` isn't
+recognised. Calls in a nested function, class or lambda defined in the
+loop are not counted, because they don't necessarily run once per
+iteration, and nor are calls in an `except` handler, since logging a
+failure for one relation is the unusual path. A comprehension isn't
+treated as a loop, so one over relations isn't reported on its own, and
+the `else` clause of a loop isn't examined.
+
+Move the logging out of the loop (log a summary afterwards), or limit it
+to the exceptional case.
+
+Reference: <https://canonical.com/juju/docs/juju-cli/latest/reference/hook-command/list-of-hook-commands/juju-log/>
 
 ## SECURITY
 
