@@ -27,7 +27,7 @@ The [Ubuntu Security disclosure and embargo policy](https://ubuntu.com/security/
 contains more information about what you can expect when you contact
 us, and what we expect from you.
 
-Known vulnerabilities are published as [GitHub Security Advisories for `canonical/charmlint`](https://github.com/canonical/charmlint/security/advisories).
+Known vulnerabilities are published as [GitHub Security Advisories for `canonical/charmlint`](https://github.com/canonical/charmlint/security/advisories), and in the [charmlint release notes](https://github.com/canonical/charmlint/releases) on GitHub.
 
 ## Security model
 
