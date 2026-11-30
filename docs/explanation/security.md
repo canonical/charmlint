@@ -87,7 +87,7 @@ charmlint doesn't log. It writes no log files, sends nothing to the system journ
 
 The output of a run is its record:
 
-- Findings go to standard output, as text or, with `--format json`, as JSON.
+- Findings go to standard output, in the format that `--format` selects. See [](../reference/cli.md).
 - The summary line goes to standard output when there are findings, and to standard error when there are none. `--quiet` drops it.
 - Errors, such as an invalid path, an invalid configuration file, or an unknown rule name, go to standard error. So do the extra details that `--verbose` prints.
 - The exit code says whether the run passed. See [Exit codes](../reference/cli.md#exit-codes).
