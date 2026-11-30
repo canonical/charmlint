@@ -561,10 +561,10 @@ then fails at whichever hook first reaches the feature it assumed,
 which is a much longer walk back to the cause.
 
 The constraint counts wherever it appears — nested inside an
-`any-of` or `all-of` group as readily as at the top level — and
-in either spelling Juju accepts, the flat `juju >= 3.6` and the
-mapping `{juju: ">= 3.6"}`. A bare `juju` with no version after
-it constrains nothing and does not count.
+`any-of` or `all-of` group as readily as at the top level — but
+only in the flat `juju >= 3.6` spelling. Juju rejects the mapping
+`{juju: ">= 3.6"}`, so that does not count, and nor does a bare
+`juju` with no version after it.
 
 Only charms whose metadata lives in `charmcraft.yaml` are
 checked: one still declaring `name` in `metadata.yaml` predates

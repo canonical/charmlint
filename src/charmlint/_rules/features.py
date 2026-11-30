@@ -19,25 +19,19 @@ _GROUP_KEYS = ("any-of", "all-of")
 
 
 def _is_juju_entry(entry: models.Yaml) -> bool:
-    """Report whether *entry* is a `juju` feature expression.
+    """Report whether *entry* is a `juju` version constraint.
 
-    Both structures mean the same thing to Juju: the flat string form
-    (``juju >= 3.6``) and the mapping form (``{juju: ">= 3.6"}``). In
-    either form, a bare ``juju`` with nothing after it is not a version
-    constraint, so it does not count.
+    Only the flat string form (``juju >= 3.6``) counts. Juju's
+    ``assumes`` parser accepts a mapping only as an ``any-of`` or
+    ``all-of`` group, and rejects ``{juju: ">= 3.6"}`` as a malformed
+    composite expression, so a charm spelling it that way fails to
+    deploy rather than declaring a minimum version. A bare ``juju`` with
+    nothing after it is not a version constraint either.
     """
     value = entry.value
     if isinstance(value, str):
         head, _, rest = value.strip().partition(" ")
         return head.lower() == "juju" and bool(rest.strip())
-    if isinstance(value, dict):
-        return any(
-            isinstance(key, str)
-            and key.strip().lower() == "juju"
-            and isinstance(val, str)
-            and bool(val.strip())
-            for key, val in value.items()
-        )
     return False
 
 
@@ -67,10 +61,10 @@ class NoAssumesJujuVersion(Rule):
     which is a much longer walk back to the cause.
 
     The constraint counts wherever it appears — nested inside an
-    ``any-of`` or ``all-of`` group as readily as at the top level — and
-    in either spelling Juju accepts, the flat ``juju >= 3.6`` and the
-    mapping ``{juju: ">= 3.6"}``. A bare ``juju`` with no version after
-    it constrains nothing and does not count.
+    ``any-of`` or ``all-of`` group as readily as at the top level — but
+    only in the flat ``juju >= 3.6`` spelling. Juju rejects the mapping
+    ``{juju: ">= 3.6"}``, so that does not count, and nor does a bare
+    ``juju`` with no version after it.
 
     Only charms whose metadata lives in ``charmcraft.yaml`` are
     checked: one still declaring ``name`` in ``metadata.yaml`` predates

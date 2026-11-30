@@ -44,12 +44,21 @@ class TestNoAssumesJujuVersion:
         write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju >= 3.6"]})
         assert not _hits(tmp_charm)
 
-    def test_mapping_form_suppresses(self, tmp_charm: pathlib.Path):
+    def test_mapping_form_flagged(self, tmp_charm: pathlib.Path):
+        # Juju only accepts `any-of` / `all-of` as mapping keys, and rejects
+        # `{juju: ">= 3.6"}` as a malformed composite expression.
         write_charmcraft_yaml(
             tmp_charm,
             {"name": "x", "assumes": [{"juju": ">= 3.6"}, "k8s-api"]},
         )
-        assert not _hits(tmp_charm)
+        assert len(_hits(tmp_charm)) == 1
+
+    def test_mapping_form_in_group_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {"name": "x", "assumes": [{"any-of": [{"juju": ">= 3.6"}, "k8s-api"]}]},
+        )
+        assert len(_hits(tmp_charm)) == 1
 
     def test_upper_bound_only_suppresses(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju < 4"]})
@@ -88,8 +97,7 @@ class TestNoAssumesJujuVersion:
         assert len(_hits(tmp_charm)) == 1
 
     def test_bare_juju_mapping_without_version_flagged(self, tmp_charm: pathlib.Path):
-        # `- juju:` parses to `{"juju": None}` — the mapping-form
-        # equivalent of a bare `juju`, and just as much not a constraint.
+        # `- juju:` parses to `{"juju": None}`, which is not a constraint.
         write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": [{"juju": None}]})
         assert len(_hits(tmp_charm)) == 1
 
