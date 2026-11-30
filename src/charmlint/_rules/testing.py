@@ -16,11 +16,11 @@ class NoUnitTests(Rule):
 
     Any file pytest collects by default (``test_*.py`` or ``*_test.py``)
     under ``tests/``, ``test/`` or the reactive-charm ``unit_tests/``
-    counts, at any depth, except inside an ``integration`` or ``spread``
-    directory. So ``tests/unit/``, a flat ``tests/test_charm.py``,
-    ``tests/scenario/`` and ``tests/v0/unit/`` all count, as they do for
-    TESTING-003. Integration and Spread suites drive a real deployment,
-    so they are not unit tests.
+    counts, at any depth, except inside an ``integration``,
+    ``functional`` or ``spread`` directory. So ``tests/unit/``, a flat
+    ``tests/test_charm.py``, ``tests/scenario/`` and ``tests/v0/unit/``
+    all count, as they do for TESTING-003. Integration, functional and
+    Spread suites drive a real deployment, so they are not unit tests.
     """
 
     category = "TESTING"

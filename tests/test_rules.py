@@ -445,6 +445,8 @@ class TestTestingRules:
             "tests/integration/test_charm.py",
             "tests/v0/integration/test_lib.py",
             "tests/spread/test_charm.py",
+            "tests/functional/test_charm.py",
+            "tests/functional/tests/test_charm.py",
             "tests/conftest.py",
             "tests/helpers.py",
         ],

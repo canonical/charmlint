@@ -69,21 +69,26 @@ def _parse_python_modules(
     return modules
 
 
+# Directories whose tests run against a real deployment, not unit tests.
+_DEPLOYED_TEST_DIRS = frozenset({"integration", "functional", "spread"})
+
+
 def _check_tests(charm_dir: pathlib.Path) -> tuple[bool, bool]:
     """Return (has_unit_tests, has_integration_tests).
 
     A unit test is any regular file that pytest collects by default
     (``test_*.py`` or ``*_test.py``) under ``tests/``, ``test/`` or the
     reactive-charm ``unit_tests/``, at any depth, outside an
-    ``integration`` or ``spread`` directory. That covers ``tests/unit/``
-    and the other layouts charms use: a flat ``tests/test_*.py``,
-    ``tests/scenario/``, ``tests/v0/unit/``, and so on. It matches the
-    test tree TESTING-003 examines. Integration and Spread suites drive a
-    real deployment, so they don't count.
+    ``integration``, ``functional`` or ``spread`` directory. That covers
+    ``tests/unit/`` and the other layouts charms use: a flat
+    ``tests/test_*.py``, ``tests/scenario/``, ``tests/v0/unit/``, and so
+    on. It matches the test tree TESTING-003 examines. Integration,
+    functional and Spread suites drive a real deployment, so they don't
+    count.
     """
     unit_roots = [charm_dir / "tests", charm_dir / "test", charm_dir / "unit_tests"]
     has_unit = any(
-        not ({"integration", "spread"} & set(path.relative_to(root).parts[:-1]))
+        not (_DEPLOYED_TEST_DIRS & set(path.relative_to(root).parts[:-1]))
         for root in unit_roots
         for path in _test_files(root)
     )
