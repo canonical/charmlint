@@ -11,6 +11,7 @@ import pytest
 
 import charmlint
 from charmlint._cli import main
+from charmlint._linter import lint
 from tests.conftest import make_full_charm, write_charmcraft_yaml
 
 
@@ -51,6 +52,78 @@ class TestCLI:
         exit_code = main([str(tmp_charm), "--select", "SECURITY"])
         assert exit_code == 0
 
+    def test_select_overrides_config_ignore(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
+        (tmp_charm / "pyproject.toml").write_text('[tool.charmlint]\nignore = ["METADATA-001"]\n')
+        main([str(tmp_charm), "--format", "json"])
+        data = json.loads(capsys.readouterr().out)
+        assert not [d for d in data["diagnostics"] if d["rule_id"] == "METADATA-001"]
+        main([str(tmp_charm), "--format", "json", "--select", "METADATA-001"])
+        data = json.loads(capsys.readouterr().out)
+        assert [d for d in data["diagnostics"] if d["rule_id"] == "METADATA-001"]
+
+    def test_select_wider_than_config_select(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
+        (tmp_charm / "pyproject.toml").write_text('[tool.charmlint]\nselect = ["METADATA-001"]\n')
+        main([str(tmp_charm), "--format", "json", "--select", "METADATA"])
+        rule_ids = {d["rule_id"] for d in json.loads(capsys.readouterr().out)["diagnostics"]}
+        assert {"METADATA-001", "METADATA-002"} <= rule_ids
+
+    def test_select_narrower_than_config_select(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
+        (tmp_charm / "pyproject.toml").write_text('[tool.charmlint]\nselect = ["METADATA"]\n')
+        main([str(tmp_charm), "--format", "json", "--select", "METADATA-002"])
+        rule_ids = {d["rule_id"] for d in json.loads(capsys.readouterr().out)["diagnostics"]}
+        assert rule_ids == {"METADATA-002"}
+
+    def test_select_overrides_config_select_and_ignore(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
+        (tmp_charm / "pyproject.toml").write_text(
+            '[tool.charmlint]\nselect = ["METADATA-001"]\nignore = ["METADATA-002"]\n'
+        )
+        main([str(tmp_charm), "--format", "json", "--select", "METADATA-002"])
+        rule_ids = {d["rule_id"] for d in json.loads(capsys.readouterr().out)["diagnostics"]}
+        assert rule_ids == {"METADATA-002"}
+
+    def test_select_and_ignore_contradict_on_command_line(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        exit_code = main([str(tmp_charm), "--select", "METADATA-001", "--ignore", "METADATA-001"])
+        assert exit_code == 2
+        assert "--select and --ignore both cover: METADATA-001" in capsys.readouterr().err
+
+    def test_ignore_beats_a_category_select(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
+        argv = [str(tmp_charm), "--format", "json", "--select", "METADATA"]
+        main([*argv, "--ignore", "METADATA-001"])
+        rule_ids = {d["rule_id"] for d in json.loads(capsys.readouterr().out)["diagnostics"]}
+        assert "METADATA-001" not in rule_ids
+        assert "METADATA-002" in rule_ids
+
+    def test_ignore_mutes_a_config_select(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
+        (tmp_charm / "pyproject.toml").write_text(
+            '[tool.charmlint]\nselect = ["METADATA-001", "METADATA-002"]\n'
+        )
+        exit_code = main([str(tmp_charm), "--format", "json", "--ignore", "METADATA-001"])
+        assert exit_code != 2
+        data = json.loads(capsys.readouterr().out)
+        rule_ids = {d["rule_id"] for d in data["diagnostics"]}
+        assert "METADATA-001" not in rule_ids
+        assert "METADATA-002" in rule_ids
+
     def test_ignore_filter(self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]):
         write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
         main([str(tmp_charm), "--format", "json", "--ignore", "METADATA-001"])
@@ -69,10 +142,27 @@ class TestCLI:
 
     def test_strict_mode(self, tmp_charm: pathlib.Path):
         make_full_charm(tmp_charm)
+        # --strict only changes the exit code when there are warnings and no
+        # errors, so check the fixture still gives that before relying on it.
+        report = lint(tmp_charm)
+        assert report.error_count == 0
+        assert report.warning_count > 0
         exit_code_normal = main([str(tmp_charm)])
         assert exit_code_normal == 0
         exit_code_strict = main([str(tmp_charm), "--strict"])
-        assert exit_code_strict in (0, 2)
+        assert exit_code_strict == 1
+
+    def test_strict_mode_keeps_2_for_failing_to_run(
+        self, tmp_path: pathlib.Path, tmp_charm: pathlib.Path
+    ):
+        # --strict findings exit 1, so 2 still means charmlint couldn't run,
+        # even on a charm whose warnings would otherwise fail the run.
+        make_full_charm(tmp_charm)
+        assert main(["/nonexistent/path", "--strict"]) == 2
+        assert main([str(tmp_charm), "--strict", "--select", "NOT-A-RULE"]) == 2
+        bad_config = tmp_path / "bad.toml"
+        bad_config.write_text("this is not toml = = =\n")
+        assert main([str(tmp_charm), "--strict", "--config", str(bad_config)]) == 2
 
     def test_version(self, capsys: pytest.CaptureFixture[str]):
         with pytest.raises(SystemExit) as exc_info:
