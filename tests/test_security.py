@@ -106,6 +106,26 @@ class TestSecretInPlainConfig:
         report = lint(tmp_charm)
         assert "SECURITY-001" not in {d.rule_id for d in list(report)}
 
+    @pytest.mark.parametrize(
+        ("option", "description"),
+        [
+            ("oauth-client-secret", "Client secret: issued by the identity provider."),
+            ("registry-secret", "Kubernetes secret: ns/name."),
+        ],
+    )
+    def test_secret_colon_in_prose_flagged(
+        self, tmp_charm: pathlib.Path, option: str, description: str
+    ):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {
+                "name": "test",
+                "config": {"options": {option: {"type": "string", "description": description}}},
+            },
+        )
+        report = lint(tmp_charm)
+        assert "SECURITY-001" in {d.rule_id for d in list(report)}
+
     def test_secret_without_reference_description_flagged(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(
             tmp_charm,

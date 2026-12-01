@@ -25,8 +25,10 @@ _NON_SECRET_TYPES = frozenset({"boolean", "int", "float", "secret"})
 # An option whose description says it holds a Juju secret ID or URI is
 # already the recommended pattern: the value is a reference, not the
 # credential. That includes names that don't end in 'secret', such as
-# Kafka's 'tls-private-key' and Ranger's 'ldap-credentials'.
-_SECRET_REFERENCE_RE = re.compile(r"\bsecret[-_ ]?(?:id|uri)s?\b|\bsecret:", re.IGNORECASE)
+# Kafka's 'tls-private-key' and Ranger's 'ldap-credentials'. A Juju secret
+# URI has no space after its colon ('secret:cq1b...', 'secret://...'), so
+# prose such as "Client secret: issued by the provider" doesn't count.
+_SECRET_REFERENCE_RE = re.compile(r"\bsecret[-_ ]?(?:id|uri)s?\b|\bsecret:(?=\S)", re.IGNORECASE)
 
 # A plain-text option often points at its secret-holding replacement
 # ("Deprecated: prefer setting token-secret-id instead"). That mentions a
