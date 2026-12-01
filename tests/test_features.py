@@ -54,6 +54,11 @@ class TestNoAssumesJujuVersion:
         write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju >= 3.6", "juju < 4"]})
         assert not _hits(tmp_charm)
 
+    @pytest.mark.parametrize("version", ["3", "3.6.1", "3.6-beta1", "3.6-beta1.2", "3.6.1.4"])
+    def test_version_forms_juju_accepts_suppress(self, tmp_charm: pathlib.Path, version: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": [f"juju >= {version}"]})
+        assert not _hits(tmp_charm)
+
     def test_string_form_without_spaces_suppresses(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju>=3.6"]})
         assert not _hits(tmp_charm)
@@ -69,11 +74,20 @@ class TestNoAssumesJujuVersion:
         assert len(_hits(tmp_charm)) == 1
 
     @pytest.mark.parametrize(
-        "expression", ["juju > 3.6", "juju == 3.6", "juju = 3.6", "JUJU >= 3.6"]
+        "expression",
+        [
+            "juju > 3.6",
+            "juju == 3.6",
+            "juju = 3.6",
+            "JUJU >= 3.6",
+            "juju >= latest",
+            "juju >= 3.x",
+        ],
     )
     def test_expression_juju_rejects_flagged(self, tmp_charm: pathlib.Path, expression: str):
         # Juju's assumes parser only accepts a lowercase feature name with
-        # `>=` or `<`, so none of these sets a minimum version.
+        # `>=` or `<` and a numeric version, so none of these sets a
+        # minimum version.
         write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": [expression]})
         assert len(_hits(tmp_charm)) == 1
 

@@ -23,8 +23,11 @@ _GROUP_KEYS = ("any-of", "all-of")
 # lowercase feature name, then `>=` and a version, with or without
 # spaces around the operator. The only other operator Juju accepts is
 # `<`, and `juju < 4` caps the version, which says nothing about how
-# old a controller may be.
-_JUJU_MINIMUM = re.compile(r"juju\s*>=\s*\S+")
+# old a controller may be. The version follows Juju's own version-number
+# grammar: a major, then optionally a minor, then either a patch or a
+# `-tag` with an optional number, then optionally a build number.
+_VERSION = r"\d{1,9}(?:\.\d{1,9}(?:-[a-z]+\d{0,9}|\.\d{1,9})?(?:\.\d{1,9})?)?"
+_JUJU_MINIMUM = re.compile(rf"juju\s*>=\s*{_VERSION}")
 
 
 def _is_juju_entry(entry: models.Yaml) -> bool:
