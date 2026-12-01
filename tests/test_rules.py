@@ -13,7 +13,7 @@ import urllib.request
 
 import pytest
 
-from charmlint._linter import lint
+from charmlint._linter import build_context, lint
 from charmlint._models import Severity
 from charmlint._rules._base import get_all_rules
 from tests.conftest import make_full_charm, write_charm_source, write_charmcraft_yaml
@@ -180,6 +180,23 @@ class TestMetadataRules:
         report = list(lint(tmp_charm))
         assert [d.rule_id for d in report] == ["FATAL"]
         assert "bundle" in report[0].message
+
+    def test_metadata_rules_skip_a_bundle_context(self, tmp_charm: pathlib.Path):
+        # Discovery never hands a bundle to the rules, so build the context
+        # directly, as a caller using the rules on their own would.
+        write_charmcraft_yaml(tmp_charm, {"type": "bundle"})
+        context = build_context(tmp_charm)
+        metadata_rules = [r for r in get_all_rules().values() if r.category == "METADATA"]
+        assert metadata_rules
+        assert not [d for r in metadata_rules for d in r.check(context)]
+
+    def test_type_bundle_only_in_metadata_yaml_is_not_a_bundle(self, tmp_path: pathlib.Path):
+        # metadata.yaml has no ``type`` key, so it doesn't make a bundle,
+        # matching discovery, which only reads charmcraft.yaml.
+        (tmp_path / "metadata.yaml").write_text("type: bundle\n")
+        context = build_context(tmp_path)
+        rule = get_all_rules()["METADATA-001"]
+        assert [d.rule_id for d in rule.check(context)] == ["METADATA-001"]
 
     def test_bundle_yaml_without_type_bundle_is_linted(self, tmp_path: pathlib.Path):
         # Only ``type: bundle`` makes a bundle. A bundle.yaml beside a
