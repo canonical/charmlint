@@ -457,20 +457,27 @@ def _find_ops_dep(context: models.CharmContext) -> _OpsDependency | None:
     dependencies and groups of ``pyproject.toml``. A ``==`` pin in a
     ``unit`` group therefore no longer hides the range in
     ``requirements.txt`` that actually ships.
+
+    A named package with no specifier is only kept as a fallback. Listing
+    ``ops`` in ``charm-binary-python-packages`` is usually about getting a
+    wheel, and the plugin installs the requirements files after the named
+    packages, so a version there is the one the charm ends up with.
     """
     if context.pyproject is not None:
         dep = _find_ops_in_pyproject(context.pyproject, runtime=True)
         if dep is not None:
             return dep
 
-    dep = _find_ops_in_charm_plugin_packages(context)
-    if dep is not None:
-        return dep
+    plugin_dep = _find_ops_in_charm_plugin_packages(context)
+    if plugin_dep is not None and not plugin_dep.is_unpinned:
+        return plugin_dep
 
     dep = _find_ops_requirements(_requirements_files(context))
     if dep is not None:
         return dep
 
+    if plugin_dep is not None:
+        return plugin_dep
     if context.pyproject is not None:
         return _find_ops_in_pyproject(context.pyproject, runtime=False)
     return None

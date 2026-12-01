@@ -536,6 +536,40 @@ class TestOpsPinningRules:
         assert pinned[0].path == "charmcraft.yaml"
         assert pinned[0].line is not None
 
+    def test_bare_named_package_defers_to_requirements(self, tmp_charm: pathlib.Path):
+        # Listing ops for a wheel doesn't set its version: the plugin
+        # installs requirements.txt afterwards, so its pin is what ships.
+        write_charmcraft_yaml(
+            tmp_charm,
+            {
+                "name": "x",
+                "parts": {"charm": {"plugin": "charm", "charm-binary-python-packages": ["ops"]}},
+            },
+        )
+        (tmp_charm / "requirements.txt").write_text("ops==2.17.0\n")
+        report = lint(tmp_charm)
+        assert not [d for d in report if d.rule_id == "SUPPLYCHAIN-005"]
+        pinned = [d for d in report if d.rule_id == "SUPPLYCHAIN-006"]
+        assert [d.path for d in pinned] == ["requirements.txt"]
+
+    def test_bare_named_package_is_used_when_nothing_else_declares_ops(
+        self, tmp_charm: pathlib.Path
+    ):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {
+                "name": "x",
+                "parts": {"charm": {"plugin": "charm", "charm-binary-python-packages": ["ops"]}},
+            },
+        )
+        (tmp_charm / "pyproject.toml").write_text(
+            '[project]\nname = "x"\n\n[dependency-groups]\nunit = ["ops==2.17.0"]\n'
+        )
+        report = lint(tmp_charm)
+        unpinned = [d for d in report if d.rule_id == "SUPPLYCHAIN-005"]
+        assert [d.path for d in unpinned] == ["charmcraft.yaml"]
+        assert not [d for d in report if d.rule_id == "SUPPLYCHAIN-006"]
+
     def test_named_packages_ignored_for_other_plugins(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(
             tmp_charm,
