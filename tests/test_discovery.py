@@ -60,6 +60,13 @@ class TestIsBundleDir:
         (tmp_path / "charmcraft.yaml").write_text("type: [bundle\n")
         assert not is_bundle_dir(tmp_path)
 
+    def test_broken_charmcraft_yaml_beside_bundle_yaml_is_not_a_bundle(
+        self, tmp_path: pathlib.Path
+    ):
+        (tmp_path / "charmcraft.yaml").write_text("name: [x\n")
+        (tmp_path / "bundle.yaml").write_text("applications: {}\n")
+        assert not is_bundle_dir(tmp_path)
+
 
 class TestDiscoverCharms:
     def test_root_is_the_charm(self, tmp_path: pathlib.Path):

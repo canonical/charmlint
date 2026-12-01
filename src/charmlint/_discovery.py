@@ -73,8 +73,8 @@ def is_bundle_dir(directory: pathlib.Path) -> bool:
         charm_type = _yaml.load(directory / "charmcraft.yaml").get("type").value
     except _yaml.FileLoadError:
         # A broken charmcraft.yaml is the charm's problem to report, not a
-        # reason to skip it.
-        charm_type = None
+        # reason to skip it, even with a bundle.yaml beside it.
+        return False
     if charm_type == "bundle":
         return True
     if charm_type == "charm":
