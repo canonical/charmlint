@@ -94,6 +94,9 @@ class TestSecretInPlainConfig:
             ("tls-secret", "A Juju secret URI such as secret:abc123."),
             ("tls-private-key", "User-provided secret ID which defines the private key."),
             ("ldap-credentials", "Juju secret ID containing LDAP bind credentials."),
+            ("db-password", "The ID of a Juju secret holding the password."),
+            ("tls-private-key", "URI of a Juju secret containing the key."),
+            ("azure-credentials-secret", "Must be set to the URI of\na Juju secret with keys."),
         ],
     )
     def test_secret_reference_not_flagged(

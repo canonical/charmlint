@@ -28,7 +28,13 @@ _NON_SECRET_TYPES = frozenset({"boolean", "int", "float", "secret"})
 # Kafka's 'tls-private-key' and Ranger's 'ldap-credentials'. A Juju secret
 # URI has no space after its colon ('secret:cq1b...', 'secret://...'), so
 # prose such as "Client secret: issued by the provider" doesn't count.
-_SECRET_REFERENCE_RE = re.compile(r"\bsecret[-_ ]?(?:id|uri)s?\b|\bsecret:(?=\S)", re.IGNORECASE)
+# "The URI of a Juju secret" says the same as "a secret URI".
+_SECRET_REFERENCE_RE = re.compile(
+    r"\bsecret[-_ ]?(?:id|uri)s?\b"
+    r"|\bsecret:(?=\S)"
+    r"|\b(?:id|uri)s?\s+of\s+(?:an?\s+|the\s+)?(?:juju\s+)?secrets?\b",
+    re.IGNORECASE,
+)
 
 # A plain-text option often points at its secret-holding replacement
 # ("Deprecated: prefer setting token-secret-id instead"). That mentions a
