@@ -46,7 +46,7 @@ _KUBERNETES_SECRET_NAME_RE = re.compile(r"(?:^|[-_])pull[-_]secrets?$", re.IGNOR
 class SecretInPlainConfig(Rule):
     """Detect config options that look like secrets but aren't using Juju secrets.
 
-    A string option is flagged when the last hyphen- or
+    A string (or untyped) option is flagged when the last hyphen- or
     underscore-separated part of its name is ``password``, ``passwd``,
     ``passphrase``, ``secret``, ``token`` or ``credential(s)``, or a
     qualified key: ``api-key``, ``private-key``, ``ssh-key``,
