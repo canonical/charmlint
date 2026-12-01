@@ -15,9 +15,11 @@ test dependency is never in the files the build reads.
 """
 
 import dataclasses
+import pathlib
+import posixpath
 import re
-from collections.abc import Iterator
-from typing import Any
+from collections.abc import Callable, Iterator
+from typing import Any, NamedTuple
 
 _NAME = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
@@ -112,13 +114,67 @@ def _poetry_table(table: Any, section: str) -> Iterator[Declaration]:
         )
 
 
-def requirement_lines(text: str) -> Iterator[tuple[int, str]]:
-    """Yield ``(line, requirement)`` for each requirement in a requirements file.
+# A ``-r``/``--requirement`` include line in a requirements file.
+_INCLUDE_RE = re.compile(r"^(?:-r\s*|--requirement(?:\s*=\s*|\s+))(?P<path>\S+)")
 
-    Comments, blank lines and option lines (``-r``, ``--hash``, ``-e``)
-    are skipped.
+
+class RequirementLine(NamedTuple):
+    """One requirement, and where it was read from."""
+
+    #: The file it was read from, relative to the charm directory.
+    source: str
+    line: int
+    requirement: str
+
+
+def walk_requirements(
+    path: pathlib.Path,
+    name: str,
+    *,
+    skip_file: Callable[[str], bool] | None = None,
+) -> Iterator[RequirementLine]:
+    """Yield each requirement in a requirements file, following ``-r`` includes.
+
+    *name* is the file's path relative to the charm directory, and each
+    included file is named the same way. pip reads an included file at
+    the point of the ``-r`` line, so its requirements are yielded there.
+    An include that leaves the charm directory, or is absolute, isn't
+    followed: the charm's build can't read it. A file is read at most
+    once along any chain of includes, so a cycle ends. *skip_file* is
+    given each file's text, and a file it returns true for is skipped,
+    along with anything it includes. Comments, blank lines and other
+    option lines (``--hash``, ``-e``, ``-c``) are skipped.
     """
+    yield from _walk_requirements(path, name, skip_file, frozenset())
+
+
+def _walk_requirements(
+    path: pathlib.Path,
+    name: str,
+    skip_file: Callable[[str], bool] | None,
+    seen: frozenset[pathlib.Path],
+) -> Iterator[RequirementLine]:
+    try:
+        resolved = path.resolve()
+        text = path.read_text()
+    except (OSError, UnicodeDecodeError):
+        return
+    if skip_file is not None and skip_file(text):
+        return
+    seen = seen | {resolved}
     for lineno, raw in enumerate(text.splitlines(), start=1):
-        requirement = raw.split("#", 1)[0].strip()
-        if requirement and not requirement.startswith("-"):
-            yield lineno, requirement
+        line = raw.split("#", 1)[0].strip()
+        include = _INCLUDE_RE.match(line)
+        if include is not None:
+            target_name = posixpath.normpath(
+                posixpath.join(posixpath.dirname(name), include.group("path"))
+            )
+            if target_name == ".." or target_name.startswith(("../", "/")):
+                continue
+            target = path.parent / include.group("path")
+            if target.resolve() in seen:
+                continue
+            yield from _walk_requirements(target, target_name, skip_file, seen)
+            continue
+        if line and not line.startswith("-"):
+            yield RequirementLine(name, lineno, line)

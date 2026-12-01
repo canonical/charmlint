@@ -9,7 +9,6 @@ versions it accepts.
 import dataclasses
 import functools
 import pathlib
-import posixpath
 import re
 from typing import Any
 
@@ -283,53 +282,11 @@ def _find_ops_in_requirements(
     ``requirements.txt`` because that is the file almost every charm
     uses, but the ``python`` plugin lets a charm name its requirements
     files itself, and a finding should point at the file the charm
-    actually declared rather than at one it does not have.
+    actually declared rather than at one it does not have. ``-r``
+    includes are followed, and a finding in one names the included file.
     """
-    return _scan_requirements(requirements, name, frozenset())
-
-
-# A ``-r``/``--requirement`` include line in a requirements file.
-_INCLUDE_RE = re.compile(r"^(?:-r\s*|--requirement(?:\s*=\s*|\s+))(?P<path>\S+)")
-
-
-def _scan_requirements(
-    requirements: pathlib.Path, name: str, seen: frozenset[pathlib.Path]
-) -> _OpsDependency | None:
-    """Scan one requirements file, following ``-r`` includes in place.
-
-    pip reads an included file at the point of the ``-r`` line, so a
-    charm that keeps its runtime pins in a shared file and pulls it in
-    with ``-r`` still declares ``ops`` there. *seen* stops an include
-    cycle from recursing forever.
-    """
-    try:
-        resolved = requirements.resolve()
-        text = requirements.read_text()
-    except OSError:
-        return None
-    seen = seen | {resolved}
-    for lineno, raw in enumerate(text.splitlines(), start=1):
-        line = raw.split("#", 1)[0].strip()
-        include = _INCLUDE_RE.match(line)
-        if include is not None:
-            target_name = posixpath.normpath(
-                posixpath.join(posixpath.dirname(name), include.group("path"))
-            )
-            # *name* is relative to the charm directory, so an include that
-            # climbs out of it, or is absolute, is outside the charm. The
-            # charm's build can't read it, so there's nothing to report.
-            if target_name == ".." or target_name.startswith(("../", "/")):
-                continue
-            target = requirements.parent / include.group("path")
-            if target.resolve() in seen:
-                continue
-            dep = _scan_requirements(target, target_name, seen)
-            if dep is not None:
-                return dep
-            continue
-        if not line or line.startswith("-"):
-            continue
-        dep = _parse_pep508(line, name, name, lineno)
+    for source, lineno, requirement in _dependencies.walk_requirements(requirements, name):
+        dep = _parse_pep508(requirement, source, source, lineno)
         if dep is not None and not dep.is_test_only:
             return dep
     return None
