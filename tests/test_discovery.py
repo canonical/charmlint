@@ -37,10 +37,13 @@ class TestIsBundleDir:
     def test_type_bundle(self, tmp_path: pathlib.Path):
         assert is_bundle_dir(_bundle(tmp_path / "b", "b"))
 
-    def test_legacy_bundle_yaml(self, tmp_path: pathlib.Path):
-        write_charmcraft_yaml(tmp_path, {"description": "A bundle."})
+    def test_bundle_yaml_without_type_is_a_charm(self, tmp_path: pathlib.Path):
+        # A reactive charm builds its hooks/, so it may have neither src/ nor
+        # hooks/ in the repository, only a bundle.yaml for its tests.
+        (tmp_path / "metadata.yaml").write_text("name: reactive\n")
+        (tmp_path / "layer.yaml").write_text("includes: []\n")
         (tmp_path / "bundle.yaml").write_text("applications: {}\n")
-        assert is_bundle_dir(tmp_path)
+        assert not is_bundle_dir(tmp_path)
 
     def test_charm(self, tmp_path: pathlib.Path):
         assert not is_bundle_dir(_charm(tmp_path / "c", "c"))
@@ -128,12 +131,6 @@ class TestDiscoverCharms:
         api = _charm(tmp_path / "charms" / "kfp-api", "kfp-api")
         ui = _charm(tmp_path / "charms" / "kfp-ui", "kfp-ui")
         assert discover_charms(tmp_path) == [api, ui]
-
-    def test_walks_below_a_legacy_bundle_at_the_root(self, tmp_path: pathlib.Path):
-        (tmp_path / "metadata.yaml").write_text("name: legacy-bundle\n")
-        (tmp_path / "bundle.yaml").write_text("applications: {}\n")
-        charm = _charm(tmp_path / "charms" / "real", "real")
-        assert discover_charms(tmp_path) == [charm]
 
     def test_does_not_return_nested_bundles(self, tmp_path: pathlib.Path):
         # mlflow-operator keeps released bundles under releases/<track>/.

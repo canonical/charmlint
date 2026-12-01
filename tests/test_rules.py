@@ -181,16 +181,12 @@ class TestMetadataRules:
         assert [d.rule_id for d in report] == ["FATAL"]
         assert "bundle" in report[0].message
 
-    def test_legacy_bundle_yaml_is_not_linted(self, tmp_path: pathlib.Path):
-        # A charmcraft.yaml that doesn't say ``type: bundle``: the bundle.yaml
-        # beside it is what marks the directory as a bundle.
-        write_charmcraft_yaml(tmp_path, {"description": "A bundle."})
-        without = {d.rule_id for d in lint(tmp_path)}
-        assert "METADATA-001" in without
+    def test_bundle_yaml_without_type_bundle_is_linted(self, tmp_path: pathlib.Path):
+        # Only ``type: bundle`` makes a bundle. A bundle.yaml beside a
+        # charmcraft.yaml that doesn't say so is a charm's test bundle.
+        write_charmcraft_yaml(tmp_path, {"description": "A charm."})
         (tmp_path / "bundle.yaml").write_text("applications: {}\n")
-        report = list(lint(tmp_path))
-        assert [d.rule_id for d in report] == ["FATAL"]
-        assert "bundle" in report[0].message
+        assert "METADATA-001" in {d.rule_id for d in lint(tmp_path)}
 
     def test_charm_with_a_test_bundle_yaml_is_linted(self, tmp_charm: pathlib.Path):
         # landscape-client-charm keeps a bundle.yaml at its root to deploy

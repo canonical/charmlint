@@ -62,26 +62,18 @@ def is_charm_dir(directory: pathlib.Path) -> bool:
 def is_bundle_dir(directory: pathlib.Path) -> bool:
     """Return whether *directory* holds a bundle rather than a charm.
 
-    A bundle declares ``type: bundle`` in ``charmcraft.yaml``, or uses the
-    legacy layout with a ``bundle.yaml`` beside its metadata. A
-    ``bundle.yaml`` alone is not enough, though: some charms keep one at
-    their root to deploy themselves in tests (``landscape-client-charm``,
-    ``charm-mssql``), so a ``charmcraft.yaml`` saying ``type: charm``, or a
-    ``src/`` or ``hooks/`` directory, makes it a charm.
+    A bundle declares ``type: bundle`` in ``charmcraft.yaml``. A
+    ``bundle.yaml`` doesn't make a directory a bundle: some charms keep one
+    at their root to deploy themselves in tests (``landscape-client-charm``,
+    ``charm-mssql``).
     """
     try:
         charm_type = _yaml.load(directory / "charmcraft.yaml").get("type").value
     except _yaml.FileLoadError:
         # A broken charmcraft.yaml is the charm's problem to report, not a
-        # reason to skip it, even with a bundle.yaml beside it.
+        # reason to skip it.
         return False
-    if charm_type == "bundle":
-        return True
-    if charm_type == "charm":
-        return False
-    if not (directory / "bundle.yaml").is_file():
-        return False
-    return not any((directory / name).is_dir() for name in ("src", "hooks"))
+    return charm_type == "bundle"
 
 
 def discover_charms(root: pathlib.Path) -> list[pathlib.Path]:
