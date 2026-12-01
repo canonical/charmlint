@@ -43,6 +43,9 @@ class TestSecretInPlainConfig:
             "s3_secret_access_key",
             "access-key",
             "privatekey",
+            "encryption-key",
+            "cookie_encryption_key",
+            "jwt_signing_key",
         ],
     )
     def test_secret_in_plain_config(self, tmp_charm: pathlib.Path, option: str):

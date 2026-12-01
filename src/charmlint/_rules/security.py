@@ -13,7 +13,7 @@ from ._base import Rule
 _SECRET_KEYWORD_RE = re.compile(
     r"(?:^|[-_])(?:"
     r"password|passwd|passphrase|secret|token|credentials?"
-    r"|(?:api|private|ssh|ssl|tls|secret|access)[-_]?key"
+    r"|(?:api|private|ssh|ssl|tls|secret|access|encryption|signing)[-_]?key"
     r")$",
     re.IGNORECASE,
 )
@@ -50,9 +50,9 @@ class SecretInPlainConfig(Rule):
     underscore-separated part of its name is ``password``, ``passwd``,
     ``passphrase``, ``secret``, ``token`` or ``credential(s)``, or a
     qualified key: ``api-key``, ``private-key``, ``ssh-key``,
-    ``ssl-key``, ``tls-key``, ``secret-key`` or ``access-key`` (with a
-    hyphen, an underscore or nothing between the two words). A bare
-    ``key`` is not flagged.
+    ``ssl-key``, ``tls-key``, ``secret-key``, ``access-key``,
+    ``encryption-key`` or ``signing-key`` (with a hyphen, an underscore
+    or nothing between the two words). A bare ``key`` is not flagged.
 
     An option is left alone when its description says it holds a Juju
     secret ID or URI, since that is already the recommended pattern,
