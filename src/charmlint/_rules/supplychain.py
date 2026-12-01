@@ -217,10 +217,14 @@ def _parse_poetry(value: Any, source: str, section: str) -> _OpsDependency:
         specifier = str(value)
         extras = ()
     specifier = specifier.strip()
-    # Poetry reads a bare version, `ops = "2.17.0"`, as an exact pin.
-    # Normalise it to the PEP 440 spelling so `is_exact` sees it.
-    if specifier[:1].isdigit():
-        specifier = f"=={specifier}"
+    # Poetry reads a bare version, `ops = "2.17.0"`, and `=2.17.0` as an
+    # exact pin. Normalise both to the PEP 440 spelling so `is_exact` sees
+    # them. A `||` union allows more than one version, so it is left alone.
+    if "||" not in specifier:
+        if specifier[:1].isdigit():
+            specifier = f"=={specifier}"
+        elif specifier.startswith("=") and not specifier.startswith("=="):
+            specifier = f"=={specifier[1:].strip()}"
     return _OpsDependency(
         specifier=specifier,
         extras=extras,

@@ -780,7 +780,16 @@ class TestOpsDependencyParsing:
 
     @pytest.mark.parametrize(
         ("value", "exact"),
-        [("2.17.0", True), ("2.*", False), ("^2.17", False), ("~2.17", False)],
+        [
+            ("2.17.0", True),
+            ("=2.17.0", True),
+            ("= 2.17.0", True),
+            ("==2.17.0", True),
+            ("2.*", False),
+            ("^2.17", False),
+            ("~2.17", False),
+            ("2.17.0 || 2.18.0", False),
+        ],
     )
     def test_poetry_bare_version(self, value: str, exact: bool):
         dep = _supplychain._parse_poetry(value, "pyproject.toml", "tool.poetry.dependencies")
