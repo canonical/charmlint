@@ -25,29 +25,20 @@ _GROUP_KEYS = ("any-of", "all-of")
 # `<`, and `juju < 4` caps the version, which says nothing about how
 # old a controller may be.
 _JUJU_MINIMUM = re.compile(r"juju\s*>=\s*\S+")
-_MINIMUM_VERSION = re.compile(r">=\s*\S+")
 
 
 def _is_juju_entry(entry: models.Yaml) -> bool:
     """Report whether *entry* declares a minimum `juju` version.
 
-    Both structures mean the same thing to Juju: the flat string form
-    (``juju >= 3.6``) and the mapping form (``{juju: ">= 3.6"}``). In
-    either form, a bare ``juju`` with nothing after it is not a version
-    constraint, and nor is an upper bound alone (``juju < 4``), so
-    neither counts.
+    Only the string form (``juju >= 3.6``) counts. Juju reads any mapping
+    in ``assumes`` as an ``any-of`` or ``all-of`` group, so a mapping such
+    as ``{juju: ">= 3.6"}`` is not a version constraint. A bare ``juju``
+    with nothing after it is not one either, and nor is an upper bound
+    alone (``juju < 4``).
     """
     value = entry.value
     if isinstance(value, str):
         return _JUJU_MINIMUM.fullmatch(value.strip()) is not None
-    if isinstance(value, dict):
-        return any(
-            isinstance(key, str)
-            and key.strip().lower() == "juju"
-            and isinstance(val, str)
-            and _MINIMUM_VERSION.fullmatch(val.strip()) is not None
-            for key, val in value.items()
-        )
     return False
 
 
@@ -77,12 +68,13 @@ class NoAssumesJujuVersion(Rule):
     which is a much longer walk back to the cause.
 
     The constraint counts wherever it appears — nested inside an
-    ``any-of`` or ``all-of`` group as readily as at the top level — and
-    in either spelling Juju accepts, the flat ``juju >= 3.6`` and the
-    mapping ``{juju: ">= 3.6"}``, with or without spaces around the
-    operator. A bare ``juju`` with no version after it constrains
-    nothing and does not count, and nor does an upper bound on its own
-    (``juju < 4``), since it says nothing about the oldest controller.
+    ``any-of`` or ``all-of`` group as readily as at the top level — when
+    written as Juju reads it, ``juju >= 3.6``, with or without spaces
+    around the operator. A mapping such as ``{juju: ">= 3.6"}`` is not
+    an entry Juju accepts, so it does not count. A bare ``juju`` with no
+    version after it constrains nothing and does not count, and nor does
+    an upper bound on its own (``juju < 4``), since it says nothing about
+    the oldest controller.
 
     Only charms whose metadata lives in ``charmcraft.yaml`` are
     checked: one still declaring ``name`` in ``metadata.yaml`` predates
