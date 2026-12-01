@@ -32,7 +32,11 @@ _SECRET_REFERENCE_RE = re.compile(r"\bsecret[-_ ]?(?:id|uri)s?\b|\bsecret:(?=\S)
 
 # A plain-text option often points at its secret-holding replacement
 # ("Deprecated: prefer setting token-secret-id instead"). That mentions a
-# secret ID without being one, so it is still flagged.
+# secret ID without being one, so it is still flagged. Negation isn't
+# detected, so "This is not a secret ID; put the raw password here." is
+# taken as a reference and skipped. That's rare, and treating "not" as
+# pointing elsewhere would flag real references such as "Juju secret ID.
+# Do not put the raw password here." instead.
 _POINTS_ELSEWHERE_RE = re.compile(r"\b(?:prefer|instead|deprecated)\b", re.IGNORECASE)
 
 # 'image-pull-secret' names a Kubernetes Secret object, not a credential.
