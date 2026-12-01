@@ -787,6 +787,11 @@ class TestOpsDependencyParsing:
             "ops @ git+https://github.com/canonical/operator",
             "ops @ git+https://github.com/canonical/operator#egg=ops",
             "ops @ git+ssh://git@github.com/canonical/operator.git",
+            "ops @ git+https://github.com/canonical/operator@main",
+            "ops @ git+https://github.com/canonical/operator@master#egg=ops",
+            "ops @ git+ssh://git@github.com/canonical/operator.git@HEAD",
+            "ops @ https://github.com/canonical/operator/archive/refs/heads/feature.zip",
+            "ops @ https://github.com/canonical/operator/archive/main.tar.gz",
         ],
     )
     def test_pep508_git_without_ref_is_unpinned(self, entry: str):
@@ -812,14 +817,22 @@ class TestOpsDependencyParsing:
         )
         hits = [d for d in lint(tmp_charm) if d.rule_id == "SUPPLYCHAIN-005"]
         assert len(hits) == 1
-        assert "git reference with no revision" in hits[0].message
+        assert "follows a branch rather than a revision" in hits[0].message
 
-    def test_pep508_direct_reference_is_neither_rule(self):
-        dep = _supplychain._parse_pep508(
+    @pytest.mark.parametrize(
+        "entry",
+        [
             "ops @ git+https://github.com/canonical/operator@abc123",
-            "requirements.txt",
-            "requirements.txt",
-        )
+            "ops @ git+https://github.com/canonical/operator@2.17.0",
+            # Any other ref is taken as a revision: a branch can't be told
+            # from a tag by its name.
+            "ops @ git+https://github.com/canonical/operator@maintenance",
+            "ops @ https://github.com/canonical/operator/archive/refs/tags/2.17.0.zip",
+            "ops @ https://github.com/canonical/operator/archive/abc123.zip",
+        ],
+    )
+    def test_pep508_direct_reference_is_neither_rule(self, entry: str):
+        dep = _supplychain._parse_pep508(entry, "requirements.txt", "requirements.txt")
         assert dep is not None
         assert dep.direct
         assert not dep.is_unpinned

@@ -63,10 +63,12 @@ class _OpsDependency:
     # specifier. There is no ``==`` to replace in one, so it is never
     # exactly pinned.
     direct: bool = False
-    # Whether it is a git reference with no revision to hold it in place:
-    # no ``@<ref>`` on the URL, or a Poetry ``git`` table with no ``rev``
-    # or ``tag`` (a ``branch`` moves). It installs whatever the branch
-    # holds on the day, which is as unpinned as a dependency gets.
+    # Whether it is a direct reference that follows a branch rather than a
+    # revision: a git URL with no ``@<ref>`` or with a usual branch name
+    # such as ``@main``, a branch archive URL, or a Poetry ``git`` table
+    # with no ``rev`` or ``tag`` (a ``branch`` moves). It installs whatever
+    # the branch holds on the day, which is as unpinned as a dependency
+    # gets.
     floating_git: bool = False
 
     @property
@@ -167,20 +169,34 @@ def _parse_pep508(
     )
 
 
+# Refs that are almost always a branch. A branch can't be told from a tag
+# by its name in general, so any other ref is taken as a revision.
+_BRANCH_REFS = frozenset({"main", "master", "HEAD", "develop"})
+
+_ARCHIVE_REF = re.compile(r"/archive/(?:refs/heads/)?(?P<ref>[^/]+?)\.(?:zip|tar\.gz)$")
+
+
 def _is_floating_git_url(url: str) -> bool:
-    """Whether a PEP 508 direct-reference URL is git with no ``@<ref>``.
+    """Whether a PEP 508 direct-reference URL follows a branch.
 
     ``git+https://github.com/canonical/operator@2.17.0`` names a ref;
     ``git+https://github.com/canonical/operator`` follows the default
-    branch. The ``user@`` of an SSH URL sits before the path, so only
-    an ``@`` in the path counts.
+    branch, and so does ``...@main``. The ``user@`` of an SSH URL sits
+    before the path, so only an ``@`` in the path counts. A GitHub
+    archive URL follows a branch when it says ``refs/heads/``, or names
+    one of the usual branches.
     """
-    if not url.startswith("git+"):
-        return False
     url = url.split("#", 1)[0]
+    if not url.startswith("git+"):
+        if "/archive/refs/heads/" in url:
+            return True
+        match = _ARCHIVE_REF.search(url)
+        return match is not None and match.group("ref") in _BRANCH_REFS
     _, _, rest = url.partition("://")
     _, _, path = rest.partition("/")
-    return "@" not in path
+    if "@" not in path:
+        return True
+    return path.rsplit("@", 1)[1] in _BRANCH_REFS
 
 
 # Keys of a Poetry dependency table that make it a direct reference
@@ -508,7 +524,7 @@ class OciImageMissingUpstreamSource(Rule):
 
 
 class OpsDependencyUnpinned(Rule):
-    """Flag an ``ops`` dependency with no version specifier, or a git reference with no revision."""
+    """Flag an ``ops`` dependency with no version specifier, or a direct reference that follows a branch."""
 
     category = "SUPPLYCHAIN"
     number = 5
@@ -523,12 +539,13 @@ class OpsDependencyUnpinned(Rule):
         if dep.floating_git:
             return [
                 self.diagnostic(
-                    f"ops dependency is a git reference with no revision{dep.where} — "
+                    f"ops dependency follows a branch rather than a revision{dep.where} — "
                     "it installs whatever the branch holds at build time",
                     path=dep.source,
                     line=dep.line,
                     fix_hint=(
-                        "Pin a commit (`@<sha>` on the URL, or `rev = ...` in Poetry), "
+                        "Pin a commit (`@<sha>` on a git URL, the commit's archive URL, "
+                        "or `rev = ...` in Poetry), "
                         "or depend on a released range, e.g. `ops>=2.23,<4`"
                     ),
                 )
