@@ -539,12 +539,12 @@ class OpsDependencyUnpinned(Rule):
 
 
 class OpsDependencyExactlyPinned(Rule):
-    """Flag an ``ops`` dependency pinned with ``==``."""
+    """Flag an ``ops`` dependency that is pinned to a single version."""
 
     category = "SUPPLYCHAIN"
     number = 6
     name = "ops-dependency-exactly-pinned"
-    description = "ops dependency pinned with `==`"
+    description = "ops dependency is exactly pinned"
     default_severity = models.Severity.INFO
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
@@ -553,12 +553,12 @@ class OpsDependencyExactlyPinned(Rule):
             return []
         return [
             self.diagnostic(
-                f"ops dependency is exactly pinned (`==`){dep.where} — "
+                f"ops dependency is exactly pinned{dep.where} — "
                 "prefer a version range so security fixes flow in "
                 "without a manual bump",
                 path=dep.source,
                 line=dep.line,
-                fix_hint="Replace the `==` pin with a range, e.g. `ops>=2.23,<4`",
+                fix_hint="Replace the exact pin with a range, e.g. `ops>=2.23,<4`",
             )
         ]
 
