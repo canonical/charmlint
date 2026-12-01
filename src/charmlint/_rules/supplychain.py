@@ -9,6 +9,7 @@ versions it accepts.
 import dataclasses
 import functools
 import pathlib
+import posixpath
 import re
 from typing import Any
 
@@ -311,10 +312,17 @@ def _scan_requirements(
         line = raw.split("#", 1)[0].strip()
         include = _INCLUDE_RE.match(line)
         if include is not None:
+            target_name = posixpath.normpath(
+                posixpath.join(posixpath.dirname(name), include.group("path"))
+            )
+            # *name* is relative to the charm directory, so an include that
+            # climbs out of it, or is absolute, is outside the charm. The
+            # charm's build can't read it, so there's nothing to report.
+            if target_name == ".." or target_name.startswith(("../", "/")):
+                continue
             target = requirements.parent / include.group("path")
             if target.resolve() in seen:
                 continue
-            target_name = str(pathlib.PurePosixPath(name).parent / include.group("path"))
             dep = _scan_requirements(target, target_name, seen)
             if dep is not None:
                 return dep

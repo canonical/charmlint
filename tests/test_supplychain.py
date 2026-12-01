@@ -894,6 +894,30 @@ class TestOpsDependencyParsing:
         assert dep is not None
         assert dep.source == "deps.txt"
 
+    def test_requirements_include_path_is_normalised(self, tmp_charm: pathlib.Path):
+        (tmp_charm / "deps").mkdir()
+        (tmp_charm / "common").mkdir()
+        (tmp_charm / "deps" / "a.txt").write_text("-r ../common/b.txt\n")
+        (tmp_charm / "common" / "b.txt").write_text("ops==2.17.0\n")
+        path = tmp_charm / "requirements.txt"
+        path.write_text("-r ./deps/a.txt\n")
+        dep = _supplychain._find_ops_in_requirements(path)
+        assert dep is not None
+        assert dep.source == "common/b.txt"
+
+    @pytest.mark.parametrize("include", ["../shared.txt", "deps/../../shared.txt", "ABSOLUTE"])
+    def test_requirements_include_outside_the_charm_is_not_followed(
+        self, tmp_charm: pathlib.Path, include: str
+    ):
+        shared = tmp_charm.parent / "shared.txt"
+        shared.write_text("ops==2.17.0\n")
+        (tmp_charm / "deps").mkdir()
+        if include == "ABSOLUTE":
+            include = str(shared)
+        path = tmp_charm / "requirements.txt"
+        path.write_text(f"-r {include}\n")
+        assert _supplychain._find_ops_in_requirements(path) is None
+
     def test_requirements_include_cycle_terminates(self, tmp_charm: pathlib.Path):
         (tmp_charm / "a.txt").write_text("-r b.txt\n")
         (tmp_charm / "b.txt").write_text("-r a.txt\n")
