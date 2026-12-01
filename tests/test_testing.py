@@ -441,6 +441,19 @@ class TestUsesOpsScenario:
         )
         assert not findings
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "pytest\nops-scenario \\\n    ==7.0.5\n",
+            "pytest\n-e git+https://github.com/canonical/ops-scenario#egg=ops-scenario\n",
+        ],
+    )
+    def test_requirements_continuation_and_editable_flagged(
+        self, tmp_charm: pathlib.Path, text: str
+    ):
+        findings = _ops_scenario_findings(tmp_charm, {"requirements-dev.txt": text})
+        assert [(d.path, d.line) for d in findings] == [("requirements-dev.txt", 2)]
+
     def test_globbed_and_included_file_reported_once(self, tmp_charm: pathlib.Path):
         findings = _ops_scenario_findings(
             tmp_charm,

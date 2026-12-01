@@ -903,6 +903,34 @@ class TestOpsDependencyParsing:
         assert dep is not None
         assert dep.source == "deps.txt"
 
+    @pytest.mark.parametrize(
+        ("text", "unpinned", "exact"),
+        [
+            ("-e git+https://github.com/canonical/operator@2.17.0#egg=ops\n", False, False),
+            ("--editable=git+https://github.com/canonical/operator#egg=ops\n", True, False),
+            ("git+https://github.com/canonical/operator#egg=ops\n", True, False),
+            ("git+https://github.com/canonical/operator@abc123#egg=ops\n", False, False),
+            ("ops \\\n    >=2.17  # a range\n", False, False),
+            ("ops==2.17.0 \\\n    --hash=sha256:abc \\\n    --hash=sha256:def\n", False, True),
+        ],
+    )
+    def test_requirements_vcs_and_continuation_forms(
+        self, tmp_charm: pathlib.Path, text: str, unpinned: bool, exact: bool
+    ):
+        path = tmp_charm / "requirements.txt"
+        path.write_text(text)
+        dep = _supplychain._find_ops_in_requirements(path)
+        assert dep is not None
+        assert dep.line == 1
+        assert "\\" not in dep.specifier
+        assert dep.is_unpinned is unpinned
+        assert dep.is_exact is exact
+
+    def test_requirements_url_without_egg_is_not_ops(self, tmp_charm: pathlib.Path):
+        path = tmp_charm / "requirements.txt"
+        path.write_text("git+https://github.com/canonical/operator\n")
+        assert _supplychain._find_ops_in_requirements(path) is None
+
     def test_requirements_include_path_is_normalised(self, tmp_charm: pathlib.Path):
         (tmp_charm / "deps").mkdir()
         (tmp_charm / "common").mkdir()
