@@ -15,7 +15,7 @@ Requirements:
   `src/charmlint/_ast.py` and `src/charmlint/_yaml.py`, and regenerate
   `docs/rules.md` with `make docs`. Test data goes in the test module, not in
   files of its own. Do not touch `pyproject.toml`, `uv.lock`, `.github/`, or any
-  other file. Do not add dependencies.
+  other file, and don't delete any. Do not add dependencies.
 - Rule code only parses charm files. Never import, execute or fetch anything
   from a charm, and no `eval`, `exec`, `subprocess`, `importlib` or network
   access.
