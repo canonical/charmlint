@@ -88,9 +88,8 @@ def _check_tests(charm_dir: pathlib.Path) -> tuple[bool, bool]:
     a ``unit`` directory doesn't count against it). That covers
     ``tests/unit/`` and the other layouts charms use: a flat
     ``tests/test_*.py``, ``tests/scenario/``, ``tests/v0/unit/``, and so
-    on. It matches the test tree TESTING-003 examines. Integration,
-    functional and Spread suites drive a real deployment, so they don't
-    count.
+    on. Integration, functional and Spread suites drive a real
+    deployment, so they don't count.
     """
     unit_roots = [charm_dir / "tests", charm_dir / "test", charm_dir / "unit_tests"]
     has_unit = any(
