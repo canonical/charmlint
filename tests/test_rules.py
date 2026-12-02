@@ -426,7 +426,7 @@ class TestTestingRules:
             "tests/test_charm.py",
             "tests/scenario/test_charm.py",
             "tests/v0/unit/test_lib.py",
-            "tests/manager/test_workload.py",
+            "tests/charm/test_x.py",
             "tests/unit/charm_test.py",
             "test/unit/test_charm.py",
             "tests/unit/integration/test_relation.py",
