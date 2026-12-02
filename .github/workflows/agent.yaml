@@ -240,7 +240,7 @@ jobs:
           sudo iptables -A AGENT_OUT -o lo -d 127.0.0.1 -p tcp --dport 8787 -j ACCEPT
           sudo iptables -A AGENT_OUT -j REJECT
           sudo ip6tables -A AGENT_OUT -j REJECT
-      - name: Check that the agent can only reach the proxy
+      - name: Check that the agent is isolated
         run: |
           cd /srv/agent
           fail=0
@@ -286,6 +286,23 @@ jobs:
               dir=$(dirname "$dir")
             done
           done
+          # The rest of what the set-up step says, checked rather than assumed:
+          # neither user can use sudo, the runner's home is closed to `agent`,
+          # and `agent` can't see other users' processes (pid 1 is root's).
+          for user in agent keyproxy; do
+            if sudo -u "$user" sudo -n true 2>/dev/null; then
+              echo "::error::$user can use sudo"
+              fail=1
+            fi
+          done
+          if sudo -u agent test -r "$HOME" || sudo -u agent test -x "$HOME"; then
+            echo "::error::agent can read or enter the runner's home"
+            fail=1
+          fi
+          if [ -n "$(sudo -u agent ps -p 1 -o comm= 2>/dev/null)" ]; then
+            echo "::error::agent can see other users' processes"
+            fail=1
+          fi
           exit "$fail"
       - name: Start the key proxy
         run: |
