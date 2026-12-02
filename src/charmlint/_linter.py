@@ -79,7 +79,8 @@ def _check_tests(charm_dir: pathlib.Path) -> tuple[bool, bool]:
     A unit test is any regular file that pytest collects by default
     (``test_*.py`` or ``*_test.py``) under ``tests/``, ``test/`` or the
     reactive-charm ``unit_tests/``, at any depth, outside an
-    ``integration``, ``functional`` or ``spread`` directory. That covers
+    ``integration``, ``functional`` or ``spread`` directory (one inside a
+    ``unit`` directory doesn't count against it). That covers
     ``tests/unit/`` and the other layouts charms use: a flat
     ``tests/test_*.py``, ``tests/scenario/``, ``tests/v0/unit/``, and so
     on. It matches the test tree TESTING-003 examines. Integration,
@@ -88,12 +89,24 @@ def _check_tests(charm_dir: pathlib.Path) -> tuple[bool, bool]:
     """
     unit_roots = [charm_dir / "tests", charm_dir / "test", charm_dir / "unit_tests"]
     has_unit = any(
-        not (_DEPLOYED_TEST_DIRS & set(path.relative_to(root).parts[:-1]))
-        for root in unit_roots
-        for path in _test_files(root)
+        _is_unit_test(path.relative_to(root)) for root in unit_roots for path in _test_files(root)
     )
     has_integration = any(True for _ in _test_files(charm_dir / "tests" / "integration"))
     return has_unit, has_integration
+
+
+def _is_unit_test(path: pathlib.PurePath) -> bool:
+    """Report whether the test file at *path*, relative to a test root, is a unit test.
+
+    Anything under a ``unit`` directory is, even in a directory named for a
+    deployed suite, such as unit tests for a charm's ``integration.py`` in
+    ``tests/unit/integration/``. Otherwise, a deployed-suite directory
+    anywhere above the file means it isn't.
+    """
+    dirs = path.parts[:-1]
+    if "unit" in dirs:
+        dirs = dirs[: dirs.index("unit")]
+    return not (_DEPLOYED_TEST_DIRS & set(dirs))
 
 
 def _test_files(root: pathlib.Path) -> Iterator[pathlib.Path]:

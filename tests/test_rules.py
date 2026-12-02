@@ -429,6 +429,8 @@ class TestTestingRules:
             "tests/manager/test_workload.py",
             "tests/unit/charm_test.py",
             "test/unit/test_charm.py",
+            "tests/unit/integration/test_relation.py",
+            "tests/v0/unit/functional/test_lib.py",
         ],
     )
     def test_other_unit_test_layouts_no_diagnostic(self, tmp_charm: pathlib.Path, path: str):
