@@ -300,8 +300,8 @@ def _flatten_structured_toc(app: Any, doctree: Any, docname: str) -> None:
     if app.builder.name != "llms-markdown":
         return
     # Imported here, as these are only installed in the docs venv.
-    from docutils import nodes  # ty: ignore[unresolved-import]
-    from sphinx_structured_toc.nodes import (  # ty: ignore[unresolved-import]
+    from docutils import nodes  # ty: ignore[import-not-found]
+    from sphinx_structured_toc.nodes import (  # ty: ignore[import-not-found]
         Domain,
         Slice,
         SliceItem,
