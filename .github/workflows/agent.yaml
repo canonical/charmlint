@@ -314,8 +314,23 @@ jobs:
           models=$(python3 -c 'import sys; sys.path.insert(0, "/opt/agent/pipeline"); import run; print(",".join(run.models()))')
           printf '%s\n' "$OPENROUTER_API_KEY" | sudo -u keyproxy python3 /opt/agent/pipeline/key_proxy.py \
             --port 8787 --budget "$cap" --models "$models" > "$RUNNER_TEMP/proxy.log" 2>&1 &
-          for _ in $(seq 20); do curl -fsS -o /dev/null http://127.0.0.1:8787/api/v1/models && exit 0; sleep 1; done
-          exit 1
+          up=0
+          for _ in $(seq 20); do
+            curl -fsS -o /dev/null http://127.0.0.1:8787/api/v1/models && { up=1; break; }
+            sleep 1
+          done
+          [ "$up" = 1 ] || exit 1
+          # The key goes in on stdin and sudo resets the environment, so it
+          # shouldn't be anywhere /proc shows it. Checked, not assumed. The
+          # pattern comes from a pipe, not argv, so grep's own command line
+          # doesn't have it.
+          [ -n "$OPENROUTER_API_KEY" ] || exit 1
+          pid=$(sudo pgrep -o -u keyproxy -f key_proxy.py)
+          if sudo cat "/proc/$pid/environ" "/proc/$pid/cmdline" | tr '\0' '\n' \
+              | grep -qFf <(printf '%s\n' "$OPENROUTER_API_KEY"); then
+            echo "::error::the key is in the proxy's environment or command line"
+            exit 1
+          fi
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           BUDGET: ${{ vars.AGENT_BUDGET_USD || '8' }}
