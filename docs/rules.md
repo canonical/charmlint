@@ -1063,8 +1063,9 @@ Check for the presence of unit tests.
 Any file pytest collects by default (`test_*.py` or `*_test.py`)
 under `tests/`, `test/` or the reactive-charm `unit_tests/`
 counts, at any depth, except inside an `integration`,
-`functional` or `spread` directory that isn't itself under a
-`unit` directory. So `tests/unit/`, a flat
+`functional`, `spread` or `e2e` directory, or one whose name
+starts `integration-` or `integration_`, that isn't itself under
+a `unit` directory. So `tests/unit/`, a flat
 `tests/test_charm.py`, `tests/scenario/` and `tests/v0/unit/`
 all count, as they do for TESTING-003. Integration, functional and
 Spread suites drive a real deployment, so they are not unit tests.

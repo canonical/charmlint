@@ -431,6 +431,7 @@ class TestTestingRules:
             "test/unit/test_charm.py",
             "tests/unit/integration/test_relation.py",
             "tests/v0/unit/functional/test_lib.py",
+            "tests/integrations/test_x.py",
         ],
     )
     def test_other_unit_test_layouts_no_diagnostic(self, tmp_charm: pathlib.Path, path: str):
@@ -449,6 +450,9 @@ class TestTestingRules:
             "tests/spread/test_charm.py",
             "tests/functional/test_charm.py",
             "tests/functional/tests/test_charm.py",
+            "tests/e2e/test_x.py",
+            "tests/integration_tests/test_x.py",
+            "tests/integration-auth/test_x.py",
             "tests/conftest.py",
             "tests/helpers.py",
         ],
