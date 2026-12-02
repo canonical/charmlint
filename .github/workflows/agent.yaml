@@ -11,9 +11,11 @@ on:
   pull_request_review:
     types: [submitted]
   schedule:
-    # The drain: the oldest approved issue that hasn't run (a plan-only one, or
-    # a full one if fewer than AGENT_MAX_OPEN_PRS agent PRs are open). 08:17
-    # and 20:17 UTC.
+    # The drain: starts the oldest approved issue that hasn't run (a plan-only
+    # one, or a full one if fewer than AGENT_MAX_OPEN_PRS agent PRs are open).
+    # Issues labelled while that many are open wait for it, and so do labels
+    # whose triage GitHub cancelled because another was already pending.
+    # 08:17 and 20:17 UTC.
     - cron: "17 8,20 * * *"
   workflow_dispatch:
     inputs:
