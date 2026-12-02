@@ -26,9 +26,10 @@ _GROUP_KEYS = ("any-of", "all-of")
 # which says nothing about how old a controller may be. The version
 # follows Juju's own version-number grammar: a major, then optionally a
 # minor, then either a patch or a `-tag` with an optional number, then
-# optionally a build number.
+# optionally a build number. Go's `\d` and `\s` only match ASCII, so the
+# pattern is compiled with `re.ASCII` to match the same way.
 _VERSION = r"\d{1,9}(?:\.\d{1,9}(?:-[a-z]+\d{0,9}|\.\d{1,9})?(?:\.\d{1,9})?)?"
-_JUJU_MINIMUM = re.compile(rf"juju\s*>=\s*{_VERSION}")
+_JUJU_MINIMUM = re.compile(rf"juju\s*>=\s*{_VERSION}", re.ASCII)
 
 
 def _is_juju_entry(entry: models.Yaml) -> bool:

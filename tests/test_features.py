@@ -82,12 +82,14 @@ class TestNoAssumesJujuVersion:
             "JUJU >= 3.6",
             "juju >= latest",
             "juju >= 3.x",
+            "juju >= \u0663.\u0666",
+            "juju\u00a0>= 3.6",
         ],
     )
     def test_expression_juju_rejects_flagged(self, tmp_charm: pathlib.Path, expression: str):
         # Juju's assumes parser only accepts a lowercase feature name with
-        # `>=` or `<` and a numeric version, so none of these sets a
-        # minimum version.
+        # `>=` or `<` and a numeric version in ASCII digits, so none of
+        # these sets a minimum version.
         write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": [expression]})
         assert len(_hits(tmp_charm)) == 1
 
