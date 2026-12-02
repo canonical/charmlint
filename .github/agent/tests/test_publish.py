@@ -24,6 +24,9 @@ import trigger
         ("closes: canonical/charmlint#3", "canonical/charmlint#3"),
         ("ghp_" + "a" * 36, "(removed)"),
         ("sk-or-v1-" + "0" * 40, "(removed)"),
+        ("hid​den\U000e0041 text", "hidden text"),
+        ("Fi⁠xes #12", "#12"),
+        ("ghp_​" + "a" * 36, "(removed)"),
     ],
 )
 def test_clean_text_prose(text: str, expected: str) -> None:

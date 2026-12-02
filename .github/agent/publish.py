@@ -43,6 +43,7 @@ from trigger import (  # ruff: ignore[E402]
     PLAN_ONLY,
     REVISION_MARKER,
     RUNNING,
+    shown,
 )
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
@@ -128,11 +129,12 @@ def set_labels(number: int, *, add: tuple[str, ...] = (), remove: tuple[str, ...
 def clean_text(text: str, *, markdown: bool = True) -> str:
     """PR or comment text from the agent, made safe to post.
 
-    Secrets and closing keywords are removed; ``&`` and ``<`` are escaped, so
-    there is no raw HTML (hidden comments, ``<details>``, links) and no
-    character references to spell a link or a mention with; links off the
-    short list are removed; and a zero-width space after each ``@`` keeps a
-    mention from notifying anyone. ``markdown=False`` is for plain text such
+    Characters that render as nothing (see ``trigger.shown``) are removed
+    first. Secrets and closing keywords are removed; ``&`` and ``<`` are
+    escaped, so there is no raw HTML (hidden comments, ``<details>``, links)
+    and no character references to spell a link or a mention with; links off
+    the short list are removed; and a zero-width space after each ``@`` keeps
+    a mention from notifying anyone. ``markdown=False`` is for plain text such
     as a title, which GitHub doesn't render as HTML.
 
     All of this applies inside code too. Deciding what GitHub will render as
@@ -157,8 +159,10 @@ def clean_text(text: str, *, markdown: bool = True) -> str:
         return found if ok else "(link removed)"
 
     # Cut first: GitHub won't take more, and the regexes below aren't all
-    # linear on text an agent picked to be slow.
-    text = SECRET.sub("(removed)", text[:MAX_BODY])
+    # linear on text an agent picked to be slow. Then drop what renders as
+    # nothing, so it can't hide text or split a secret or keyword the
+    # regexes look for.
+    text = SECRET.sub("(removed)", shown(text[:MAX_BODY]))
     text = CLOSING.sub("", text)
     if markdown:
         text = text.replace("&", "&amp;").replace("<", "&lt;")
