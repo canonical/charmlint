@@ -81,9 +81,15 @@ Verdict rules:
   `src/charmlint/_rules/`, `src/charmlint/_ast.py`, `src/charmlint/_yaml.py`,
   `tests/` and `docs/rules.md` (for example the linter core, `_models.py`,
   `_linter.py`, the CLI, configuration or dependencies).
-- NEEDS_DESIGN if the issue leaves a choice open that changes what users see
-  and that the corpus can't settle, or the rule needs a change to a helper in
-  `_ast.py` / `_yaml.py` that other rules use: CONTRIBUTING.md has shared
+- NEEDS_DESIGN if the issue itself says something is still to be decided
+  ("we'd need to decide", "not sure whether", "probably a common case", a
+  question to the maintainers) and no comment in the issue answers it. Don't
+  answer it yourself, even when the corpus points one way: put the question
+  under "Open questions", with what the corpus shows, so the maintainers can
+  decide on the issue.
+- NEEDS_DESIGN, too, if the issue leaves a choice open that changes what users
+  see and that the corpus can't settle, or the rule needs a change to a helper
+  in `_ast.py` / `_yaml.py` that other rules use: CONTRIBUTING.md has shared
   helpers land in a PR of their own first. Say what the helper change is. A
   new helper only this rule uses goes in the rule's module, which is fine.
 - Otherwise PROCEED.
