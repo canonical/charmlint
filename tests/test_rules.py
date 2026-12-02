@@ -453,6 +453,8 @@ class TestTestingRules:
             "tests/e2e/test_x.py",
             "tests/integration_tests/test_x.py",
             "tests/integration-auth/test_x.py",
+            "tests/e2e-tests/test_x.py",
+            "tests/e2e_tests/test_x.py",
             "tests/conftest.py",
             "tests/helpers.py",
         ],
