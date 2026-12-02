@@ -28,7 +28,7 @@ class NoUnitTests(Rule):
     category = "TESTING"
     number = 1
     name = "no-unit-tests"
-    description = "No unit tests found outside the integration tests"
+    description = "No unit tests found"
     default_severity = models.Severity.WARNING
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:

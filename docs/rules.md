@@ -76,7 +76,7 @@ config file overrides it per rule.
 | [SUPPLYCHAIN-001](#supplychain-001-oci-image-missing-upstream-source) | `oci-image-missing-upstream-source` | Info | oci-image resource declared without an 'upstream-source' |
 | [SUPPLYCHAIN-005](#supplychain-005-ops-dependency-unpinned) | `ops-dependency-unpinned` | Warning | ops dependency has no version specifier |
 | [SUPPLYCHAIN-006](#supplychain-006-ops-dependency-exactly-pinned) | `ops-dependency-exactly-pinned` | Info | ops dependency pinned with `==` |
-| [TESTING-001](#testing-001-no-unit-tests) | `no-unit-tests` | Warning | No unit tests found outside the integration tests |
+| [TESTING-001](#testing-001-no-unit-tests) | `no-unit-tests` | Warning | No unit tests found |
 | [TESTING-003](#testing-003-uses-harness) | `uses-harness` | Warning | Unit tests use the deprecated ops.testing.Harness |
 | [TESTING-004](#testing-004-uses-ops-scenario) | `uses-ops-scenario` | Warning | Tests depend on ops-scenario instead of ops[testing] |
 
@@ -1056,7 +1056,7 @@ Testing quality.
 
 ### TESTING-001 no-unit-tests
 
-**Warning** — No unit tests found outside the integration tests
+**Warning** — No unit tests found
 
 Check for the presence of unit tests.
 
