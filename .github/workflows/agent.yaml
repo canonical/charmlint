@@ -392,6 +392,12 @@ jobs:
             github.com:443
             results-receiver.actions.githubusercontent.com:443
             *.blob.core.windows.net:443
+      # agent-publish is restricted to the default branch; check that here as
+      # well, so a misconfigured environment stops before the token is used.
+      - name: Check this is the default branch
+        run: test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
