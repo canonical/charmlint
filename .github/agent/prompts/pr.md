@@ -15,19 +15,27 @@ repository with the change applied.
 Write `{out}` with this shape, as plain GitHub Markdown, each paragraph on
 a single line (no hard wrapping):
 
-1. One paragraph: "Adds `ID` (`name`), which flags ... at <severity>." (or
-   "Changes `ID` ..." for an existing rule) and why that matters for a charm.
+1. Two or three sentences: "Adds `ID` (`name`), which flags ... at
+   <severity>." (or "Changes `ID` ..." for an existing rule) and why that
+   matters for a charm.
 2. The counts block, exactly as given.
-3. What the true positives are, grouped by pattern (a sentence, then
-   bullets naming each kind of case), then what's expected to be suppressed
-   and why, then any false positives and why they remain. Name charms only
-   as examples; don't list every finding.
+3. What the true positives are: one sentence per pattern, naming a charm or
+   two as examples. Then, in a sentence or two each, what's expected to be
+   suppressed and why, and any false positives and why they remain. Don't
+   list every finding.
 4. "Not matched:" followed by bullets for what the rule deliberately passes
-   over (from the plan and the docstring).
+   over (from the plan and the docstring), keeping only what a reviewer
+   might expect the rule to catch. At most five, each a phrase or one short
+   sentence.
 5. If there are remaining reviewer findings, an "Open points" list.
 
-Plain, specific, no marketing language, no headings, no emoji. Don't
-describe the tests or say that checks pass; the reviewer can see CI.
+Keep it short. Apart from the counts block, aim for 150 to 300 words, about
+the length of charmlint's own rule PR descriptions; leave out anything the
+diff or the rule's docstring already says. Plain, specific, no marketing
+language, no headings, no emoji. Write "for example" and "that is", not
+"e.g." or "i.e.", and no em dashes or en dashes: use a full stop, a comma, a
+colon or brackets instead. Don't describe the tests or say that checks pass;
+the reviewer can see CI.
 
 Only state what the inputs above support. In particular, nothing in this
 pipeline packs or deploys a charm, so don't claim what Charmcraft or Juju
