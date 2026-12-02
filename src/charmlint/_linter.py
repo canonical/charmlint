@@ -86,11 +86,10 @@ def _check_tests(charm_dir: pathlib.Path) -> tuple[bool, bool]:
     ``integration``, ``functional``, ``spread`` or ``e2e`` directory, or
     one whose name starts ``integration-``, ``integration_``, ``e2e-`` or
     ``e2e_`` (one inside a ``unit`` directory doesn't count against it).
-    That covers
-    ``tests/unit/`` and the other layouts charms use: a flat
+    That covers ``tests/unit/`` and the other layouts charms use: a flat
     ``tests/test_*.py``, ``tests/scenario/``, ``tests/v0/unit/``, and so
-    on. Integration, functional and Spread suites drive a real
-    deployment, so they don't count.
+    on. Integration, functional, Spread and end-to-end suites drive a
+    real deployment, so they don't count.
     """
     unit_roots = [charm_dir / "tests", charm_dir / "test", charm_dir / "unit_tests"]
     has_unit = any(

@@ -21,8 +21,8 @@ class NoUnitTests(Rule):
     starts ``integration-``, ``integration_``, ``e2e-`` or ``e2e_``, that
     isn't itself under a ``unit`` directory. So ``tests/unit/``, a flat
     ``tests/test_charm.py``, ``tests/scenario/`` and ``tests/v0/unit/``
-    all count. Integration, functional and Spread suites drive a real
-    deployment, so they are not unit tests.
+    all count. Integration, functional, Spread and end-to-end suites
+    drive a real deployment, so they are not unit tests.
     """
 
     category = "TESTING"
