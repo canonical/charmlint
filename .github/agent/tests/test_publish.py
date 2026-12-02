@@ -205,6 +205,15 @@ def test_check_tree_rejects_paths_off_the_allowlist(repo: tuple[pathlib.Path, st
     assert any(p.startswith("RULES_TRACKER.md:") for p in problems)
 
 
+def test_check_tree_rejects_deletions(repo: tuple[pathlib.Path, str]) -> None:
+    path, _ = repo
+    (path / "tests/test_old.py").unlink()
+    (path / "src/charmlint/_rules/existing.py").unlink()
+    problems = staged_problems(repo)
+    assert "tests/test_old.py: deleting a file isn't allowed" in problems
+    assert "src/charmlint/_rules/existing.py: deleting a file isn't allowed" in problems
+
+
 def test_check_tree_rejects_symlinks_and_executables(repo: tuple[pathlib.Path, str]) -> None:
     path, _ = repo
     (path / "tests/link").symlink_to("/etc/passwd")

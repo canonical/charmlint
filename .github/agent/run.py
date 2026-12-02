@@ -1663,7 +1663,9 @@ def check_tree(repo: pathlib.Path, start: str) -> list[str]:
             # make one look like something else, such as a plan.
             problems.append(f"a path with control characters ({json.dumps(path)[:200]})")
             continue
-        if status not in ("A", "M", "D"):
+        if status == "D":
+            problems.append(f"{path}: deleting a file isn't allowed")
+        elif status not in ("A", "M"):
             problems.append(f"{path}: change type {status} isn't allowed")
         if {old_mode, new_mode} - {"000000", "100644"}:
             problems.append(f"{path}: mode {old_mode} -> {new_mode} isn't allowed")
