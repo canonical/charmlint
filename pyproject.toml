@@ -35,7 +35,7 @@ dev = [
     "pip-audit==2.10.1",
     "pre-commit-hooks==6.0.0",
     "ruff==0.17.6",
-    "ty==0.0.109",
+    "ty==0.0.111",
     "zizmor==1.33.1",
 ]
 
