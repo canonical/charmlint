@@ -85,6 +85,7 @@ select = [
     "ANN", # flake8-annotations
     "A",   # flake8-builtins
     "N",   # pep8-naming
+    "blind-except",  # BLE001
     "blanket-noqa",  # PGH004
     "pytest-assert-in-except",  # PT017
     "print",  # T201
