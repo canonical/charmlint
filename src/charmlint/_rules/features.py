@@ -621,6 +621,44 @@ class CharmObservesNoEvents(Rule):
     reference_url = (
         "https://canonical.com/juju/docs/ops/latest/reference/ops/#ops.Framework.observe"
     )
+    example = {
+        "charmcraft.yaml": """
+            name: web-frontend
+        """,
+        "src/charm.py": """
+            import ops
+
+
+            class WebFrontendCharm(ops.CharmBase):
+                def __init__(self, framework: ops.Framework):
+                    super().__init__(framework)
+
+                def _on_start(self, event: ops.StartEvent) -> None:
+                    self.unit.status = ops.ActiveStatus()
+
+
+            if __name__ == "__main__":
+                ops.main(WebFrontendCharm)
+        """,
+    }
+    fix = {
+        "src/charm.py": """
+            import ops
+
+
+            class WebFrontendCharm(ops.CharmBase):
+                def __init__(self, framework: ops.Framework):
+                    super().__init__(framework)
+                    framework.observe(self.on.start, self._on_start)
+
+                def _on_start(self, event: ops.StartEvent) -> None:
+                    self.unit.status = ops.ActiveStatus()
+
+
+            if __name__ == "__main__":
+                ops.main(WebFrontendCharm)
+        """,
+    }
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         first_path: str | None = None

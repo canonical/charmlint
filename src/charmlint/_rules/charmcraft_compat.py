@@ -505,6 +505,29 @@ class InvalidStorage(Rule):
     description = "Storage definition that Juju will not accept"
     default_severity = models.Severity.ERROR
     reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-storage"
+    example = {
+        "charmcraft.yaml": """
+            name: web-frontend
+            type: charm
+            storage:
+              uploads:
+                type: filesystem
+                location: /var/lib/web-frontend/uploads
+                multiple: 1-3
+        """,
+    }
+    fix = {
+        "charmcraft.yaml": """
+            name: web-frontend
+            type: charm
+            storage:
+              uploads:
+                type: filesystem
+                location: /var/lib/web-frontend/uploads
+                multiple:
+                  range: 1-3
+        """,
+    }
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         diagnostics: list[models.Diagnostic] = []
@@ -598,6 +621,26 @@ class UnknownStorageField(Rule):
     description = "Unrecognised field inside a storage definition (possible typo)"
     default_severity = models.Severity.WARNING
     reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-storage"
+    example = {
+        "charmcraft.yaml": """
+            name: web-frontend
+            type: charm
+            storage:
+              uploads:
+                type: filesystem
+                directory: /var/lib/web-frontend/uploads
+        """,
+    }
+    fix = {
+        "charmcraft.yaml": """
+            name: web-frontend
+            type: charm
+            storage:
+              uploads:
+                type: filesystem
+                location: /var/lib/web-frontend/uploads
+        """,
+    }
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         diagnostics: list[models.Diagnostic] = []
@@ -984,6 +1027,33 @@ class RedeclaredExtensionRelation(Rule):
     description = "12-factor charm re-declares a relation its extension already provides"
     default_severity = models.Severity.ERROR
     reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/extensions/"
+    example = {
+        "charmcraft.yaml": """
+            name: web-frontend
+            type: charm
+            extensions:
+              - flask-framework
+            requires:
+              ingress:
+                interface: ingress
+                limit: 1
+              database:
+                interface: postgresql_client
+                limit: 1
+        """,
+    }
+    fix = {
+        "charmcraft.yaml": """
+            name: web-frontend
+            type: charm
+            extensions:
+              - flask-framework
+            requires:
+              database:
+                interface: postgresql_client
+                limit: 1
+        """,
+    }
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         extension = next(
@@ -1114,6 +1184,31 @@ class OverrideBuildSkipsDefault(Rule):
     description = "override-build never runs 'craftctl default' for a Python plugin"
     default_severity = models.Severity.WARNING
     reference_url = "https://canonical.com/juju/docs/charmcraft/stable/common/craft-parts/reference/part_properties/#override-build"
+    example = {
+        "charmcraft.yaml": """
+            name: web-frontend
+            type: charm
+            parts:
+              charm:
+                plugin: charm
+                source: .
+                override-build: |
+                  cp -r templates "$CRAFT_PART_INSTALL/templates"
+        """,
+    }
+    fix = {
+        "charmcraft.yaml": """
+            name: web-frontend
+            type: charm
+            parts:
+              charm:
+                plugin: charm
+                source: .
+                override-build: |
+                  craftctl default
+                  cp -r templates "$CRAFT_PART_INSTALL/templates"
+        """,
+    }
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         parts = context.metadata.get("parts")
@@ -1171,6 +1266,32 @@ class SnapcraftInOverride(Rule):
     description = "Part override uses snapcraftctl or $SNAPCRAFT_* instead of craftctl or $CRAFT_*"
     default_severity = models.Severity.ERROR
     reference_url = "https://canonical.com/juju/docs/charmcraft/stable/common/craft-parts/reference/part_properties/#override-build"
+    example = {
+        "charmcraft.yaml": """
+            name: web-frontend
+            type: charm
+            parts:
+              charm:
+                plugin: charm
+                source: .
+                override-build: |
+                  snapcraftctl build
+                  cp -r templates "$SNAPCRAFT_PART_INSTALL/templates"
+        """,
+    }
+    fix = {
+        "charmcraft.yaml": """
+            name: web-frontend
+            type: charm
+            parts:
+              charm:
+                plugin: charm
+                source: .
+                override-build: |
+                  craftctl default
+                  cp -r templates "$CRAFT_PART_INSTALL/templates"
+        """,
+    }
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         parts = context.metadata.get("parts")

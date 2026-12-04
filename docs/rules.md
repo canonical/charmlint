@@ -732,6 +732,37 @@ such as the legacy way of building a reactive charm with the `charm`
 plugin as a shell around `charm build`, should be suppressed with a
 `noqa` on the `override-build` line.
 
+Example:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+type: charm
+parts:
+  charm:
+    plugin: charm
+    source: .
+    override-build: |
+      cp -r templates "$CRAFT_PART_INSTALL/templates"
+```
+
+Fix:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+type: charm
+parts:
+  charm:
+    plugin: charm
+    source: .
+    override-build: |
+      craftctl default
+      cp -r templates "$CRAFT_PART_INSTALL/templates"
+```
+
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/common/craft-parts/reference/part_properties/#override-build>
 
 ### CHARMCRAFT-011 snapcraft-in-override
@@ -753,6 +784,38 @@ pack.
 
 Comments are ignored, so an override script that mentions
 `snapcraftctl` in a comment isn't flagged.
+
+Example:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+type: charm
+parts:
+  charm:
+    plugin: charm
+    source: .
+    override-build: |
+      snapcraftctl build
+      cp -r templates "$SNAPCRAFT_PART_INSTALL/templates"
+```
+
+Fix:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+type: charm
+parts:
+  charm:
+    plugin: charm
+    source: .
+    override-build: |
+      craftctl default
+      cp -r templates "$CRAFT_PART_INSTALL/templates"
+```
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/common/craft-parts/reference/part_properties/#override-build>
 
@@ -777,6 +840,35 @@ never shares it), so that is an error. `shared: false` is reported
 as information: it's what Juju assumes anyway, so the key does
 nothing.
 
+Example:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+type: charm
+storage:
+  uploads:
+    type: filesystem
+    location: /var/lib/web-frontend/uploads
+    multiple: 1-3
+```
+
+Fix:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+type: charm
+storage:
+  uploads:
+    type: filesystem
+    location: /var/lib/web-frontend/uploads
+    multiple:
+      range: 1-3
+```
+
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-storage>
 
 ### CHARMCRAFT-013 redeclared-extension-relation
@@ -795,6 +887,39 @@ check — charmcraft packs it, and the charm's own entry is the one that
 ships — so only `charmcraft.yaml` is reported. Reporting it here
 names the problem before a pack rather than partway through one.
 
+Example:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+type: charm
+extensions:
+  - flask-framework
+requires:
+  ingress:
+    interface: ingress
+    limit: 1
+  database:
+    interface: postgresql_client
+    limit: 1
+```
+
+Fix:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+type: charm
+extensions:
+  - flask-framework
+requires:
+  database:
+    interface: postgresql_client
+    limit: 1
+```
+
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/extensions/>
 
 ### CHARMCRAFT-014 unknown-storage-field
@@ -805,6 +930,32 @@ Flag unrecognised keys inside storage definitions.
 
 Juju silently ignores a key it doesn't know, so `directory:` instead
 of `location:` deploys, but mounts somewhere else.
+
+Example:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+type: charm
+storage:
+  uploads:
+    type: filesystem
+    directory: /var/lib/web-frontend/uploads
+```
+
+Fix:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+type: charm
+storage:
+  uploads:
+    type: filesystem
+    location: /var/lib/web-frontend/uploads
+```
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-storage>
 
@@ -1773,6 +1924,53 @@ observing on the charm's behalf:
   (a charm library, say), which can observe the charm's events itself,
   or reconciles unconditionally in `__init__`.
 
+Example:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+```
+
+`src/charm.py`
+
+```python
+import ops
+
+
+class WebFrontendCharm(ops.CharmBase):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+
+    def _on_start(self, event: ops.StartEvent) -> None:
+        self.unit.status = ops.ActiveStatus()
+
+
+if __name__ == "__main__":
+    ops.main(WebFrontendCharm)
+```
+
+Fix:
+
+`src/charm.py`
+
+```python
+import ops
+
+
+class WebFrontendCharm(ops.CharmBase):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on.start, self._on_start)
+
+    def _on_start(self, event: ops.StartEvent) -> None:
+        self.unit.status = ops.ActiveStatus()
+
+
+if __name__ == "__main__":
+    ops.main(WebFrontendCharm)
+```
+
 Reference: <https://canonical.com/juju/docs/ops/latest/reference/ops/#ops.Framework.observe>
 
 ## LIBRARY
@@ -2320,6 +2518,68 @@ layer read from a YAML file. A fast-starting
 workload whose author really does want Kubernetes to restart the
 container can suppress the rule on that line.
 
+Example:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+```
+
+`src/charm.py`
+
+```python
+import ops
+
+
+class WebFrontendCharm(ops.CharmBase):
+    def _pebble_layer(self) -> ops.pebble.LayerDict:
+        return {
+            "services": {
+                "web": {
+                    "override": "replace",
+                    "command": "/usr/bin/web-server",
+                    "startup": "enabled",
+                },
+            },
+            "checks": {
+                "web-up": {
+                    "override": "replace",
+                    "level": "alive",
+                    "http": {"url": "http://localhost:8080/health"},
+                },
+            },
+        }
+```
+
+Fix:
+
+`src/charm.py`
+
+```python
+import ops
+
+
+class WebFrontendCharm(ops.CharmBase):
+    def _pebble_layer(self) -> ops.pebble.LayerDict:
+        return {
+            "services": {
+                "web": {
+                    "override": "replace",
+                    "command": "/usr/bin/web-server",
+                    "startup": "enabled",
+                    "on-check-failure": {"web-up": "restart"},
+                },
+            },
+            "checks": {
+                "web-up": {
+                    "override": "replace",
+                    "http": {"url": "http://localhost:8080/health"},
+                },
+            },
+        }
+```
+
 Reference: <https://canonical.com/juju/docs/ops/latest/howto/manage-containers/manage-pebble-health-checks/>
 
 ## PERFORMANCE
@@ -2358,6 +2618,51 @@ the `else` clause of a loop isn't examined.
 
 Move the logging out of the loop (log a summary afterwards), or limit it
 to the exceptional case.
+
+Example:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+```
+
+`src/charm.py`
+
+```python
+import logging
+
+import ops
+
+logger = logging.getLogger(__name__)
+
+
+class WebFrontendCharm(ops.CharmBase):
+    def _publish_url(self, url: str) -> None:
+        for relation in self.model.relations["backend"]:
+            logger.info("Publishing URL to backend relation %d", relation.id)
+            relation.data[self.app]["url"] = url
+```
+
+Fix:
+
+`src/charm.py`
+
+```python
+import logging
+
+import ops
+
+logger = logging.getLogger(__name__)
+
+
+class WebFrontendCharm(ops.CharmBase):
+    def _publish_url(self, url: str) -> None:
+        relations = self.model.relations["backend"]
+        for relation in relations:
+            relation.data[self.app]["url"] = url
+        logger.info("Published URL to %d backend relations", len(relations))
+```
 
 Reference: <https://canonical.com/juju/docs/juju-cli/latest/reference/hook-command/list-of-hook-commands/juju-log/>
 
@@ -2850,5 +3155,40 @@ nor does a package whose name only contains "scenario". A requirements
 file generated by `pip-compile` or `uv pip compile` is skipped:
 it lists `ops-scenario` because `ops[testing]` pulls it in, and
 the declaration to change is in the file it was compiled from.
+
+Example:
+
+`charmcraft.yaml`
+
+```yaml
+name: web-frontend
+type: charm
+```
+
+`pyproject.toml`
+
+```toml
+[project]
+name = "web-frontend"
+version = "0.1.0"
+dependencies = ["ops>=3,<4"]
+
+[dependency-groups]
+unit = ["ops-scenario>=8,<9", "pytest>=8,<9"]
+```
+
+Fix:
+
+`pyproject.toml`
+
+```toml
+[project]
+name = "web-frontend"
+version = "0.1.0"
+dependencies = ["ops>=3,<4"]
+
+[dependency-groups]
+unit = ["ops[testing]>=3,<4", "pytest>=8,<9"]
+```
 
 Reference: <https://canonical.com/juju/docs/ops/latest/explanation/state-transition-testing/>

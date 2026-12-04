@@ -176,6 +176,32 @@ class UsesOpsScenario(Rule):
     reference_url = (
         "https://canonical.com/juju/docs/ops/latest/explanation/state-transition-testing/"
     )
+    example = {
+        "charmcraft.yaml": """
+            name: web-frontend
+            type: charm
+        """,
+        "pyproject.toml": """
+            [project]
+            name = "web-frontend"
+            version = "0.1.0"
+            dependencies = ["ops>=3,<4"]
+
+            [dependency-groups]
+            unit = ["ops-scenario>=8,<9", "pytest>=8,<9"]
+        """,
+    }
+    fix = {
+        "pyproject.toml": """
+            [project]
+            name = "web-frontend"
+            version = "0.1.0"
+            dependencies = ["ops>=3,<4"]
+
+            [dependency-groups]
+            unit = ["ops[testing]>=3,<4", "pytest>=8,<9"]
+        """,
+    }
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         diagnostics = [

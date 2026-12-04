@@ -203,6 +203,59 @@ class PebbleCheckLevelAlive(Rule):
     description = "Pebble check uses level 'alive', which drives the Kubernetes liveness probe"
     default_severity = models.Severity.INFO
     reference_url = "https://canonical.com/juju/docs/ops/latest/howto/manage-containers/manage-pebble-health-checks/"
+    example = {
+        "charmcraft.yaml": """
+            name: web-frontend
+        """,
+        "src/charm.py": """
+            import ops
+
+
+            class WebFrontendCharm(ops.CharmBase):
+                def _pebble_layer(self) -> ops.pebble.LayerDict:
+                    return {
+                        "services": {
+                            "web": {
+                                "override": "replace",
+                                "command": "/usr/bin/web-server",
+                                "startup": "enabled",
+                            },
+                        },
+                        "checks": {
+                            "web-up": {
+                                "override": "replace",
+                                "level": "alive",
+                                "http": {"url": "http://localhost:8080/health"},
+                            },
+                        },
+                    }
+        """,
+    }
+    fix = {
+        "src/charm.py": """
+            import ops
+
+
+            class WebFrontendCharm(ops.CharmBase):
+                def _pebble_layer(self) -> ops.pebble.LayerDict:
+                    return {
+                        "services": {
+                            "web": {
+                                "override": "replace",
+                                "command": "/usr/bin/web-server",
+                                "startup": "enabled",
+                                "on-check-failure": {"web-up": "restart"},
+                            },
+                        },
+                        "checks": {
+                            "web-up": {
+                                "override": "replace",
+                                "http": {"url": "http://localhost:8080/health"},
+                            },
+                        },
+                    }
+        """,
+    }
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         diagnostics: list[models.Diagnostic] = []
