@@ -51,8 +51,13 @@ from charmlint._rules import get_all_rules
 # directory is equivalent to a fresh one per example. Suppress the
 # health check globally for the module. ``max_examples`` is Hypothesis's
 # default.
+#
+# No deadline: each example lints a whole charm with every rule, so how
+# long it takes depends on the machine and grows with each new rule. With
+# the default 200 ms deadline, the tests fail at random on a slower runner.
 _charm_settings = settings(
     suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
+    deadline=None,
 )
 
 # ---------------------------------------------------------------------------
