@@ -645,10 +645,26 @@ Expected features.
 
 Detect a Pebble layer whose services have no health checks.
 
-Scoped to a layer the charm builds in its own source: a workload
-whose plan comes from the rock, or from a helper library installed as
-a dependency, may well have checks this rule cannot see, so there is
-nothing to say about it.
+Pebble only knows that a service's process is running. A health check
+tells it, and through it Juju and the charm, whether the workload is
+actually serving, so a Kubernetes charm that defines services should
+define a check for them too.
+
+The rule looks at layers the charm writes out in its own source, as a
+dict literal, as `LayerDict(...)` keyword arguments, or as a YAML
+string, and reports once per charm, on the first layer with services.
+It stays quiet wherever the charm might have checks that charmlint
+cannot see:
+
+* No layer with services is written out in the charm's source: the
+  plan comes from the rock, or from a library installed as a
+  dependency.
+* Any layer in the charm's source has a `checks` section, even one
+  whose contents are computed.
+* The charm calls `get_check`, `get_checks`, `start_checks` or
+  `stop_checks` on a container, observes
+  `<container>_pebble_check_failed`, or passes a keyword argument
+  naming Pebble or readiness checks to a helper.
 
 Reference: <https://ubuntu.com/docs/pebble/reference/health-checks/>
 
@@ -658,9 +674,26 @@ Reference: <https://ubuntu.com/docs/pebble/reference/health-checks/>
 
 Detect Pebble checks that nothing responds to when they fail.
 
-The complement of `MissingPebbleChecks`: this one fires only
-where that one does not, on a charm that went to the trouble of
-defining checks and then left the failure unhandled.
+A check that fails does nothing by itself. Either the charm observes
+`<container>_pebble_check_failed` and reports or repairs the
+problem, or a service names the check under `on-check-failure` so
+that Pebble restarts it. With neither, the unit's status goes on
+saying the workload is fine. A check with a `level` also feeds the
+container's Kubernetes probes, which the charm does not hear about
+either.
+
+The rule looks at checks the charm writes out in its own source and
+reports once per charm, on the first of them. It stays quiet when:
+
+* The charm observes `<container>_pebble_check_failed`, or might do
+  so somewhere charmlint cannot see: an observe call that could not
+  be read statically, or a charm class built on a framework base
+  rather than directly on `ops.CharmBase`.
+* Any service in the charm's source sets `on-check-failure`.
+* The charm calls `get_check`, `get_checks`, `start_checks` or
+  `stop_checks` on a container, or passes a keyword argument naming
+  Pebble or readiness checks to a helper, such as
+  `block_if_pebble_checks_failing`.
 
 Reference: <https://canonical.com/juju/docs/ops/latest/reference/ops/#ops.PebbleCheckFailedEvent>
 
