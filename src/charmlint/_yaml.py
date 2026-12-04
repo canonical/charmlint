@@ -81,6 +81,26 @@ def load(path: pathlib.Path) -> models.Yaml:
     return root
 
 
+def loads(text: str, source: str) -> models.Yaml | None:
+    """Parse a YAML document held in a string, such as a Pebble layer literal.
+
+    Lines are 1-based within *text*. Returns ``None`` for anything that
+    isn't a well-formed mapping: an inline document that doesn't parse is
+    not the linter's to report, so there is no error to raise.
+    """
+    loader = _SafeLoader(text)
+    try:
+        node = loader.get_single_node()
+        root = None if node is None else _build(node, loader, source, line=None)
+    except (yaml.YAMLError, TypeError, RecursionError):
+        return None
+    finally:
+        loader.dispose()
+    if root is None or not isinstance(root.value, dict):
+        return None
+    return root
+
+
 def merge(primary: models.Yaml, fallback: models.Yaml) -> models.Yaml:
     """Merge two metadata mappings, *primary* winning on duplicate keys.
 
@@ -113,6 +133,23 @@ def option_type(option: models.Yaml) -> str | None:
     """
     declared = option.get("type").value
     return declared if isinstance(declared, str) else None
+
+
+def part_plugin(part_name: object, part: models.Yaml) -> str | None:
+    """The plugin a ``parts`` entry builds with, or ``None`` if it names none.
+
+    craft-parts uses the part's name as its plugin when ``plugin`` is
+    empty, so a bare ``uv:`` part builds with the uv plugin. Charmcraft
+    itself only fills in a *missing* ``plugin``, and refuses to pack a
+    part with ``plugin: ""``; treating empty as missing here is
+    deliberately lenient, since the pack failure is the real problem.
+    A plugin
+    (or, with no plugin, a part name) that isn't a string names no
+    plugin, and a list or mapping there is unhashable, so a rule testing
+    membership of a set of plugin names would raise rather than report.
+    """
+    plugin = part.get("plugin").value or part_name
+    return plugin if isinstance(plugin, str) else None
 
 
 def _build(node: yaml.Node, loader: Any, source: str, line: int | None) -> models.Yaml:
