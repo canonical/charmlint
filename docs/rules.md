@@ -36,7 +36,9 @@ config file overrides it per rule.
 | [CHARMCRAFT-008](#charmcraft-008-charm-user) | `charm-user` | Warning | Kubernetes charm runs its hooks as root, or declares an invalid 'charm-user' |
 | [CHARMCRAFT-009](#charmcraft-009-container-runs-as-root) | `container-runs-as-root` | Warning | Workload container runs as root, has mismatched uid/gid, or uses a nonstandard identity |
 | [CHARMCRAFT-010](#charmcraft-010-override-build-skips-default) | `override-build-skips-default` | Warning | override-build never runs 'craftctl default' for a Python plugin |
+| [CHARMCRAFT-012](#charmcraft-012-invalid-storage) | `invalid-storage` | Error | Storage definition that Juju will not accept |
 | [CHARMCRAFT-013](#charmcraft-013-redeclared-extension-relation) | `redeclared-extension-relation` | Error | 12-factor charm re-declares a relation its extension already provides |
+| [CHARMCRAFT-014](#charmcraft-014-unknown-storage-field) | `unknown-storage-field` | Warning | Unrecognised field inside a storage definition (possible typo) |
 | [CONFIG-001](#config-001-config-missing-type) | `config-missing-type` | Warning | Config option is missing a type |
 | [CONFIG-002](#config-002-config-missing-default) | `config-missing-default` | Info | Config option is missing a default value |
 | [CONFIG-003](#config-003-config-missing-description) | `config-missing-description` | Warning | Config option is missing a description |
@@ -54,6 +56,7 @@ config file overrides it per rule.
 | [FEATURES-005](#features-005-no-set-workload-version) | `no-set-workload-version` | Info | Charm never calls set_workload_version() |
 | [FEATURES-006](#features-006-hardcoded-workload-version) | `hardcoded-workload-version` | Warning | Workload version is a hardcoded constant, not read from the workload |
 | [FEATURES-007](#features-007-no-config-changed-observer) | `no-config-changed-observer` | Warning | Charm declares config options but does not observe config-changed |
+| [FEATURES-008](#features-008-charm-observes-no-events) | `charm-observes-no-events` | Warning | Charm class never observes any event |
 | [LIBRARY-001](#library-001-fetch-libs-has-pypi) | `fetch-libs-has-pypi` | Warning | Deprecated Charmhub library has PyPI replacement |
 | [METADATA-001](#metadata-001-missing-name) | `missing-name` | Error | Empty or missing 'name' field in charm metadata |
 | [METADATA-002](#metadata-002-missing-display-name) | `missing-display-name` | Warning | Empty or missing 'display-name'/'title' field |
@@ -352,6 +355,29 @@ plugin as a shell around `charm build`, should be suppressed with a
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/common/craft-parts/reference/part_properties/#override-build>
 
+### CHARMCRAFT-012 invalid-storage
+
+**Error** — Storage definition that Juju will not accept
+
+Flag storage definitions that `juju deploy` will reject.
+
+`charmcraft pack` does not validate the `storage` block, so a bad
+definition packs cleanly and only fails at deploy time. Juju rejects
+a definition that isn't a mapping, one with a missing `type` or a
+`type` other than `filesystem` or `block`, a `location` on
+`block` storage, and a `multiple` that isn't a mapping with a
+`range`. A key Juju doesn't know is reported by CHARMCRAFT-014
+instead.
+
+`shared` is in Juju's storage schema, but Juju has never implemented
+shared storage. Juju 3 refuses to deploy a charm with `shared: true`
+storage, and Juju 4 refuses unless the storage is optional (and then
+never shares it), so that is an error. `shared: false` is reported
+as information: it's what Juju assumes anyway, so the key does
+nothing.
+
+Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-storage>
+
 ### CHARMCRAFT-013 redeclared-extension-relation
 
 **Error** — 12-factor charm re-declares a relation its extension already provides
@@ -369,6 +395,17 @@ ships — so only `charmcraft.yaml` is reported. Reporting it here
 names the problem before a pack rather than partway through one.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/extensions/>
+
+### CHARMCRAFT-014 unknown-storage-field
+
+**Warning** — Unrecognised field inside a storage definition (possible typo)
+
+Flag unrecognised keys inside storage definitions.
+
+Juju silently ignores a key it doesn't know, so `directory:` instead
+of `location:` deploys, but mounts somewhere else.
+
+Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-storage>
 
 ## CONFIG
 
@@ -724,6 +761,33 @@ next run, and one that applies its configuration outside ops
 altogether, such as in the entry point before it calls `ops.main`.
 
 Reference: <https://canonical.com/juju/docs/ops/latest/howto/manage-configuration/>
+
+### FEATURES-008 charm-observes-no-events
+
+**Warning** — Charm class never observes any event
+
+Flag a charm class that never observes an event.
+
+Juju runs a hook for every event, but a charm only reacts to the ones
+it observes. A charm whose class never calls `framework.observe`
+deploys cleanly, runs every hook, does nothing, and leaves the unit at
+`unknown` status with no error to explain why. No real charm should
+observe nothing.
+
+The rule stays quiet wherever something charmlint cannot see might be
+observing on the charm's behalf:
+
+* An observe call could not be read statically, such as a helper that
+  observes a list of events.
+* A charm class is built on a framework base class or a mixin, or no
+  plain `ops.CharmBase` subclass was found in the charm's own source.
+* `ops.main()` is handed a charm class that isn't a plain one defined
+  in the charm's own source, such as one imported from a shared package.
+* A charm class hands `self` to a collaborator in `__init__`
+  (a charm library, say), which can observe the charm's events itself,
+  or reconciles unconditionally in `__init__`.
+
+Reference: <https://canonical.com/juju/docs/ops/latest/reference/ops/#ops.Framework.observe>
 
 ## LIBRARY
 
