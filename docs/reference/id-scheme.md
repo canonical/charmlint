@@ -43,7 +43,7 @@ charmlint rule IDs follow the form `CATEGORY-###`, such as `SECURITY-001` and `M
 | OPS | Operational readiness |
 | EVENTS | Event lifecycle completeness |
 
-The catalogue is mirrored in code as `charmlint._rules.CATEGORIES`. A rule may only declare a category from that list, and configuration may only name one from it, so a typo in either is reported rather than silently matching nothing. Adding a category means adding it in both places.
+The catalogue is mirrored in code as `charmlint._rules.CATEGORIES`. A rule may only declare a category from that list, and configuration may only name one from it, so a typo in either is reported rather than silently matching nothing. A category that has no rules yet names nothing, so configuration that names it is rejected too. Adding a category means adding it in both places.
 
 ## Rule names
 
