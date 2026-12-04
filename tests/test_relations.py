@@ -17,8 +17,7 @@ def _charm(charm_dir: pathlib.Path, body: str) -> None:
     write_charmcraft_yaml(charm_dir, {"name": "x"})
     write_charm_source(
         charm_dir,
-        f"import datetime\nimport glob\nimport json\n"
-        f"import secrets\nimport time\nimport uuid\n\n\n"
+        f"import glob\nimport json\nimport os\nimport pathlib\n\nimport yaml\n\n\n"
         f"def publish(self, relation, payload, names):\n{body}",
     )
 
@@ -40,8 +39,44 @@ class TestUnorderedValueInDatabag:
         _charm(tmp_charm, '    relation.data[self.app]["f"] = ",".join(glob.glob("/x/*"))\n')
         assert len(_hits(tmp_charm, "RELATIONS-003")) == 1
 
+    @pytest.mark.parametrize(
+        ("value", "reason"),
+        [
+            ("{*names}", "A set"),
+            ("frozenset(names)", "A set"),
+            ("set(names).union(payload)", "A set"),
+            ("names.intersection(payload)", "A set"),
+            ("names.difference(payload)", "A set"),
+            ("names.symmetric_difference(payload)", "A set"),
+            ('glob.iglob("/x/*")', "A glob result"),
+            ('pathlib.Path("/x").rglob("*.crt")', "A glob result"),
+            ('os.listdir("/x")', "A directory listing"),
+            ('os.scandir("/x")', "A directory listing"),
+        ],
+    )
+    def test_unordered_sources_flagged(self, tmp_charm: pathlib.Path, value: str, reason: str):
+        _charm(tmp_charm, f'    relation.data[self.app]["u"] = str(list({value}))\n')
+        (hit,) = _hits(tmp_charm, "RELATIONS-003")
+        assert hit.message.startswith(f"{reason} is written to a relation databag")
+
     def test_update_call_flagged(self, tmp_charm: pathlib.Path):
         _charm(tmp_charm, '    relation.data[self.app].update({"u": str(set(names))})\n')
+        assert len(_hits(tmp_charm, "RELATIONS-003")) == 1
+
+    def test_update_outside_a_databag_not_flagged(self, tmp_charm: pathlib.Path):
+        _charm(tmp_charm, '    payload.update({"u": str(set(names))})\n')
+        assert not _hits(tmp_charm, "RELATIONS-003")
+
+    def test_update_from_a_set_of_pairs_not_flagged(self, tmp_charm: pathlib.Path):
+        # The order the pairs arrive in doesn't change what is written.
+        _charm(tmp_charm, '    relation.data[self.app].update({(n, "1") for n in names})\n')
+        assert not _hits(tmp_charm, "RELATIONS-003")
+
+    def test_one_diagnostic_per_written_value(self, tmp_charm: pathlib.Path):
+        _charm(
+            tmp_charm,
+            '    relation.data[self.app]["u"] = ",".join(set(names)) + ",".join(set(payload))\n',
+        )
         assert len(_hits(tmp_charm, "RELATIONS-003")) == 1
 
     def test_sorted_not_flagged(self, tmp_charm: pathlib.Path):
@@ -50,6 +85,10 @@ class TestUnorderedValueInDatabag:
 
     def test_set_outside_a_databag_not_flagged(self, tmp_charm: pathlib.Path):
         _charm(tmp_charm, '    payload["u"] = json.dumps(list(set(names)))\n')
+        assert not _hits(tmp_charm, "RELATIONS-003")
+
+    def test_other_mapping_keyed_by_an_entity_not_flagged(self, tmp_charm: pathlib.Path):
+        _charm(tmp_charm, '    self.cache[self.app]["u"] = ",".join(set(names))\n')
         assert not _hits(tmp_charm, "RELATIONS-003")
 
     def test_opaque_call_not_followed(self, tmp_charm: pathlib.Path):
@@ -80,6 +119,10 @@ class TestUnorderedValueInDatabag:
             '    relation.data[self.app]["u"] = "units:" + ",".join(set(names))\n',
             '    relation.data[self.app].update(u=",".join(set(names)))\n',
             '    relation.data[self.app]["u"]: str = ",".join(set(names))\n',
+            '    relation.data[self.app]["u"] = str(set(names)).encode().decode()\n',
+            '    relation.data[self.app]["u"] = "units={}".format(repr(set(names)))\n',
+            '    relation.data[self.app]["u"] = str(tuple(set(names)))\n',
+            '    relation.data[self.app]["u"] = str(dict({n: 1 for n in set(names)}))\n',
         ],
     )
     def test_carried_through_unchanged_flagged(self, tmp_charm: pathlib.Path, body: str):
@@ -94,6 +137,52 @@ class TestUnorderedValueInDatabag:
         assert not _hits(tmp_charm, "RELATIONS-003")
 
     @pytest.mark.parametrize(
+        "value",
+        [
+            # Sorting keys does nothing for a list, or for text that was
+            # already built from a set.
+            "json.dumps(list(set(names)), sort_keys=True)",
+            'json.dumps({"a": list(set(names))}, sort_keys=True)',
+            'json.dumps({"a": [n for n in set(names)]}, sort_keys=True)',
+            'json.dumps({"a": ",".join(set(names))}, sort_keys=True)',
+            'json.dumps({",".join(set(names)): 1 for _ in names}, sort_keys=True)',
+            "json.dumps(dict([(n, 1) for n in names], a=1) | {1: list(set(names))})",
+            "yaml.safe_dump(list(set(names)))",
+            'yaml.safe_dump("units=%s" % set(names))',
+            'yaml.safe_dump({"a": [str(set(names))]})',
+            # Without sorted keys, a mapping keeps the order it was built in.
+            "json.dumps({n: 1 for n in set(names)}, sort_keys=False)",
+            "yaml.safe_dump({n: 1 for n in set(names)}, sort_keys=False)",
+            "yaml.dump(dict.fromkeys(names) | {n: 1 for n in set(names)}, sort_keys=False)",
+        ],
+    )
+    def test_serialiser_does_not_settle_flagged(self, tmp_charm: pathlib.Path, value: str):
+        _charm(tmp_charm, f'    relation.data[self.app]["u"] = {value}\n')
+        assert len(_hits(tmp_charm, "RELATIONS-003")) == 1
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "json.dumps({n: 1 for n in set(names)}, sort_keys=True)",
+            'json.dumps({"a": {n: 1 for n in set(names)}}, sort_keys=True)',
+            "json.dumps([{n: 1 for n in set(names)}], sort_keys=True)",
+            "json.dumps([{n: 1 for n in set(names)} for _ in names], sort_keys=True)",
+            "json.dumps(dict({n: 1 for n in set(names)}), sort_keys=True)",
+            "json.dumps(dict(set(payload)), sort_keys=True)",
+            "json.dumps(dict([(n, 1) for n in set(names)]), sort_keys=True)",
+            # A flag the rule can't read isn't guessed at.
+            "json.dumps({n: 1 for n in set(names)}, sort_keys=self.stable)",
+            # PyYAML sorts keys unless told not to, and writes a set as a mapping.
+            "yaml.safe_dump({n: 1 for n in set(names)})",
+            "yaml.safe_dump(set(names))",
+            'yaml.dump({"a": set(names) - {"x"}}, sort_keys=True)',
+        ],
+    )
+    def test_sorted_keys_not_flagged(self, tmp_charm: pathlib.Path, value: str):
+        _charm(tmp_charm, f'    relation.data[self.app]["u"] = {value}\n')
+        assert not _hits(tmp_charm, "RELATIONS-003")
+
+    @pytest.mark.parametrize(
         "body",
         [
             # What the rule can't see is left alone, not guessed at: a name,
@@ -103,6 +192,8 @@ class TestUnorderedValueInDatabag:
             '    relation.data[self.app]["u"] = str(names)\n',
             # Names aren't followed, so a set bound to a local is missed.
             '    u = set(names)\n    relation.data[self.app]["u"] = ",".join(u)\n',
+            # ...which leaves nothing for an in-place ``list.sort`` to settle.
+            '    u = list(set(names))\n    u.sort()\n    relation.data[self.app]["u"] = ",".join(u)\n',
         ],
     )
     def test_unseen_values_not_flagged(self, tmp_charm: pathlib.Path, body: str):
