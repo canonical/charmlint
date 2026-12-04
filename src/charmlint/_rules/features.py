@@ -17,64 +17,92 @@ _UPGRADE_CHARM = "upgrade_charm"
 
 
 class NoUpgradeCharmObserver(Rule):
-    """Flag a charm that never handles the ``upgrade-charm`` event.
+    """Flag a charm that sets up on ``install`` and never handles ``upgrade-charm``.
 
-    An upgraded unit starts from whatever the previous revision left on
-    disk. A charm that installs a snap, writes a systemd unit, or keeps
-    on-disk state in ``install``, and never redoes any of it on
-    ``upgrade-charm``, leaves the unit running the old workload or the
-    old layout under new charm code.
+    Juju emits ``install`` once in a unit's life, and not again when the
+    charm is refreshed. A charm that installs packages, writes a systemd
+    unit, or lays out directories in its ``install`` handler, and nowhere
+    else, keeps doing that the way the revision that was first deployed
+    did it: a later revision that adds a package or changes the layout
+    never applies the change to units that already exist.
 
-    The rule stays quiet in the same places FEATURES-007 does, because
-    the question is the same one about a different event: the charm's own
-    source names the event anywhere, an observe call could not be read,
-    the charm class is built on something charmlint cannot see into, the
-    charm reconciles in ``__init__`` or hands a callback to a collaborator,
-    or it registers no observers at all. Only the charm's own code counts:
-    a vendored library that observes ``upgrade-charm`` refreshes its own
-    concern, not the charm's workload.
+    ``upgrade-charm`` is the event for redoing that work, but it is not
+    the only way to get it redone, and the rule stays quiet when the charm
+    has one of the others or has nothing to redo:
 
-    Informational: plenty of charms genuinely have nothing to do on an
-    upgrade, and Juju fires ``config-changed`` straight afterwards. A
-    charm in that position should suppress the rule with a ``file-ignore``
-    comment in the file that defines its charm class.
+    * The ``install`` handler also observes ``config-changed``, ``start``
+      or a ``pebble-ready`` event. Juju emits those after ``upgrade-charm``,
+      so the handler runs again on a refresh anyway.
+    * The ``install`` handler only sets a status.
+    * The charm declares ``containers``. Its unit is a new pod after a
+      refresh, with nothing of the previous revision's on disk, and its
+      workload is set up on ``pebble-ready``.
+    * The charm does not observe ``install`` at all.
+
+    It also stays quiet in the places FEATURES-007 does, where the charm
+    might be handling the event somewhere charmlint cannot see: the
+    charm's own source names ``upgrade-charm`` anywhere, an observe call
+    could not be read, the charm class is built on a framework base class
+    or a mixin, or the charm reconciles in ``__init__`` or hands a callback
+    to a collaborator. Only the charm's own code counts: a vendored library
+    that observes ``upgrade-charm`` refreshes its own concern, not the
+    charm's workload.
+
+    Informational, because the gap only bites once a revision changes what
+    ``install`` does, and a handler for another event may already repeat
+    the work by calling the same code. A charm in that position should
+    suppress the rule where it observes ``install``.
     """
 
     category = "FEATURES"
     number = 1
     name = "no-upgrade-charm-observer"
-    description = "Charm does not observe the upgrade-charm event"
+    description = "Charm sets up on install but never handles upgrade-charm"
     default_severity = models.Severity.INFO
     reference_url = "https://canonical.com/juju/docs/juju-cli/latest/reference/hook/#upgrade-charm"
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
-        anchor: tuple[str, int] | None = None
-        observer_count = 0
+        if context.metadata.get("containers"):
+            return []
+        charm_classes = 0
+        installs: list[tuple[models.Module, _ast.Observer]] = []
+        rerun: set[tuple[str, str]] = set()
         for module in context.charm_sources():
             if _mentions_event(module, _UPGRADE_CHARM) or _has_opaque_observe(module):
                 return []
             classes = _classes(module)
             if classes.framework or classes.holistic:
                 return []
-            if anchor is None and classes.first_line is not None:
-                anchor = (module.path, classes.first_line)
+            charm_classes += classes.plain
             for observer in _ast.observers(module):
-                observer_count += 1
-                if not observer.resolved or observer.event == _UPGRADE_CHARM:
+                if observer.event is None or observer.event == _UPGRADE_CHARM:
                     return []
-        if anchor is None or not observer_count:
+                if observer.event == "install":
+                    installs.append((module, observer))
+                elif _follows_upgrade_charm(observer.event) and observer.handler:
+                    rerun.add((module.path, observer.handler))
+        stale = [
+            (module, observer)
+            for module, observer in installs
+            # A handler that isn't one of the charm's own methods can't be
+            # followed, so say nothing about it.
+            if observer.handler is not None
+            and (module.path, observer.handler) not in rerun
+            and not _only_sets_status(module, observer.handler)
+        ]
+        if not charm_classes or not stale:
             return []
-        path, line = anchor
+        module, observer = stale[0]
         return [
             self.diagnostic(
-                "Charm never handles 'upgrade-charm', so an upgraded unit keeps whatever "
-                "the previous revision left on disk, with no chance to migrate it or "
-                "refresh the workload",
-                path=path,
-                line=line,
+                "Charm sets up the unit on 'install' but never handles 'upgrade-charm', "
+                "so a refreshed unit keeps the set-up of the revision it was deployed with",
+                path=module.path,
+                line=observer.call.lineno,
                 fix_hint=(
-                    "Add `framework.observe(self.on.upgrade_charm, self._on_upgrade_charm)` "
-                    "in __init__, or have a holistic handler reconcile the unit on it"
+                    "Observe `self.on.upgrade_charm` with a handler that redoes the set-up, "
+                    "or move the set-up into a handler that also observes `config_changed`, "
+                    "which Juju emits after both `install` and `upgrade-charm`"
                 ),
             )
         ]
@@ -802,6 +830,46 @@ def _delegates_to_collaborator(node: ast.ClassDef) -> bool:
             if passes_self and any(_is_self_attribute(a) for a in arguments):
                 return True
     return False
+
+
+def _follows_upgrade_charm(event: str) -> bool:
+    """Whether Juju emits *event* after ``upgrade-charm`` on a refresh.
+
+    The documented sequence is ``upgrade-charm``, ``config-changed``,
+    ``start`` and then, on Kubernetes, each ``pebble-ready``.
+    """
+    return event in {"config_changed", "start"} or event.endswith("_pebble_ready")
+
+
+def _only_sets_status(module: models.Module, handler: str) -> bool:
+    """Whether the method *handler* in *module* does nothing but set a status.
+
+    ``self.unit.status = ops.WaitingStatus(...)`` as the whole of an
+    ``install`` handler leaves nothing behind for a later revision to redo.
+    """
+    functions = [function for function in module.functions() if function.name == handler]
+    return bool(functions) and all(
+        _is_docstring(statement) or _assigns_status(statement)
+        for function in functions
+        for statement in function.body
+    )
+
+
+def _is_docstring(statement: ast.stmt) -> bool:
+    """Whether *statement* is a bare string, as a docstring is."""
+    return (
+        isinstance(statement, ast.Expr)
+        and isinstance(statement.value, ast.Constant)
+        and isinstance(statement.value.value, str)
+    )
+
+
+def _assigns_status(statement: ast.stmt) -> bool:
+    """Whether *statement* is ``<...>.status = <value>``."""
+    return isinstance(statement, ast.Assign) and all(
+        isinstance(target, ast.Attribute) and target.attr == "status"
+        for target in statement.targets
+    )
 
 
 def _reads_config(module: models.Module) -> bool:

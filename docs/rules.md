@@ -53,7 +53,7 @@ config file overrides it per rule.
 | [CORRECTNESS-008](#correctness-008-observe-target-mismatch) | `observe-target-mismatch` | Error | framework.observe() names an event or handler that cannot exist |
 | [CORRECTNESS-009](#correctness-009-container-name-mismatch) | `container-name-mismatch` | Error | get_container() names a container not declared in containers: |
 | [DOCUMENTATION-001](#documentation-001-no-readme) | `no-readme` | Warning | No README file found |
-| [FEATURES-001](#features-001-no-upgrade-charm-observer) | `no-upgrade-charm-observer` | Info | Charm does not observe the upgrade-charm event |
+| [FEATURES-001](#features-001-no-upgrade-charm-observer) | `no-upgrade-charm-observer` | Info | Charm sets up on install but never handles upgrade-charm |
 | [FEATURES-004](#features-004-no-assumes-juju-version) | `no-assumes-juju-version` | Info | No `assumes:` entry declaring a minimum Juju version |
 | [FEATURES-005](#features-005-no-set-workload-version) | `no-set-workload-version` | Info | Charm never calls set_workload_version() |
 | [FEATURES-006](#features-006-hardcoded-workload-version) | `hardcoded-workload-version` | Warning | Workload version is a hardcoded constant, not read from the workload |
@@ -640,29 +640,43 @@ Expected features.
 
 ### FEATURES-001 no-upgrade-charm-observer
 
-**Info** — Charm does not observe the upgrade-charm event
+**Info** — Charm sets up on install but never handles upgrade-charm
 
-Flag a charm that never handles the `upgrade-charm` event.
+Flag a charm that sets up on `install` and never handles `upgrade-charm`.
 
-An upgraded unit starts from whatever the previous revision left on
-disk. A charm that installs a snap, writes a systemd unit, or keeps
-on-disk state in `install`, and never redoes any of it on
-`upgrade-charm`, leaves the unit running the old workload or the
-old layout under new charm code.
+Juju emits `install` once in a unit's life, and not again when the
+charm is refreshed. A charm that installs packages, writes a systemd
+unit, or lays out directories in its `install` handler, and nowhere
+else, keeps doing that the way the revision that was first deployed
+did it: a later revision that adds a package or changes the layout
+never applies the change to units that already exist.
 
-The rule stays quiet in the same places FEATURES-007 does, because
-the question is the same one about a different event: the charm's own
-source names the event anywhere, an observe call could not be read,
-the charm class is built on something charmlint cannot see into, the
-charm reconciles in `__init__` or hands a callback to a collaborator,
-or it registers no observers at all. Only the charm's own code counts:
-a vendored library that observes `upgrade-charm` refreshes its own
-concern, not the charm's workload.
+`upgrade-charm` is the event for redoing that work, but it is not
+the only way to get it redone, and the rule stays quiet when the charm
+has one of the others or has nothing to redo:
 
-Informational: plenty of charms genuinely have nothing to do on an
-upgrade, and Juju fires `config-changed` straight afterwards. A
-charm in that position should suppress the rule with a `file-ignore`
-comment in the file that defines its charm class.
+* The `install` handler also observes `config-changed`, `start`
+  or a `pebble-ready` event. Juju emits those after `upgrade-charm`,
+  so the handler runs again on a refresh anyway.
+* The `install` handler only sets a status.
+* The charm declares `containers`. Its unit is a new pod after a
+  refresh, with nothing of the previous revision's on disk, and its
+  workload is set up on `pebble-ready`.
+* The charm does not observe `install` at all.
+
+It also stays quiet in the places FEATURES-007 does, where the charm
+might be handling the event somewhere charmlint cannot see: the
+charm's own source names `upgrade-charm` anywhere, an observe call
+could not be read, the charm class is built on a framework base class
+or a mixin, or the charm reconciles in `__init__` or hands a callback
+to a collaborator. Only the charm's own code counts: a vendored library
+that observes `upgrade-charm` refreshes its own concern, not the
+charm's workload.
+
+Informational, because the gap only bites once a revision changes what
+`install` does, and a handler for another event may already repeat
+the work by calling the same code. A charm in that position should
+suppress the rule where it observes `install`.
 
 Reference: <https://canonical.com/juju/docs/juju-cli/latest/reference/hook/#upgrade-charm>
 

@@ -32,8 +32,12 @@ _UPGRADE_CHARM = """\
     class Charm(ops.CharmBase):
         def __init__(self, framework):
             super().__init__(framework)
-            self.framework.observe(self.on.config_changed, self._on_event)
+            self.framework.observe(self.on.install, self._on_install)
+            self.framework.observe(self.on.update_status, self._on_event)
             {observe}
+
+        def _on_install(self, event):
+            {install}
 
         def _on_event(self, event):
             pass
@@ -43,9 +47,9 @@ _UPGRADE_CHARM = """\
 """
 
 
-def _upgrade_charm(observe: str = "pass") -> str:
-    """A charm that observes config-changed, plus *observe* in ``__init__``."""
-    return _UPGRADE_CHARM.format(observe=observe)
+def _upgrade_charm(observe: str = "pass", install: str = "install_packages()") -> str:
+    """A charm whose install handler runs *install*, plus *observe* in ``__init__``."""
+    return _UPGRADE_CHARM.format(observe=observe, install=install)
 
 
 class TestNoUpgradeCharmObserver:
@@ -56,16 +60,138 @@ class TestNoUpgradeCharmObserver:
         assert len(findings) == 1
         assert findings[0].severity == Severity.INFO
         assert "upgrade-charm" in findings[0].message
-        # Anchored on the charm class, so a file-ignore there can suppress it.
+        # Anchored where install is observed, so an ignore there can suppress it.
         assert findings[0].path == "src/charm.py"
-        assert findings[0].line == 3
+        assert findings[0].line == 6
 
     def test_other_observers_do_not_suppress(self, tmp_charm: pathlib.Path):
         findings = _upgrade_findings(
             tmp_charm,
-            _upgrade_charm("self.framework.observe(self.on.install, self._on_event)"),
+            _upgrade_charm("self.framework.observe(self.on.leader_elected, self._on_event)"),
         )
         assert len(findings) == 1
+
+    def test_no_install_observer_not_flagged(self, tmp_charm: pathlib.Path):
+        # Nothing is set up on install, so there is nothing to redo.
+        findings = _upgrade_findings(
+            tmp_charm,
+            """\
+            import ops
+
+            class Charm(ops.CharmBase):
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    framework.observe(self.on.config_changed, self._on_event)
+
+                def _on_event(self, event):
+                    install_packages()
+            """,
+        )
+        assert findings == []
+
+    @pytest.mark.parametrize("event", ["config_changed", "start", "workload_pebble_ready"])
+    def test_install_handler_that_runs_after_upgrade_not_flagged(
+        self, tmp_charm: pathlib.Path, event: str
+    ):
+        # Juju emits these after upgrade-charm, so the handler runs again.
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm(f"self.framework.observe(self.on.{event}, self._on_install)"),
+        )
+        assert findings == []
+
+    @pytest.mark.parametrize("event", ["config_changed", "start"])
+    def test_separate_handler_after_upgrade_still_flagged(
+        self, tmp_charm: pathlib.Path, event: str
+    ):
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm(f"self.framework.observe(self.on.{event}, self._on_event)"),
+        )
+        assert len(findings) == 1
+
+    @pytest.mark.parametrize("event", ["update_status", "leader_elected", "pebble_ready_thing"])
+    def test_install_handler_shared_with_an_unrelated_event_still_flagged(
+        self, tmp_charm: pathlib.Path, event: str
+    ):
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm(f"self.framework.observe(self.on.{event}, self._on_install)"),
+        )
+        assert len(findings) == 1
+
+    @pytest.mark.parametrize(
+        "install",
+        [
+            'self.unit.status = ops.WaitingStatus("waiting for relation")',
+            '"""Handle install."""; self.unit.status = self._status()',
+        ],
+    )
+    def test_install_handler_that_only_sets_status_not_flagged(
+        self, tmp_charm: pathlib.Path, install: str
+    ):
+        findings = _upgrade_findings(tmp_charm, _upgrade_charm(install=install))
+        assert findings == []
+
+    def test_install_handler_that_sets_status_and_works_flagged(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm(install="self.unit.status = ops.ActiveStatus(); install_packages()"),
+        )
+        assert len(findings) == 1
+
+    def test_install_handler_not_a_charm_method_not_flagged(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            """\
+            import ops
+
+            class Charm(ops.CharmBase):
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    self.workload = Workload()
+                    framework.observe(self.on.install, self.workload.install)
+            """,
+        )
+        assert findings == []
+
+    def test_kubernetes_charm_not_flagged(self, tmp_charm: pathlib.Path):
+        # The pod is new after a refresh, and pebble-ready sets the workload up.
+        write_charmcraft_yaml(tmp_charm, {"name": "test", "containers": {"workload": {}}})
+        write_charm_source(tmp_charm, textwrap.dedent(_upgrade_charm()))
+        assert [d for d in lint(tmp_charm) if d.rule_id == "FEATURES-001"] == []
+
+    def test_install_observed_in_another_module_flagged_there(self, tmp_charm: pathlib.Path):
+        write_charm_source(
+            tmp_charm,
+            textwrap.dedent(
+                """\
+                import ops
+
+                class Lifecycle(ops.Object):
+                    def __init__(self, charm):
+                        super().__init__(charm, "lifecycle")
+                        charm.framework.observe(charm.on.install, self._on_install)
+
+                    def _on_install(self, event):
+                        install_packages()
+                """
+            ),
+            filename="lifecycle.py",
+        )
+        findings = _upgrade_findings(
+            tmp_charm,
+            """\
+            import ops
+            from lifecycle import Lifecycle
+
+            class Charm(ops.CharmBase):
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    self.lifecycle = Lifecycle(self)
+            """,
+        )
+        assert [(d.path, d.line) for d in findings] == [("src/lifecycle.py", 6)]
 
     def test_upgrade_charm_observer_suppresses(self, tmp_charm: pathlib.Path):
         findings = _upgrade_findings(
@@ -161,10 +287,10 @@ class TestNoUpgradeCharmObserver:
             class Charm(CharmBase):
                 def __init__(self, framework):
                     super().__init__(framework)
-                    framework.observe(self.on.config_changed, self._on_event)
+                    framework.observe(self.on.install, self._on_install)
 
-                def _on_event(self, event):
-                    pass
+                def _on_install(self, event):
+                    install_packages()
             """,
         )
         assert len(findings) == 1
@@ -178,10 +304,10 @@ class TestNoUpgradeCharmObserver:
             class Charm(CharmBase):
                 def __init__(self, framework):
                     super().__init__(framework)
-                    framework.observe(self.on.config_changed, self._on_event)
+                    framework.observe(self.on.install, self._on_install)
 
-                def _on_event(self, event):
-                    pass
+                def _on_install(self, event):
+                    install_packages()
             """,
         )
         assert len(findings) == 1
