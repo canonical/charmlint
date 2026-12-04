@@ -464,6 +464,19 @@ class TestUsesOpsScenario:
         )
         assert [(d.path, d.line) for d in findings] == [("tests/requirements.txt", 1)]
 
+    def test_including_file_that_also_declares_is_reported(self, tmp_charm: pathlib.Path):
+        findings = _ops_scenario_findings(
+            tmp_charm,
+            {
+                "requirements-dev.txt": "-r tests/requirements.txt\nops-scenario<8\n",
+                "tests/requirements.txt": "ops-scenario\n",
+            },
+        )
+        assert [(d.path, d.line) for d in findings] == [
+            ("tests/requirements.txt", 1),
+            ("requirements-dev.txt", 2),
+        ]
+
     def test_tox_ini_deps_flagged(self, tmp_charm: pathlib.Path):
         findings = _ops_scenario_findings(
             tmp_charm,
