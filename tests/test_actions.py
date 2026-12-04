@@ -42,6 +42,24 @@ class TestActionMissingObserver:
         report = lint(tmp_charm)
         assert "ACTIONS-001" not in {d.rule_id for d in report}
 
+    def test_hooks_charm_with_vendored_lib_not_flagged(self, tmp_charm: pathlib.Path):
+        # A hooks-based charm handles each action with an executable in
+        # actions/. A library it vendors may import ops, but that is someone
+        # else's code and doesn't make this an ops charm.
+        write_charmcraft_yaml(
+            tmp_charm,
+            {"name": "test", "actions": {"do-thing": {"description": "x"}}},
+        )
+        (tmp_charm / "hooks").mkdir()
+        (tmp_charm / "hooks" / "install").write_text("#!/bin/sh\n")
+        (tmp_charm / "actions").mkdir()
+        (tmp_charm / "actions" / "do-thing").write_text("#!/bin/sh\n")
+        lib = tmp_charm / "lib" / "charms" / "other_charm" / "v0"
+        lib.mkdir(parents=True)
+        (lib / "helper.py").write_text("import ops\n")
+        report = lint(tmp_charm)
+        assert "ACTIONS-001" not in {d.rule_id for d in report}
+
     def test_charm_without_ops_not_flagged(self, tmp_charm: pathlib.Path):
         # The same shell-dispatch charm with a Python helper the script
         # calls: still no ops charm, so still nothing that could observe.
