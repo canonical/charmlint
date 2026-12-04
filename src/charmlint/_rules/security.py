@@ -28,9 +28,10 @@ _NON_SECRET_TYPES = frozenset({"boolean", "int", "float", "secret"})
 # Kafka's 'tls-private-key' and Ranger's 'ldap-credentials'. A Juju secret
 # URI has no space after its colon ('secret:cq1b...', 'secret://...'), so
 # prose such as "Client secret: issued by the provider" doesn't count.
-# "The URI of a Juju secret" says the same as "a secret URI".
+# "The URI of a Juju secret" says the same as "a secret URI". A description
+# is often a wrapped block, so the words can be split across lines.
 _SECRET_REFERENCE_RE = re.compile(
-    r"\bsecret[-_ ]?(?:id|uri)s?\b"
+    r"\bsecret(?:[-_]|\s+)?(?:id|uri)s?\b"
     r"|\bsecret:(?=\S)"
     r"|\b(?:id|uri)s?\s+of\s+(?:an?\s+|the\s+)?(?:juju\s+)?secrets?\b",
     re.IGNORECASE,
@@ -46,7 +47,7 @@ _SECRET_REFERENCE_RE = re.compile(
 _POINTS_ELSEWHERE_RE = re.compile(r"\b(?:prefer|instead|deprecated)\b", re.IGNORECASE)
 
 # 'image-pull-secret' names a Kubernetes Secret object, not a credential.
-_KUBERNETES_SECRET_NAME_RE = re.compile(r"(?:^|[-_])pull[-_]secrets?$", re.IGNORECASE)
+_KUBERNETES_SECRET_NAME_RE = re.compile(r"(?:^|[-_])pull[-_]secret$", re.IGNORECASE)
 
 
 class SecretInPlainConfig(Rule):
