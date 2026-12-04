@@ -419,7 +419,7 @@ class DiscourseDocsLink(Rule):
                 path=link.source,
                 line=link.line,
                 fix_hint=(
-                    f"Point '{key}' at the published docs: {suggestion}"
+                    f"Point '{key}' at the published docs; conf.py gives {suggestion}"
                     if suggestion
                     else f"Point '{key}' at the docs project's published URL"
                 ),
