@@ -3,24 +3,290 @@
 import pathlib
 import textwrap
 
+import pytest
+
 from charmlint._linter import lint
 from charmlint._models import Severity
 from tests.conftest import write_charm_source, write_charmcraft_yaml
 
+RULE = "PERFORMANCE-001"
+
 
 def _lint_source(charm_dir: pathlib.Path, source: str):
-    """Lint a charm whose src/charm.py is *source*, returning the findings."""
     write_charmcraft_yaml(charm_dir, {"name": "test"})
     write_charm_source(charm_dir, textwrap.dedent(source))
-    report = lint(charm_dir)
-    return [d for d in report if d.rule_id == "PERFORMANCE-002"]
+    return [d for d in lint(charm_dir) if d.rule_id == RULE]
+
+
+class TestLoggingInLoop:
+    """PERFORMANCE-001 — logging calls inside a loop."""
+
+    def test_for_loop_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            import logging
+
+            logger = logging.getLogger(__name__)
+
+
+            def f(relations):
+                for relation in relations:
+                    logger.debug("relation %s", relation)
+            """,
+        )
+        assert len(found) == 1
+        assert found[0].severity == Severity.INFO
+        assert found[0].line == 8
+        assert "1 logging call" in found[0].message
+
+    def test_self_logger_over_model_relations_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            class C:
+                def f(self):
+                    for relation in self.model.relations["metrics"]:
+                        self._logger.info("tick")
+            """,
+        )
+        assert len(found) == 1
+
+    def test_units_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(relation):
+                for unit in relation.units:
+                    logger.debug("unit %s", unit)
+            """,
+        )
+        assert len(found) == 1
+
+    def test_while_loop_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(self):
+                while self.more_relations():
+                    logger.info("tick")
+            """,
+        )
+        assert found == []
+
+    def test_other_collections_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(rules, retries):
+                for name, rule in rules.items():
+                    logger.debug("rule %s", name)
+                for attempt in range(retries):
+                    logger.warning("attempt %d", attempt)
+            """,
+        )
+        assert found == []
+
+    def test_literal_list_named_after_relation_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(self):
+                for step in [self._ensure_secrets, self._ensure_cluster_relation]:
+                    logger.debug("running %s", step)
+                    step()
+            """,
+        )
+        assert found == []
+
+    def test_async_for_loop_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            async def f(relations):
+                async for relation in relations:
+                    logger.debug("relation %s", relation)
+            """,
+        )
+        assert len(found) == 1
+        assert found[0].line == 3
+
+    def test_two_loops_give_two_findings(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(relations, units):
+                for relation in relations:
+                    logger.debug("relation %s", relation)
+                for unit in units:
+                    logger.debug("unit %s", unit)
+            """,
+        )
+        assert [d.line for d in found] == [3, 5]
+
+    @pytest.mark.parametrize("iterable", ["self.meta.relations", "RELATION_NAMES"])
+    def test_fixed_size_iterable_not_flagged(self, tmp_charm: pathlib.Path, iterable: str):
+        found = _lint_source(
+            tmp_charm,
+            f"""\
+            RELATION_NAMES = ("db", "cache")
+
+
+            def f(self):
+                for name in {iterable}:
+                    logger.debug("checking %s", name)
+            """,
+        )
+        assert found == []
+
+    def test_relation_loop_inside_other_loop(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(self, endpoints):
+                for endpoint in endpoints:
+                    logger.info("endpoint")
+                    for relation in self.model.relations[endpoint]:
+                        logger.info("relation")
+            """,
+        )
+        assert len(found) == 1
+        assert found[0].line == 5
+
+    def test_reported_once_per_outermost_loop(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(relations):
+                for a in relations:
+                    logger.info("a")
+                    for b in a:
+                        logger.info("b")
+                        logger.debug("c")
+            """,
+        )
+        assert len(found) == 1
+        assert found[0].line == 3
+        assert "3 logging calls" in found[0].message
+
+    def test_logging_after_loop_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(relations):
+                for item in relations:
+                    process(item)
+                logger.info("done")
+            """,
+        )
+        assert found == []
+
+    def test_for_else_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(relations):
+                for item in relations:
+                    process(item)
+                else:
+                    logger.info("no break")
+            """,
+        )
+        assert found == []
+
+    def test_nested_function_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(relations):
+                for item in relations:
+                    def callback():
+                        logger.info("later")
+                    register(callback)
+            """,
+        )
+        assert found == []
+
+    def test_loop_inside_function_in_loop_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(relations):
+                for item in relations:
+                    def callback(relation):
+                        for x in relation.units:
+                            logger.info("x")
+            """,
+        )
+        assert len(found) == 1
+        assert found[0].line == 5
+
+    def test_non_logger_receiver_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(relations):
+                for item in relations:
+                    item.debug("x")
+                    print(item)
+            """,
+        )
+        assert found == []
+
+    def test_noqa_suppresses(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(relations):
+                for item in relations:
+                    logger.warning("bad")  # charmlint: ignore[PERFORMANCE-001]
+            """,
+        )
+        assert found == []
+
+    def test_except_handler_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(self):
+                for relation in self.model.relations["db"]:
+                    try:
+                        parse(relation)
+                    except ValueError:
+                        logger.error("bad data on relation %s", relation.id)
+            """,
+        )
+        assert found == []
+
+    def test_try_body_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_source(
+            tmp_charm,
+            """\
+            def f(self):
+                for relation in self.model.relations["db"]:
+                    try:
+                        logger.debug("parsing %s", relation.id)
+                        parse(relation)
+                    except ValueError:
+                        logger.error("bad data")
+            """,
+        )
+        assert len(found) == 1
+        assert "1 logging call" in found[0].message
+
+
+def _lint_repeated(charm_dir: pathlib.Path, source: str):
+    """Lint a charm whose src/charm.py is *source*, returning the PERFORMANCE-002 findings."""
+    write_charmcraft_yaml(charm_dir, {"name": "test"})
+    write_charm_source(charm_dir, textwrap.dedent(source))
+    return [d for d in lint(charm_dir) if d.rule_id == "PERFORMANCE-002"]
 
 
 class TestRepeatedPebbleState:
     """PERFORMANCE-002 — the same Pebble read made twice in one function."""
 
     def test_repeated_get_service_flagged(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -37,7 +303,7 @@ class TestRepeatedPebbleState:
         assert findings[0].line == 4
 
     def test_repeated_get_plan_flagged(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -52,7 +318,7 @@ class TestRepeatedPebbleState:
         assert findings[0].line == 3
 
     def test_attribute_receiver_flagged(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             class C:
@@ -66,7 +332,7 @@ class TestRepeatedPebbleState:
         assert "self._container.get_plan()" in findings[0].message
 
     def test_three_calls_report_each_repeat(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -79,7 +345,7 @@ class TestRepeatedPebbleState:
         assert [d.line for d in findings] == [3, 4]
 
     def test_single_call_clean(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -90,7 +356,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_different_services_clean(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -102,7 +368,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_different_receivers_clean(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, app_container, worker_container):
@@ -114,7 +380,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_computed_service_name_clean(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container, name, other):
@@ -127,7 +393,7 @@ class TestRepeatedPebbleState:
 
     def test_unreadable_receiver_clean(self, tmp_charm: pathlib.Path):
         """A receiver that is itself a call is not known to be the same object."""
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             class C:
@@ -140,7 +406,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_separate_functions_clean(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             class C:
@@ -155,7 +421,7 @@ class TestRepeatedPebbleState:
 
     def test_nested_function_is_its_own_scope(self, tmp_charm: pathlib.Path):
         """A call in a closure runs per call of the closure, not per outer call."""
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -169,7 +435,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_nested_function_repeat_flagged(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -183,7 +449,7 @@ class TestRepeatedPebbleState:
         assert "'ready'" in findings[0].message
 
     def test_alternative_if_branches_clean(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container, flag):
@@ -197,7 +463,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_alternative_match_cases_clean(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container, mode):
@@ -213,7 +479,7 @@ class TestRepeatedPebbleState:
 
     def test_branch_and_following_statement_flagged(self, tmp_charm: pathlib.Path):
         """One arm of an ``if`` and the code after it do both run."""
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container, flag):
@@ -226,7 +492,7 @@ class TestRepeatedPebbleState:
         assert findings[0].line == 4
 
     def test_read_after_add_layer_clean(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container, layer):
@@ -240,7 +506,7 @@ class TestRepeatedPebbleState:
 
     def test_constant_service_name_flagged(self, tmp_charm: pathlib.Path):
         """The service name is nearly always a constant rather than a literal."""
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             SERVICE = "app"
@@ -255,7 +521,7 @@ class TestRepeatedPebbleState:
         assert "container.get_service(SERVICE)" in findings[0].message
 
     def test_literal_and_constant_names_are_distinct(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             SERVICE = "app"
@@ -270,7 +536,7 @@ class TestRepeatedPebbleState:
 
     def test_receiver_not_named_like_a_container_clean(self, tmp_charm: pathlib.Path):
         """``get_service`` is a common method name on unrelated API clients."""
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _create(self, ranger, name):
@@ -285,7 +551,7 @@ class TestRepeatedPebbleState:
 
     def test_get_plan_survives_a_restart(self, tmp_charm: pathlib.Path):
         """Restarting a service does not change the plan that describes it."""
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _restart(self, container, name):
@@ -300,7 +566,7 @@ class TestRepeatedPebbleState:
         assert findings[0].line == 5
 
     def test_read_after_restart_clean(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -313,7 +579,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_mutation_of_another_container_still_flagged(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container, other_container, layer):
@@ -326,7 +592,7 @@ class TestRepeatedPebbleState:
         assert len(findings) == 1
 
     def test_read_after_rebinding_the_receiver_clean(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             class C:
@@ -341,7 +607,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_repeat_in_a_loop_body_flagged(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container, names):
@@ -354,7 +620,7 @@ class TestRepeatedPebbleState:
 
     def test_try_body_and_handler_flagged(self, tmp_charm: pathlib.Path):
         """A handler runs after part of the body, so both calls can be made."""
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -368,7 +634,7 @@ class TestRepeatedPebbleState:
         assert len(findings) == 1
 
     def test_annotated_rebinding_clean(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             import ops
@@ -386,7 +652,7 @@ class TestRepeatedPebbleState:
 
     def test_unexpected_arguments_clean(self, tmp_charm: pathlib.Path):
         """Neither call has the signature of the ops method, so neither is one."""
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -402,7 +668,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_other_reads_flagged(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -419,7 +685,7 @@ class TestRepeatedPebbleState:
         assert "container.get_checks('up', level=LEVEL)" in findings[1].message
 
     def test_keyword_spelling_flagged(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -431,7 +697,7 @@ class TestRepeatedPebbleState:
         assert len(findings) == 1
 
     def test_uncomparable_argument_clean(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -445,7 +711,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_unrelated_methods_clean(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -459,7 +725,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_check_mutation_clears(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -472,7 +738,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_service_mutation_keeps_plan(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -485,7 +751,7 @@ class TestRepeatedPebbleState:
         assert len(findings) == 1
 
     def test_for_rebind_clears(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -498,7 +764,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_with_rebind_clears(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -511,7 +777,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_walrus_rebind_clears(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -524,7 +790,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_tuple_rebind_clears(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -536,7 +802,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_container_passed_to_helper_clears(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             def _reconcile(self, container):
@@ -549,7 +815,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_self_method_clears_self_container(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             class C:
@@ -563,7 +829,7 @@ class TestRepeatedPebbleState:
         assert findings == []
 
     def test_self_method_keeps_local_container(self, tmp_charm: pathlib.Path):
-        findings = _lint_source(
+        findings = _lint_repeated(
             tmp_charm,
             """\
             class C:
