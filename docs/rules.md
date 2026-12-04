@@ -29,7 +29,7 @@ config file overrides it per rule.
 | [CHARMCRAFT-001](#charmcraft-001-deprecated-series) | `deprecated-series` | Warning | Deprecated 'series' attribute in metadata |
 | [CHARMCRAFT-002](#charmcraft-002-naming-conventions) | `naming-conventions` | Warning | Config option names use underscores instead of hyphens |
 | [CHARMCRAFT-003](#charmcraft-003-dispatch-entrypoint-issues) | `dispatch-entrypoint-issues` | Error | Charm entrypoint missing or not executable |
-| [CHARMCRAFT-004](#charmcraft-004-unknown-top-level-field) | `unknown-top-level-field` | Warning | Unrecognised top-level field in charm metadata |
+| [CHARMCRAFT-004](#charmcraft-004-unknown-top-level-field) | `unknown-top-level-field` | Error | Unrecognised top-level field in charm metadata |
 | [CHARMCRAFT-005](#charmcraft-005-unknown-resource-field) | `unknown-resource-field` | Warning | Unrecognised field inside a resource definition (possible typo) |
 | [CHARMCRAFT-006](#charmcraft-006-no-ops-main-call) | `no-ops-main-call` | Warning | Charm entrypoint does not call ops.main() |
 | [CHARMCRAFT-007](#charmcraft-007-legacy-bases) | `legacy-bases` | Info | Legacy 'bases' block instead of 'base' and 'platforms' |
@@ -234,14 +234,19 @@ Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/di
 
 ### CHARMCRAFT-004 unknown-top-level-field
 
-**Warning** — Unrecognised top-level field in charm metadata
+**Error** — Unrecognised top-level field in charm metadata
 
 Flag unrecognised top-level keys in charmcraft.yaml or metadata.yaml.
 
-Catches typos like `sumary` instead of `summary` that would otherwise
-go silently unnoticed. Only top-level keys are checked; user-defined
-sub-keys inside `config.options`, `actions`, `requires`, etc. are
-left alone because their names are charm-specific.
+Charmcraft validates `charmcraft.yaml` strictly: a top-level key it
+doesn't know, such as `sumary` instead of `summary`, makes
+`charmcraft pack` fail, so that is an error. Charmcraft ignores an
+unknown key in `metadata.yaml`, where a typo goes silently unnoticed,
+so that is a warning.
+
+Only top-level keys are checked; user-defined sub-keys inside
+`config.options`, `actions`, `requires`, etc. are left alone
+because their names are charm-specific.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/>
 

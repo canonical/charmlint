@@ -310,17 +310,22 @@ class Entrypoint(Rule):
 class UnknownTopLevelField(Rule):
     """Flag unrecognised top-level keys in charmcraft.yaml or metadata.yaml.
 
-    Catches typos like ``sumary`` instead of ``summary`` that would otherwise
-    go silently unnoticed. Only top-level keys are checked; user-defined
-    sub-keys inside ``config.options``, ``actions``, ``requires``, etc. are
-    left alone because their names are charm-specific.
+    Charmcraft validates ``charmcraft.yaml`` strictly: a top-level key it
+    doesn't know, such as ``sumary`` instead of ``summary``, makes
+    ``charmcraft pack`` fail, so that is an error. Charmcraft ignores an
+    unknown key in ``metadata.yaml``, where a typo goes silently unnoticed,
+    so that is a warning.
+
+    Only top-level keys are checked; user-defined sub-keys inside
+    ``config.options``, ``actions``, ``requires``, etc. are left alone
+    because their names are charm-specific.
     """
 
     category = "CHARMCRAFT"
     number = 4
     name = "unknown-top-level-field"
     description = "Unrecognised top-level field in charm metadata"
-    default_severity = models.Severity.WARNING
+    default_severity = models.Severity.ERROR
     reference_url = (
         "https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/"
     )
@@ -342,25 +347,32 @@ class UnknownTopLevelField(Rule):
             other = (
                 _KNOWN_CHARMCRAFT_FIELDS if source == "metadata.yaml" else _KNOWN_METADATA_FIELDS
             )
+            # Charmcraft forbids extra keys in charmcraft.yaml, so the pack
+            # fails, but it ignores them in metadata.yaml.
+            pack_fails = source != "metadata.yaml"
             if key in other:
                 other_source = "charmcraft.yaml" if source == "metadata.yaml" else "metadata.yaml"
                 message = f"Field '{key}' is valid in {other_source} but not {source}"
                 fix_hint = None
-            else:
-                message = f"Unrecognised top-level field '{key}' in {source} — possible typo"
-                fix_hint = (
-                    "Move the fields inside 'metadata' to the top level of charmcraft.yaml"
-                    if key == "metadata" and source == "charmcraft.yaml"
-                    else _suggest_closest(key, known)
+            elif key == "metadata" and pack_fails:
+                # The text output doesn't show fix hints, so the message
+                # itself says where the fields belong.
+                message = (
+                    "charmcraft.yaml has no 'metadata' block "
+                    "(its fields belong at the top level of the file)"
                 )
-            severity = models.Severity.WARNING
-            if source == "charmcraft.yaml":
-                severity = models.Severity.ERROR
-                message = f"{message}; charmcraft pack will fail"
+                fix_hint = "Move the fields inside 'metadata' to the top level of charmcraft.yaml"
+            else:
+                message = f"Unrecognised top-level field '{key}' in {source}"
+                fix_hint = _suggest_closest(key, known)
+            if pack_fails:
+                message += ", so charmcraft pack will fail"
+            elif key not in other:
+                message += " — possible typo"
             diagnostics.append(
                 self.diagnostic(
                     message,
-                    severity=severity,
+                    severity=None if pack_fails else models.Severity.WARNING,
                     path=source,
                     line=field.line,
                     fix_hint=fix_hint,

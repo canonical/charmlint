@@ -463,8 +463,10 @@ class TestUnknownTopLevelField:
         diags = [d for d in list(report) if d.rule_id == "CHARMCRAFT-004"]
         assert len(diags) == 1
         assert diags[0].severity == Severity.ERROR
-        assert "sumary" in diags[0].message
-        assert "charmcraft pack will fail" in diags[0].message
+        assert diags[0].message == (
+            "Unrecognised top-level field 'sumary' in charmcraft.yaml, "
+            "so charmcraft pack will fail"
+        )
 
     def test_typo_fix_hint(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test", "sumary": "oops"})
@@ -540,13 +542,35 @@ class TestUnknownTopLevelField:
         assert diags[0].severity == Severity.WARNING
         assert diags[0].path == "metadata.yaml"
 
-    def test_metadata_block_suggests_flattening(self, tmp_charm: pathlib.Path):
+    def test_metadata_block_says_to_flatten(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test", "metadata": {"summary": "test"}})
         report = lint(tmp_charm)
-        diag = next(d for d in report if d.rule_id == "CHARMCRAFT-004")
-        assert diag.fix_hint == (
+        diags = [d for d in report if d.rule_id == "CHARMCRAFT-004"]
+        assert len(diags) == 1
+        assert diags[0].severity == Severity.ERROR
+        # The text output doesn't print fix hints, so the message has to say it.
+        assert diags[0].message == (
+            "charmcraft.yaml has no 'metadata' block "
+            "(its fields belong at the top level of the file), so charmcraft pack will fail"
+        )
+        assert diags[0].fix_hint == (
             "Move the fields inside 'metadata' to the top level of charmcraft.yaml"
         )
+
+    def test_metadata_key_in_metadata_yaml_is_only_unrecognised(self, tmp_charm: pathlib.Path):
+        """Charmcraft ignores the key in metadata.yaml, and there is nothing to flatten into."""
+        write_charmcraft_yaml(tmp_charm, {"type": "charm"})
+        (tmp_charm / "metadata.yaml").write_text(
+            "name: test\nsummary: test\ndescription: test\nmetadata:\n  title: Test\n"
+        )
+        report = lint(tmp_charm)
+        diags = [d for d in report if d.rule_id == "CHARMCRAFT-004"]
+        assert len(diags) == 1
+        assert diags[0].severity == Severity.WARNING
+        assert diags[0].message == (
+            "Unrecognised top-level field 'metadata' in metadata.yaml — possible typo"
+        )
+        assert diags[0].fix_hint is None
 
     def test_metadata_yaml_specific_fields_not_flagged(self, tmp_charm: pathlib.Path):
         """Fields valid in metadata.yaml but not charmcraft.yaml must not be flagged."""
@@ -670,9 +694,10 @@ class TestUnknownTopLevelField:
         diags = [d for d in list(report) if d.rule_id == "CHARMCRAFT-004"]
         assert len(diags) == 1
         assert diags[0].message == (
-            "Field 'display-name' is valid in metadata.yaml but not charmcraft.yaml; "
-            "charmcraft pack will fail"
+            "Field 'display-name' is valid in metadata.yaml but not charmcraft.yaml, "
+            "so charmcraft pack will fail"
         )
+        assert diags[0].severity == Severity.ERROR
         # A misplaced field is not a typo, so there is nothing to suggest.
         assert diags[0].fix_hint is None
         assert diags[0].path == "charmcraft.yaml"
@@ -687,8 +712,8 @@ class TestUnknownTopLevelField:
         diags = [d for d in list(report) if d.rule_id == "CHARMCRAFT-004"]
         assert len(diags) == 1
         assert diags[0].message == (
-            "Field 'maintainers' is valid in metadata.yaml but not charmcraft.yaml; "
-            "charmcraft pack will fail"
+            "Field 'maintainers' is valid in metadata.yaml but not charmcraft.yaml, "
+            "so charmcraft pack will fail"
         )
         assert diags[0].fix_hint is None
         assert diags[0].path == "charmcraft.yaml"
