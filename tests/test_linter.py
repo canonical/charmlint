@@ -202,9 +202,9 @@ class TestLintFiltering:
         assert "Could not load charmcraft.yaml" in diag.message
 
     def test_every_diagnostic_path_is_charm_relative(self, tmp_charm: pathlib.Path):
-        # The text formatter used to relativise absolute paths, which hid
-        # rules that built them from filesystem paths; JSON output and
-        # multi-charm prefixing got them unchanged. Pin it for every rule.
+        # Every output format prints a diagnostic's path as the rule reported
+        # it, and a multi-charm run prefixes it with the charm's directory,
+        # so a rule must not build one from an absolute filesystem path.
         make_full_charm(tmp_charm)
         write_charm_source(
             tmp_charm,
@@ -216,7 +216,8 @@ class TestLintFiltering:
         lib_dir.mkdir(parents=True)
         (lib_dir / "oauth.py").write_text('"""stub"""\n')
         diagnostics = list(lint(tmp_charm))
-        # The rules that used to get this wrong must be among those checked.
+        # Make sure rules that report on Python files and on vendored
+        # libraries are among those checked.
         assert {"CORRECTNESS-001", "CORRECTNESS-002", "LIBRARY-001"} <= {
             d.rule_id for d in diagnostics
         }
