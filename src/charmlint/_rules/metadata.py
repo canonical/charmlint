@@ -363,7 +363,7 @@ class CircularWebsiteLink(Rule):
 class DiscourseDocsLink(Rule):
     """Flag a documentation link that still points at Charmhub Discourse.
 
-    Charm documentation has moved from Discourse topics to Sphinx projects
+    Charm documentation is moving from Discourse topics to Sphinx projects
     published on Read the Docs. When the charm or its repository has a
     ``docs/conf.py``, the documentation link should follow it: the docs
     pull request touches only ``docs/``, so the link is easy to leave
@@ -425,6 +425,11 @@ class DiscourseDocsLink(Rule):
         ]
 
 
+def _is_discourse_url(url: str) -> bool:
+    """Report whether *url* is on Charmhub's Discourse."""
+    return _host(url) == "discourse.charmhub.io"
+
+
 def _host(url: str) -> str | None:
     """Return *url*'s lower-cased host, without ``www.``, or ``None``."""
     candidate = url.strip()
@@ -435,11 +440,6 @@ def _host(url: str) -> str | None:
     except ValueError:
         return None
     return host.lower().removeprefix("www.") if host else None
-
-
-def _is_discourse_url(url: str) -> bool:
-    """Report whether *url* is on Charmhub's Discourse."""
-    return _host(url) == "discourse.charmhub.io"
 
 
 def _find_docs_conf(charm_dir: pathlib.Path) -> pathlib.Path | None:

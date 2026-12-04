@@ -978,7 +978,7 @@ Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/ch
 
 Flag a documentation link that still points at Charmhub Discourse.
 
-Charm documentation has moved from Discourse topics to Sphinx projects
+Charm documentation is moving from Discourse topics to Sphinx projects
 published on Read the Docs. When the charm or its repository has a
 `docs/conf.py`, the documentation link should follow it: the docs
 pull request touches only `docs/`, so the link is easy to leave
