@@ -329,6 +329,59 @@ class TestDiscourseDocsLink:
             {"name": "x", "links": {"documentation": "https://discourse.charmhub.io/t/x/123"}},
         )
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "discourse.charmhub.io/t/x/123",
+            "HTTPS://Discourse.Charmhub.io/t/x/123",
+        ],
+    )
+    def test_fires_however_the_discourse_url_is_written(self, tmp_charm: pathlib.Path, url: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "links": {"documentation": url}})
+        (tmp_charm / "docs").mkdir()
+        (tmp_charm / "docs" / "conf.py").write_text("project = 'x'\n")
+        hits = [d for d in list(lint(tmp_charm)) if d.rule_id == "METADATA-011"]
+        assert len(hits) == 1
+        assert url in hits[0].message
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            # Charmhub itself, and a URL that only mentions Discourse.
+            "https://charmhub.io/x/docs",
+            "https://x.readthedocs.io/?from=discourse.charmhub.io",
+            # Not a URL that can be parsed at all.
+            "https://[discourse.charmhub.io/t/x/123",
+        ],
+    )
+    def test_silent_for_a_link_that_is_not_on_discourse(self, tmp_charm: pathlib.Path, url: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "links": {"documentation": url}})
+        (tmp_charm / "docs").mkdir()
+        (tmp_charm / "docs" / "conf.py").write_text("project = 'x'\n")
+        assert "METADATA-011" not in {d.rule_id for d in lint(tmp_charm)}
+
+    def test_silent_for_bundle(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {
+                "type": "bundle",
+                "links": {"documentation": "https://discourse.charmhub.io/t/x/123"},
+            },
+        )
+        (tmp_charm / "docs").mkdir()
+        (tmp_charm / "docs" / "conf.py").write_text("project = 'x'\n")
+        assert "METADATA-011" not in {d.rule_id for d in lint(tmp_charm)}
+
+    def test_silent_for_the_other_files_spelling(self, tmp_charm: pathlib.Path):
+        # `docs` is metadata.yaml's key: in charmcraft.yaml it's a misplaced
+        # field, not the documentation link.
+        write_charmcraft_yaml(
+            tmp_charm, {"name": "x", "docs": "https://discourse.charmhub.io/t/x/123"}
+        )
+        (tmp_charm / "docs").mkdir()
+        (tmp_charm / "docs" / "conf.py").write_text("project = 'x'\n")
+        assert "METADATA-011" not in {d.rule_id for d in lint(tmp_charm)}
+
     def test_noqa_on_the_link_line(self, tmp_charm: pathlib.Path):
         (tmp_charm / "charmcraft.yaml").write_text(
             "name: x\nlinks:\n"
@@ -409,6 +462,10 @@ class TestDiscourseDocsLink:
             ("html_baseurl: str = 'https://x.io/'\n", "https://x.io/"),
             # A Charmhub page isn't the published docs.
             ("ogp_site_url = 'https://charmhub.io/x/'\n", None),
+            ("ogp_site_url = 'https://www.charmhub.io/x/'\n", None),
+            # An empty or non-string setting falls through to the next one.
+            ("html_baseurl = ''\nogp_site_url = 'https://x.io/'\n", "https://x.io/"),
+            ("html_baseurl = 1\nogp_site_url = 'https://x.io/'\n", "https://x.io/"),
             # A conf.py that doesn't parse gives no suggestion, not a crash.
             ("html_baseurl = 'https://x.io/'\nprint 'x'\n", None),
         ],
@@ -422,3 +479,10 @@ class TestDiscourseDocsLink:
             assert expected in (hit.fix_hint or "")
         else:
             assert "published URL" in (hit.fix_hint or "")
+
+    def test_no_suggestion_from_an_unreadable_conf(self, tmp_charm: pathlib.Path):
+        self._discourse_charm(tmp_charm)
+        (tmp_charm / "docs").mkdir()
+        (tmp_charm / "docs" / "conf.py").write_bytes(b"html_baseurl = 'https://x.io/\xff'\n")
+        [hit] = [d for d in list(lint(tmp_charm)) if d.rule_id == "METADATA-011"]
+        assert "published URL" in (hit.fix_hint or "")
