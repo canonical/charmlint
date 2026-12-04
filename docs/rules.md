@@ -1067,30 +1067,37 @@ Reference: <https://canonical.com/juju/docs/juju-cli/latest/reference/hook-comma
 Detect the same Pebble state read made twice in one function.
 
 `container.get_plan()`, `get_services()`, `get_service(name)`,
-`get_checks()` and `get_check(name)` each open a connection to
-pebbled over the workload's unix socket and wait for the reply. Making
-the same call twice in a function does the round trip twice for a
-result that has not changed in between; storing it in a local is both
-faster and easier to read.
+`get_checks()` and `get_check(name)` each make a request to Pebble
+over the workload's Unix socket and wait for the reply; ops caches
+none of them. Making the same call twice in a function does the round
+trip twice, usually for the same answer. Storing the result in a local
+is faster and easier to read.
 
-A repeat is not reported when the second call is not redundant:
+A repeat is not reported when the second call may not be redundant:
 
 * Something between the two changes what is read: `add_layer` for
   the plan, that plus `replan` and the start/stop family for
   services, and `replan` and `start_checks`/`stop_checks` for
   checks.
+* The code sleeps between two reads of services or checks. Their
+  status changes on its own, so that is polling.
 * The receiver or an argument is rebound between them, by any form of
   assignment.
 * A call between them might change the container where the rule can't
   see: one that is handed the container, or a method call on `self`
-  when the container is reached through `self`.
-* The two calls sit in alternative branches of the same `if` or
-  `match`, so only one of them runs.
+  when the container is reached through `self` (`self._container`,
+  or a local assigned from an expression on `self`).
+* Only one of the two calls runs: they sit in alternative branches of
+  the same `if` or `match`, or the first is in a branch that ends
+  with `return`, `raise`, `continue` or `break`.
 
-The container is recognised by what it is called, so a repeat on a
-variable not named like a container is left alone. `get_service` is a
-common method name elsewhere, and with no type information the name is
-all there is to go on.
+The container is recognised by what it is called (a name containing
+`container` or `workload`), so a repeat on a variable with another
+name is left alone. `get_service` is a common method name elsewhere,
+and with no type information the name is all there is to go on. The
+rule looks at one function at a time: the same read made in two
+helpers that one handler calls isn't reported, and nor is a single
+call inside a loop.
 
 Reference: <https://canonical.com/juju/docs/ops/latest/reference/pebble/>
 

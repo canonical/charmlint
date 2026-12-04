@@ -842,6 +842,144 @@ class TestRepeatedPebbleState:
         )
         assert len(findings) == 1
 
+    def test_self_method_clears_local_taken_from_self(self, tmp_charm: pathlib.Path):
+        """A local assigned from ``self`` is as reachable by a method as ``self._container``."""
+        findings = _lint_repeated(
+            tmp_charm,
+            """\
+            class C:
+                def _reconcile(self):
+                    container = self.unit.get_container("app")
+                    before = container.get_plan()
+                    self._push_layer()
+                    after = container.get_plan()
+                    return before, after
+            """,
+        )
+        assert findings == []
+
+    def test_local_taken_from_self_flagged_without_a_method_call(self, tmp_charm: pathlib.Path):
+        findings = _lint_repeated(
+            tmp_charm,
+            """\
+            class C:
+                def _reconcile(self):
+                    container = self.unit.get_container("app")
+                    services = container.get_services()
+                    for name in self._names:
+                        if container.get_services()[name].is_running():
+                            return True
+                    return bool(services)
+            """,
+        )
+        assert [d.line for d in findings] == [6]
+
+    def test_keyword_argument_rebind_clears(self, tmp_charm: pathlib.Path):
+        findings = _lint_repeated(
+            tmp_charm,
+            """\
+            def _reconcile(self, container, name, other):
+                a = container.get_service(service_name=name)
+                name = other
+                b = container.get_service(service_name=name)
+                return a, b
+            """,
+        )
+        assert findings == []
+
+    @pytest.mark.parametrize("leave", ["return None", "raise RuntimeError", "continue", "break"])
+    def test_branch_that_leaves_is_an_alternative(self, tmp_charm: pathlib.Path, leave: str):
+        """A guard that reads and leaves never runs together with the code after it."""
+        findings = _lint_repeated(
+            tmp_charm,
+            f"""\
+            def _reconcile(self, container, flags):
+                for flag in flags:
+                    if flag:
+                        self.log(container.get_plan())
+                        {leave}
+                    self.report(container.get_plan())
+            """,
+        )
+        assert findings == []
+
+    def test_else_that_leaves_is_an_alternative(self, tmp_charm: pathlib.Path):
+        findings = _lint_repeated(
+            tmp_charm,
+            """\
+            def _reconcile(self, container, flag):
+                if flag:
+                    self.log("ready")
+                else:
+                    self.log(container.get_plan())
+                    return None
+                return container.get_plan()
+            """,
+        )
+        assert findings == []
+
+    def test_repeat_after_a_guard_that_leaves_flagged(self, tmp_charm: pathlib.Path):
+        """Leaving in the guard excuses the guard's read, not the two after it."""
+        findings = _lint_repeated(
+            tmp_charm,
+            """\
+            def _reconcile(self, container, flag):
+                if flag:
+                    self.log(container.get_plan())
+                    return None
+                services = container.get_plan().services
+                checks = container.get_plan().checks
+                return services, checks
+            """,
+        )
+        assert [d.line for d in findings] == [6]
+        assert "line 5" in findings[0].message
+
+    def test_read_before_a_guard_that_leaves_flagged(self, tmp_charm: pathlib.Path):
+        findings = _lint_repeated(
+            tmp_charm,
+            """\
+            def _reconcile(self, container, flag):
+                plan = container.get_plan()
+                if flag:
+                    return plan
+                return container.get_plan()
+            """,
+        )
+        assert [d.line for d in findings] == [5]
+
+    @pytest.mark.parametrize("sleep", ["time.sleep(1)", "sleep(1)"])
+    @pytest.mark.parametrize(
+        "read", ["get_service('app')", "get_services()", "get_checks()", "get_check('up')"]
+    )
+    def test_polling_after_sleep_clean(self, tmp_charm: pathlib.Path, sleep: str, read: str):
+        """Service and check status changes on its own, so a look after waiting is new."""
+        findings = _lint_repeated(
+            tmp_charm,
+            f"""\
+            def _wait(self, container):
+                state = container.{read}
+                while not self.ready(state):
+                    {sleep}
+                    state = container.{read}
+            """,
+        )
+        assert findings == []
+
+    def test_plan_survives_a_sleep(self, tmp_charm: pathlib.Path):
+        """The plan only changes when a layer is added, however long the wait."""
+        findings = _lint_repeated(
+            tmp_charm,
+            """\
+            def _wait(self, container):
+                before = container.get_plan()
+                time.sleep(1)
+                after = container.get_plan()
+                return before, after
+            """,
+        )
+        assert len(findings) == 1
+
     def test_vendored_lib_skipped(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test"})
         lib_dir = tmp_charm / "lib" / "charms" / "someone" / "v0"
