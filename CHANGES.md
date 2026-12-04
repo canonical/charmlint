@@ -1,3 +1,41 @@
+# 0.5.0 - 4 December 2026
+
+## Features
+
+* Add PERFORMANCE-001 (logging-in-loop) ([#466](https://github.com/canonical/charmlint/pull/466))
+* Add CHARMCRAFT-013 (redeclared-extension-relation) ([#469](https://github.com/canonical/charmlint/pull/469))
+
+## Fixes
+
+* Point CHARMCRAFT-001 and CHARMCRAFT-007 at the Charmcraft platforms reference ([#493](https://github.com/canonical/charmlint/pull/493))
+* Exit 1 for --strict warnings, keeping 2 for failing to run ([#459](https://github.com/canonical/charmlint/pull/459))
+* Describe PEBBLE-005's real effect and stop reporting None as an error ([#458](https://github.com/canonical/charmlint/pull/458))
+* Recognise charms_openstack as setting the workload version ([#467](https://github.com/canonical/charmlint/pull/467))
+* Let --select on the command line override ignore in the config ([#461](https://github.com/canonical/charmlint/pull/461))
+* Use the part name as the plugin when a part has none ([#457](https://github.com/canonical/charmlint/pull/457))
+
+## CI
+
+* Add a workflow that turns approved issues into rule PRs ([#473](https://github.com/canonical/charmlint/pull/473))
+
+# 0.4.0 - 20 November 2026
+
+## Features
+
+* Add TESTING-004 (uses-ops-scenario) ([#437](https://github.com/canonical/charmlint/pull/437))
+* Add PEBBLE-006 (pebble-check-level-alive) ([#435](https://github.com/canonical/charmlint/pull/435))
+* Add CHARMCRAFT-010 (override-build-skips-default) ([#436](https://github.com/canonical/charmlint/pull/436))
+
+## Documentation
+
+* Remove the work tracker ([#440](https://github.com/canonical/charmlint/pull/440))
+* Record rule-writing conventions for agents ([#472](https://github.com/canonical/charmlint/pull/472))
+
+## Tests
+
+* Raise the coverage floor to 90% ([#387](https://github.com/canonical/charmlint/pull/387))
+* Turn off Hypothesis's deadline for the whole-charm property tests ([#474](https://github.com/canonical/charmlint/pull/474))
+
 # 0.3.0 - 13 October 2026
 
 ## Features
