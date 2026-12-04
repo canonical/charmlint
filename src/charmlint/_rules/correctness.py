@@ -345,7 +345,11 @@ _METADATA_EVENTS: tuple[tuple[str, str, str], ...] = (
 )
 
 _CHARM_EVENTS_BASES = frozenset({"ops.CharmEvents", "ops.charm.CharmEvents"})
-_EVENT_SOURCE = frozenset({"ops.EventSource", "ops.framework.EventSource"})
+_EVENT_SOURCE = frozenset({
+    "ops.EventSource",
+    "ops.charm.EventSource",
+    "ops.framework.EventSource",
+})
 
 
 def _names(section: models.Yaml) -> set[str]:
@@ -375,8 +379,8 @@ class _CustomEvents:
 
     # The event names the charm's own code defines.
     names: frozenset[str]
-    # The ``CharmEvents`` subclasses found, which is what a class's
-    # ``on = MyCharmEvents()`` is resolved against.
+    # The ``CharmEvents`` subclasses whose events could all be read, which
+    # is what a class's ``on = MyCharmEvents()`` is resolved against.
     sources: frozenset[str]
     # False when some event names could not be read statically.
     complete: bool
@@ -398,18 +402,29 @@ def _custom_events(context: models.CharmContext) -> _CustomEvents:
     ``self.on`` is the same object throughout a charm, and there is no
     telling from a call site which object a library's ``self.on`` was.
     Handler names are unaffected, so that half of the rule still runs.
+
+    ``sources`` is the other way round, because a name there switches the
+    event check on for a class that declares its own ``on``. A subclass
+    is left out when it has a base other than ``CharmEvents`` (a mixin's
+    events are not ``names``), when its body holds anything but plain
+    ``EventSource`` declarations, or when another class in the tree has
+    its name and is not a source.
     """
     found: set[str] = set()
     sources: set[str] = set()
+    unreadable: set[str] = set()
     complete = True
     for module in context.modules():
         imports = _ast.Imports.of(module)
         for node in module.walk(ast.ClassDef):
-            if not _CHARM_EVENTS_BASES.intersection(
-                base for base in _base_names(node, imports) if base
-            ):
+            bases = _base_names(node, imports)
+            if not _CHARM_EVENTS_BASES.intersection(base for base in bases if base):
+                unreadable.add(node.name)
                 continue
-            sources.add(node.name)
+            if _CHARM_EVENTS_BASES.issuperset(bases) and _declares_only_events(node, imports):
+                sources.add(node.name)
+            else:
+                unreadable.add(node.name)
             found.update(_event_sources(node, imports))
         for call in module.walk(ast.Call):
             if not (isinstance(call.func, ast.Attribute) and call.func.attr == "define_event"):
@@ -419,7 +434,33 @@ def _custom_events(context: models.CharmContext) -> _CustomEvents:
                 complete = False
             else:
                 found.add(name)
-    return _CustomEvents(names=frozenset(found), sources=frozenset(sources), complete=complete)
+    return _CustomEvents(
+        names=frozenset(found), sources=frozenset(sources - unreadable), complete=complete
+    )
+
+
+def _declares_only_events(node: ast.ClassDef, imports: _ast.Imports) -> bool:
+    """Whether every statement in *node* is one :func:`_event_sources` reads.
+
+    A docstring, a ``pass`` and a bare annotation add no event. Anything
+    else might: an ``EventSource`` subclass, a tuple assignment, a loop.
+    """
+    for statement in node.body:
+        if isinstance(statement, ast.Pass):
+            continue
+        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant):
+            continue
+        if isinstance(statement, ast.AnnAssign) and statement.value is None:
+            continue
+        if not isinstance(statement, ast.AnnAssign | ast.Assign):
+            return False
+        value = statement.value
+        if not isinstance(value, ast.Call) or imports.resolve(value.func) not in _EVENT_SOURCE:
+            return False
+        targets = [statement.target] if isinstance(statement, ast.AnnAssign) else statement.targets
+        if not all(isinstance(target, ast.Name) for target in targets):
+            return False
+    return True
 
 
 def _event_sources(node: ast.ClassDef, imports: _ast.Imports) -> Iterator[str]:
@@ -559,10 +600,11 @@ def _events_are_known(node: ast.ClassDef, event_sources: frozenset[str]) -> bool
     """Whether *node*'s ``on`` is an event source this rule can enumerate.
 
     A charm that declares its own ``on = MyCharmEvents()`` is understood
-    when ``MyCharmEvents`` is one of the ``CharmEvents`` subclasses found
-    in the charm tree. When it is not — a base class from a pip
-    dependency, say — the events it adds are invisible, and the rule
-    stays silent for the whole class.
+    when ``MyCharmEvents`` is one of the ``CharmEvents`` subclasses in the
+    charm tree whose events could all be read. When it is not — a class
+    from a pip dependency, say, or one that mixes in another base — the
+    events it adds are invisible, and the rule stays silent for the
+    whole class.
     """
     for statement in node.body:
         if not isinstance(statement, ast.AnnAssign | ast.Assign):

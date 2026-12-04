@@ -4,6 +4,8 @@ import pathlib
 import textwrap
 from typing import Any
 
+import pytest
+
 from charmlint._linter import lint
 from charmlint._models import Severity
 from tests.conftest import write_charm_source, write_charmcraft_yaml
@@ -948,6 +950,81 @@ class TestObserveTargetMismatch:
             """,
         )
         assert not findings
+
+    @pytest.mark.parametrize(
+        "events_class",
+        [
+            pytest.param(
+                """
+                class MyCharmEvents(ops.CharmEvents, LibraryEvents):
+                    thing_happened = ops.EventSource(ops.EventBase)
+                """,
+                id="mixin-base",
+            ),
+            pytest.param(
+                """
+                class MyCharmEvents(ops.CharmEvents):
+                    thing_happened = LibrarySource(ops.EventBase)
+                """,
+                id="unknown-descriptor",
+            ),
+            pytest.param(
+                """
+                class MyCharmEvents(ops.CharmEvents):
+                    one, two = ops.EventSource(ops.EventBase), ops.EventSource(ops.EventBase)
+                """,
+                id="tuple-assignment",
+            ),
+        ],
+    )
+    def test_unreadable_custom_charm_events_silence_the_event_check(
+        self, tmp_charm: pathlib.Path, events_class: str
+    ):
+        # The subclass is in the tree, but it has events this rule cannot
+        # list, so none of the names below can be called impossible.
+        source = (
+            "import ops\nfrom somewhere import LibraryEvents, LibrarySource\n"
+            + textwrap.dedent(events_class)
+            + textwrap.dedent("""
+            class MyCharm(ops.CharmBase):
+                on = MyCharmEvents()
+
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    framework.observe(self.on.thing_happened, self._handle)
+                    framework.observe(self.on.one, self._handle)
+                    framework.observe(self.on.library_thing, self._handle)
+
+                def _handle(self, event):
+                    pass
+            """)
+        )
+        assert not _lint_source(tmp_charm, source)
+
+    def test_event_source_imported_from_ops_charm(self, tmp_charm: pathlib.Path):
+        findings = _lint_source(
+            tmp_charm,
+            """
+            from ops.charm import CharmBase, CharmEvents, EventSource
+            from ops.framework import EventBase
+
+            class MyCharmEvents(CharmEvents):
+                thing_happened = EventSource(EventBase)
+
+            class MyCharm(CharmBase):
+                on = MyCharmEvents()
+
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    framework.observe(self.on.thing_happened, self._handle)
+                    framework.observe(self.on.thing_hapened, self._handle)
+
+                def _handle(self, event):
+                    pass
+            """,
+        )
+        assert len(findings) == 1
+        assert "'self.on.thing_hapened'" in findings[0].message
 
     def test_dynamic_define_event_silences_the_event_check(self, tmp_charm: pathlib.Path):
         findings = _lint_source(
