@@ -32,14 +32,14 @@ uvx charmlint --select SECURITY,METADATA-001 .
 uvx charmlint --ignore no-readme --strict .
 ```
 
-`charmlint --help` lists the rest. Errors cause charmlint to exit with code 1. With `--strict`, warnings cause charmlint to exit with code 2.
+`charmlint --help` lists the rest. charmlint exits 1 when it finds errors, or warnings too with `--strict`. Exit code 2 means charmlint could not run (for example, a bad path or configuration). To report errors only, hiding warnings and info, use `--min-severity error`.
 
 ### In GitHub Actions
 
 `--format github` prints each finding as a workflow command, so it shows up as an annotation on the pull request's diff:
 
 ```yaml
-- uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e  # v10.3.2
+- uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
 - run: uvx charmlint --format github --strict .
 ```
 
@@ -47,7 +47,7 @@ GitHub shows at most 10 error and 10 warning annotations per step. To keep every
 
 ```yaml
 - run: uvx charmlint --format sarif . > charmlint.sarif
-- uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+- uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
   if: always()
   with:
     sarif_file: charmlint.sarif

@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 import re
+import urllib.parse
 
 # Only ever writes XML, so the parsing attacks bandit warns about don't apply.
 import xml.etree.ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import]
@@ -171,7 +172,10 @@ def _repo_path(charm_dir: pathlib.Path, path: str) -> str:
 def _sarif_uri(charm_dir: pathlib.Path, path: str) -> str:
     """Return *path* as a SARIF URI: relative to the repository root, or else ``file://``."""
     repo_path = pathlib.Path(_repo_path(charm_dir, path))
-    return repo_path.as_uri() if repo_path.is_absolute() else repo_path.as_posix()
+    if repo_path.is_absolute():
+        return repo_path.as_uri()
+    # Percent-encoded, as as_uri does, so a space or '#' in a name is still part of the path.
+    return urllib.parse.quote(repo_path.as_posix())
 
 
 def _full_message(d: models.Diagnostic) -> str:
