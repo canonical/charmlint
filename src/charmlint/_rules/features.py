@@ -64,10 +64,11 @@ _LAYER_DICT = frozenset({"LayerDict", "pebble.LayerDict", "ops.pebble.LayerDict"
 # wherever they were defined.
 _CHECK_METHODS = frozenset({"get_check", "get_checks", "start_checks", "stop_checks"})
 
-# A keyword argument whose name mentions Pebble checks hands them to a
-# helper that watches them on the charm's behalf. Matched as a substring,
-# so that cosl's ``block_if_pebble_checks_failing`` counts.
-_CHECK_KEYWORD = "pebble_check"
+# A keyword argument whose name mentions Pebble or readiness checks hands
+# them to a helper that defines or watches them on the charm's behalf.
+# Matched as substrings, so that cosl's ``block_if_pebble_checks_failing``
+# and coordinated-workers' ``readiness_check_endpoint`` both count.
+_CHECK_KEYWORDS = ("pebble_check", "readiness_check")
 
 # The event ops emits when a Pebble check crosses its failure threshold,
 # spelled ``<container>_pebble_check_failed``.
@@ -151,7 +152,7 @@ class UnhandledPebbleCheckFailure(Rule):
         checks = _sites(context, _CHECKS)
         if not checks:
             return []
-        if _observes_check_failed(context) or _has_unresolved_observer(context):
+        if _observes_check_failed(context) or _may_observe_unseen(context):
             return []
         if _sets_on_check_failure(context) or _watches_checks(context):
             return []
@@ -331,9 +332,8 @@ def _watches_checks(context: models.CharmContext) -> bool:
 
     Two shapes count. The charm may drive the checks itself, through the
     ``Container`` methods that only exist for them. Or it may hand them
-    to a helper that watches them on its charm's behalf — cosl's
-    ``StatusManager(block_if_pebble_checks_failing=...)`` is the common
-    one — which a keyword argument naming Pebble checks gives away.
+    to a helper that defines or watches them on its charm's behalf, which
+    a keyword argument naming the checks gives away.
 
     Either way the charm has checks, and something is looking at them.
     """
@@ -345,7 +345,7 @@ def _watches_checks(context: models.CharmContext) -> bool:
                 and _may_be_container(call)
             ):
                 return True
-            if any(kw.arg and _CHECK_KEYWORD in kw.arg for kw in call.keywords):
+            if any(kw.arg and hint in kw.arg for kw in call.keywords for hint in _CHECK_KEYWORDS):
                 return True
     return False
 
@@ -372,18 +372,20 @@ def _observes_check_failed(context: models.CharmContext) -> bool:
     return False
 
 
-def _has_unresolved_observer(context: models.CharmContext) -> bool:
-    """Whether some observe call's event could not be read statically.
+def _may_observe_unseen(context: models.CharmContext) -> bool:
+    """Whether the charm could observe an event somewhere this module can't read.
 
     A rule that reasons about an event *not* being observed has to treat
-    one it could not decode as possibly being that event, or it reports
-    on charms it merely failed to understand.
+    an observe call it could not decode as possibly being that event, and
+    a charm class built on a framework base as inheriting an observer for
+    it, or it reports on charms it merely failed to understand.
     """
-    return any(
-        not observer.resolved
-        for module in context.charm_sources()
-        for observer in _ast.observers(module)
-    )
+    for module in context.charm_sources():
+        if _has_opaque_observe(module) or _classes(module).framework:
+            return True
+        if any(not observer.resolved for observer in _ast.observers(module)):
+            return True
+    return False
 
 
 def _sets_on_check_failure(context: models.CharmContext) -> bool:

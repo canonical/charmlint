@@ -1112,6 +1112,24 @@ class TestMissingPebbleChecks:
         )
         assert findings == []
 
+    def test_readiness_check_handed_to_a_helper_suppresses(self, tmp_charm: pathlib.Path):
+        """A helper given a readiness check endpoint adds the check itself."""
+        findings = _lint_pebble(
+            tmp_charm,
+            _LAYER_NO_CHECKS
+            + """\
+
+    def __init__(self, framework):
+        super().__init__(framework)
+        self.worker = Worker(
+            charm=self,
+            pebble_layer=self._pebble_layer,
+            readiness_check_endpoint="http://localhost:8080/ready",
+        )
+""",
+        )
+        assert findings == []
+
     def test_layer_dict_keyword_form_flagged(self, tmp_charm: pathlib.Path):
         findings = _lint_pebble(
             tmp_charm,
@@ -1256,6 +1274,49 @@ class TestUnhandledPebbleCheckFailure:
 """,
         )
         assert findings == []
+
+    def test_opaque_observe_helper_suppresses(self, tmp_charm: pathlib.Path):
+        """A helper that observes a list of events may be handed this one."""
+        findings = _lint_pebble(
+            tmp_charm,
+            _LAYER_CHECKS
+            + """\
+
+    def __init__(self, framework):
+        super().__init__(framework)
+        observe_events(self, ALL_EVENTS, self._reconcile)
+
+    def _reconcile(self, event):
+        pass
+""",
+        )
+        assert findings == []
+
+    def test_framework_base_class_suppresses(self, tmp_charm: pathlib.Path):
+        """A framework base class may observe the event on the charm's behalf."""
+        source = textwrap.dedent(_LAYER_CHECKS).replace(
+            "class C(ops.CharmBase):", "class C(framework_lib.BaseCharm):"
+        )
+        findings = _lint_pebble(tmp_charm, source + "\nops.main(C)\n")
+        assert findings == []
+
+    def test_check_recovered_observer_alone_does_not_suppress(self, tmp_charm: pathlib.Path):
+        findings = _lint_pebble(
+            tmp_charm,
+            _LAYER_CHECKS
+            + """\
+
+    def __init__(self, framework):
+        super().__init__(framework)
+        self.framework.observe(
+            self.on.workload_pebble_check_recovered, self._on_check_recovered
+        )
+
+    def _on_check_recovered(self, event):
+        self.unit.status = ops.ActiveStatus()
+""",
+        )
+        assert [d.rule_id for d in findings] == ["FEATURES-003"]
 
     def test_other_observers_do_not_suppress(self, tmp_charm: pathlib.Path):
         findings = _lint_pebble(
