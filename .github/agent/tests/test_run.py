@@ -375,7 +375,7 @@ class Stopping(run.Pipeline):
 
     def stage(self, name: str) -> None:
         if name == self.stop_at:
-            raise run.BudgetExceeded(f"spent $8.55 before {name}")
+            raise run.BudgetExceededError(f"spent $8.55 before {name}")
 
     def pi(self, stage: str, *_args: object, **_kwargs: object) -> str:
         self.stage(stage)
