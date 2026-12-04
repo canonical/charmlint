@@ -59,16 +59,16 @@ class _OpsDependency:
     #: the file.
     line: int | None
     # Whether it is a direct reference (``ops @ git+https://...``, or a
-    # Poetry ``git``, ``url`` or ``path`` table) rather than a version
+    # Poetry ``git``, ``url``, ``path`` or ``file`` table) rather than a version
     # specifier. There is no ``==`` to replace in one, so it is never
     # exactly pinned.
     direct: bool = False
     # Whether it is a direct reference that follows a branch rather than a
     # revision: a git URL with no ``@<ref>`` or with a usual branch name
     # such as ``@main``, a branch archive URL, or a Poetry ``git`` table
-    # with no ``rev`` or ``tag`` (a ``branch`` moves). It installs whatever
-    # the branch holds on the day, which is as unpinned as a dependency
-    # gets.
+    # with no ``tag`` and no ``rev`` other than a usual branch name (a
+    # ``branch`` moves). It installs whatever the branch holds on the day,
+    # which is as unpinned as a dependency gets.
     floating_git: bool = False
 
     @property
@@ -83,9 +83,10 @@ class _OpsDependency:
         """Whether it is pinned to a single version with ``==`` or ``===``.
 
         A wildcard such as ``==2.*`` is a prefix match, which is a
-        range, not a pin.
+        range, not a pin, and a Poetry ``||`` union allows more than one
+        version.
         """
-        if self.direct:
+        if self.direct or "||" in self.specifier:
             return False
         return any(
             clause.strip().startswith("==") and not clause.strip().endswith(".*")
@@ -144,7 +145,9 @@ def _parse_pep508(
         return None
     rest = match.group("rest").strip()
     if rest.startswith("@"):
-        # A direct reference; its URL can itself contain a `;`.
+        # A direct reference. Its URL can itself contain a `;`, so a marker
+        # only starts at whitespace, which a URL can't contain.
+        url = rest[1:].split(maxsplit=1)[:1]
         return _OpsDependency(
             specifier=rest,
             extras=_split_extras(match.group("extras")),
@@ -152,7 +155,7 @@ def _parse_pep508(
             section=section,
             line=line,
             direct=True,
-            floating_git=_is_floating_git_url(rest[1:].strip()),
+            floating_git=bool(url) and _is_floating_git_url(url[0]),
         )
     # Drop any environment marker: `ops>=2.23; python_version < "3.12"`
     # constrains when the dependency applies, not which versions satisfy it.
@@ -212,7 +215,7 @@ def _parse_poetry(value: Any, source: str, section: str) -> _OpsDependency:
         extras = value.get("extras")
         extras = tuple(str(e) for e in extras) if isinstance(extras, list) else ()
         direct = not specifier and any(key in value for key in _POETRY_DIRECT_KEYS)
-        floating_git = direct and "git" in value and not ("rev" in value or "tag" in value)
+        floating_git = direct and _is_floating_poetry_table(value)
     else:
         specifier = str(value)
         extras = ()
@@ -234,6 +237,18 @@ def _parse_poetry(value: Any, source: str, section: str) -> _OpsDependency:
         direct=direct,
         floating_git=floating_git,
     )
+
+
+def _is_floating_poetry_table(value: dict[str, Any]) -> bool:
+    """Whether a Poetry direct-reference table follows a branch.
+
+    A ``git`` table does unless it names a ``tag``, or a ``rev`` that
+    isn't one of the usual branches (a ``branch`` moves). A ``url`` table
+    does when the URL is a branch's archive.
+    """
+    if "git" in value:
+        return "tag" not in value and str(value.get("rev", "HEAD")) in _BRANCH_REFS
+    return _is_floating_git_url(str(value.get("url", "")))
 
 
 def _split_extras(extras: str | None) -> tuple[str, ...]:

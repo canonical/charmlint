@@ -789,6 +789,7 @@ class TestOpsDependencyParsing:
             ("^2.17", False),
             ("~2.17", False),
             ("2.17.0 || 2.18.0", False),
+            ("==2.17.0 || ==2.18.0", False),
         ],
     )
     def test_poetry_bare_version(self, value: str, exact: bool):
@@ -816,6 +817,8 @@ class TestOpsDependencyParsing:
         [
             {"git": "https://github.com/canonical/operator"},
             {"git": "https://github.com/canonical/operator", "branch": "main"},
+            {"git": "https://github.com/canonical/operator", "rev": "main"},
+            {"url": "https://github.com/canonical/operator/archive/refs/heads/main.zip"},
         ],
     )
     def test_poetry_git_without_rev_is_unpinned(self, value: dict[str, object]):
@@ -835,6 +838,7 @@ class TestOpsDependencyParsing:
             "ops @ git+ssh://git@github.com/canonical/operator.git@HEAD",
             "ops @ https://github.com/canonical/operator/archive/refs/heads/feature.zip",
             "ops @ https://github.com/canonical/operator/archive/main.tar.gz",
+            "ops @ git+https://github.com/canonical/operator@main ; python_version < '3.12'",
         ],
     )
     def test_pep508_git_without_ref_is_unpinned(self, entry: str):
@@ -872,6 +876,7 @@ class TestOpsDependencyParsing:
             "ops @ git+https://github.com/canonical/operator@maintenance",
             "ops @ https://github.com/canonical/operator/archive/refs/tags/2.17.0.zip",
             "ops @ https://github.com/canonical/operator/archive/abc123.zip",
+            "ops @ git+https://github.com/canonical/operator@abc123 ; python_version < '3.12'",
         ],
     )
     def test_pep508_direct_reference_is_neither_rule(self, entry: str):
