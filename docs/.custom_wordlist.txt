@@ -21,6 +21,5 @@ reimplementation
 ruleset
 snapcraftctl
 systemd
-unparenthesised
 uv
 vendored
