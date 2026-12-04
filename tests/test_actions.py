@@ -33,7 +33,6 @@ class TestActionMissingObserver:
 
     def test_action_name_that_is_not_a_string(self, tmp_charm: pathlib.Path):
         # Unquoted, YAML 1.1 reads these keys as False and None.
-        write_charmcraft_yaml(tmp_charm, {"name": "test"})
         (tmp_charm / "charmcraft.yaml").write_text(
             "name: test\nactions:\n  no: {description: x}\n  null: {description: x}\n"
         )
