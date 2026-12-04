@@ -505,9 +505,8 @@ class TestLibraryRules:
         assert len([d for d in report if d.rule_id == "LIBRARY-001"]) == 2
 
     def test_own_published_lib_not_flagged(self, tmp_charm: pathlib.Path):
-        # The hydra charm publishes charmlibs-interfaces-oauth from this
-        # very file; telling it to delete its own source and depend on the
-        # package built from it is never right.
+        # The hydra charm publishes the Charmhub oauth library from this
+        # very file, so it isn't a vendored copy to delete.
         write_charmcraft_yaml(tmp_charm, {"name": "hydra"})
         _vendor_lib(tmp_charm, "hydra", "v0", "oauth")
         report = lint(tmp_charm)
@@ -519,6 +518,30 @@ class TestLibraryRules:
         _vendor_lib(tmp_charm, "rolling_ops", "v0", "rollingops")
         report = lint(tmp_charm)
         assert "LIBRARY-001" not in {d.rule_id for d in report}
+
+    def test_own_published_lib_not_flagged_name_in_metadata_yaml(self, tmp_charm: pathlib.Path):
+        # A split charm declares its name in metadata.yaml.
+        write_charmcraft_yaml(tmp_charm, {"type": "charm"})
+        (tmp_charm / "metadata.yaml").write_text("name: rolling-ops\n")
+        _vendor_lib(tmp_charm, "rolling_ops", "v0", "rollingops")
+        report = lint(tmp_charm)
+        assert "LIBRARY-001" not in {d.rule_id for d in report}
+
+    @pytest.mark.parametrize("owner", ["hydra_k8s", "hydr", "Hydra", "hydra-operator"])
+    def test_similarly_named_owner_still_flagged(self, tmp_charm: pathlib.Path, owner: str):
+        # Only the charm's exact name is its own; a near miss is someone
+        # else's library.
+        write_charmcraft_yaml(tmp_charm, {"name": "hydra"})
+        _vendor_lib(tmp_charm, owner, "v0", "oauth")
+        report = lint(tmp_charm)
+        assert len([d for d in report if d.rule_id == "LIBRARY-001"]) == 1
+
+    def test_own_and_vendored_libs_side_by_side(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "oauth2-proxy-k8s"})
+        _vendor_lib(tmp_charm, "oauth2_proxy_k8s", "v0", "forward_auth")
+        vendored = _vendor_lib(tmp_charm, "hydra", "v0", "oauth")
+        report = lint(tmp_charm)
+        assert [d.path for d in report if d.rule_id == "LIBRARY-001"] == [str(vendored)]
 
     def test_vendored_copy_of_another_charms_lib_still_flagged(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "hydra"})
