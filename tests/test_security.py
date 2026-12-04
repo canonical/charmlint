@@ -74,6 +74,14 @@ class TestSecretInPlainConfig:
         report = lint(tmp_charm)
         assert "SECURITY-001" not in {d.rule_id for d in list(report)}
 
+    def test_option_with_no_type_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {"name": "test", "config": {"options": {"admin-password": {"default": ""}}}},
+        )
+        report = lint(tmp_charm)
+        assert "SECURITY-001" in {d.rule_id for d in list(report)}
+
     @pytest.mark.parametrize("option_type", ["secret", "boolean", "int", "float"])
     def test_non_string_option_not_flagged(self, tmp_charm: pathlib.Path, option_type: str):
         write_charmcraft_yaml(
@@ -97,6 +105,10 @@ class TestSecretInPlainConfig:
             ("db-password", "The ID of a Juju secret holding the password."),
             ("tls-private-key", "URI of a Juju secret containing the key."),
             ("azure-credentials-secret", "Must be set to the URI of\na Juju secret with keys."),
+            ("db-password", "Must be a Juju secret\nID granted to the charm."),
+            ("api-token", "The token, in `secret:cvh7kruupa1s46bqvuig` format."),
+            ("s3-credentials", "Juju secret IDs, one per bucket."),
+            ("s3-credentials", "The URIs of the Juju secrets, one per bucket."),
         ],
     )
     def test_secret_reference_not_flagged(
@@ -151,7 +163,8 @@ class TestSecretInPlainConfig:
         ("option", "description"),
         [
             ("token", "The access token. Prefer setting token-secret-id."),
-            ("api-key", "Deprecated: set api-key-secret to a Juju secret URI instead."),
+            ("api-key", "Set api-key-secret to a Juju secret URI instead."),
+            ("api-key", "Deprecated in favour of api-key-secret, a Juju secret URI."),
         ],
     )
     def test_plain_option_pointing_at_secret_flagged(
