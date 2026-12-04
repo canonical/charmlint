@@ -13,11 +13,12 @@ class ActionMissingObserver(Rule):
     as a pip dependency, not vendored under ``src/`` or ``lib/``) will
     hit false positives — disable ACTIONS-001 in that case.
 
-    A charm whose own sources never import ``ops`` is skipped: it has no
-    ops charm to observe from, so its actions are handled somewhere this
-    rule cannot see, such as a hand-written ``dispatch`` script. That
-    includes a charm with no Python at all, and one whose only Python is a
-    helper the script calls.
+    A charm whose own sources never import ``ops`` is skipped: there is
+    no ops charm here to observe from, so its actions are handled
+    somewhere this rule doesn't look. That covers a hooks-based or
+    reactive charm, whose actions are executables in ``actions/``, a charm
+    whose ``dispatch`` is a hand-written script, and a charm that keeps
+    its source somewhere other than ``src/``.
     """
 
     category = "ACTIONS"
@@ -30,11 +31,8 @@ class ActionMissingObserver(Rule):
         if not context.actions:
             return []
         sources = list(context.charm_sources())
-        # Without ops there is nothing to observe from: a charm whose
-        # dispatch is a hand-written script handles its actions in shell,
-        # and every declared action would be reported. "Not an ops charm"
-        # and "an ops charm that observes nothing" are different
-        # situations, and only the second is a finding.
+        # With no ops charm in view, every declared action would be reported,
+        # and none of them could be fixed by adding an observer.
         if not any(_ast.Imports.of(module).imports_module("ops") for module in sources):
             return []
         observed = {
