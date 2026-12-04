@@ -147,7 +147,11 @@ class TestLoadConfig:
     @pytest.mark.parametrize(
         ("toml", "reason"),
         [
-            ('selct = ["SECURITY"]\n', "unknown key: selct"),
+            (
+                'selct = ["SECURITY"]\n',
+                "unknown key: selct (the keys are severity, select, extend-select, ignore, "
+                "extend-ignore, per-rule-severity)",
+            ),
             (
                 'per_rule_severity = {}\nsevrity = "info"\n',
                 "unknown keys: per_rule_severity, sevrity",
@@ -156,7 +160,7 @@ class TestLoadConfig:
             ("extend-ignore = [1]\n", "extend-ignore must be a list of strings, not [1]"),
             ('severity = "warn"\n', "severity must be one of error, warning, info, not 'warn'"),
             ("severity = 2\n", "severity must be one of"),
-            ('per-rule-severity = "error"\n', "per-rule-severity must be a table"),
+            ('per-rule-severity = "error"\n', "per-rule-severity must be a table, not 'error'"),
             (
                 '[per-rule-severity]\n"SECURITY-001" = "critical"\n',
                 "per-rule-severity for SECURITY-001 must be one of",
@@ -195,7 +199,7 @@ class TestLoadConfig:
         data = mock.MagicMock()
         data.get.side_effect = lambda _key, default=None: default
         LintConfig.from_dict(data)
-        assert {call.args[0] for call in data.get.call_args_list} == _KEYS
+        assert {call.args[0] for call in data.get.call_args_list} == set(_KEYS)
 
     def test_misshapen_pyproject_table_raises(self, tmp_path: pathlib.Path):
         config_file = tmp_path / "pyproject.toml"

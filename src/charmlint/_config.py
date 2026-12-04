@@ -18,7 +18,8 @@ Everywhere a rule is named — ``select``, ``ignore``, and the keys of
 (``SECURITY-001``), a rule name (``secret-in-plain-config``) or a
 category (``SECURITY``). A spelling that names nothing is rejected
 rather than silently ignored, so a typo is not mistaken for a rule that
-never fires.
+never fires. So is a key that isn't one of those above, and a value of
+the wrong type.
 """
 
 import contextlib
@@ -89,14 +90,14 @@ def _str_list(value: Any) -> list[str]:
 
 # The keys a charmlint table may hold. Anything else is a typo (``selct``,
 # ``per_rule_severity``) that would otherwise be silently ignored.
-_KEYS = frozenset({
+_KEYS = (
     "severity",
     "select",
     "extend-select",
     "ignore",
     "extend-ignore",
     "per-rule-severity",
-})
+)
 _LIST_KEYS = ("select", "extend-select", "ignore", "extend-ignore")
 _SEVERITIES = ", ".join(severity.value for severity in models.Severity)
 
@@ -113,7 +114,9 @@ def _check_shape(data: dict[str, Any], path: pathlib.Path) -> None:
     unknown = sorted(str(key) for key in data if key not in _KEYS)
     if unknown:
         raise ConfigError(
-            path, f"unknown key{'s' if len(unknown) > 1 else ''}: {', '.join(unknown)}"
+            path,
+            f"unknown key{'s' if len(unknown) > 1 else ''}: {', '.join(unknown)} "
+            f"(the keys are {', '.join(_KEYS)})",
         )
     for key in _LIST_KEYS:
         value = data.get(key, [])
@@ -123,7 +126,7 @@ def _check_shape(data: dict[str, Any], path: pathlib.Path) -> None:
         raise ConfigError(path, f"severity must be one of {_SEVERITIES}, not {data['severity']!r}")
     overrides = data.get("per-rule-severity", {})
     if not isinstance(overrides, dict):
-        raise ConfigError(path, "per-rule-severity must be a table")
+        raise ConfigError(path, f"per-rule-severity must be a table, not {overrides!r}")
     for key, value in overrides.items():
         if not _is_severity(value):
             raise ConfigError(
