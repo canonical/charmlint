@@ -822,6 +822,10 @@ Library management.
 
 Detect vendored fetch-libs copies that have PyPI replacements.
 
+A library under the charm's own name (`lib/charms/<charm_name>/`, with
+the name's hyphens as underscores) is one the charm publishes rather than
+a vendored copy, so it isn't reported.
+
 Reference: <https://canonical.com/juju/docs/charmlibs/>
 
 ## METADATA

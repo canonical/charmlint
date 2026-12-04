@@ -59,7 +59,12 @@ def _resolve(lib: str) -> str | None:
 
 
 class FetchLibsHasPyPI(Rule):
-    """Detect vendored fetch-libs copies that have PyPI replacements."""
+    """Detect vendored fetch-libs copies that have PyPI replacements.
+
+    A library under the charm's own name (``lib/charms/<charm_name>/``, with
+    the name's hyphens as underscores) is one the charm publishes rather than
+    a vendored copy, so it isn't reported.
+    """
 
     category = "LIBRARY"
     number = 1
@@ -76,11 +81,10 @@ class FetchLibsHasPyPI(Rule):
         charms_root = context.charm_dir / "lib" / "charms"
         if not charms_root.is_dir():
             return []
-        # The charm publishes its own library under its own name, so that
-        # directory is the charm's source, not a vendored copy: telling it
-        # to delete the file and depend on the package built from it is
-        # never right. The name is only known at lint time, so no exclusion
-        # list can cover this.
+        # A library under the charm's own name is the one the charm publishes
+        # to Charmhub, not a vendored copy: the file has to stay for as long
+        # as the library is published from it. The name is only known at
+        # lint time, so no exclusion list can cover this.
         #
         # The whole directory is skipped, not just the libraries the charm
         # publishes. Anything else in it would have to be someone else's
