@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "description": "Pins the pi version the agent workflow runs, with a lockfile.",
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.5.0"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.0",
+    "minimatch": "11.0.8"
+  }
+}

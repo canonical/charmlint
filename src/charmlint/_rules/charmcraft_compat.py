@@ -4,9 +4,10 @@ import ast
 import os
 import pathlib
 import re
+import subprocess  # ruff: ignore[S404]
 from collections.abc import Iterator
 
-from .. import _ast
+from .. import _ast, _yaml
 from .. import _models as models
 from ._base import Rule
 
@@ -30,7 +31,7 @@ class DeprecatedSeries(Rule):
     name = "deprecated-series"
     description = "Deprecated 'series' attribute in metadata"
     default_severity = models.Severity.WARNING
-    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-platforms"
+    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/platforms/"
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         series = context.metadata.get("series")
@@ -98,6 +99,35 @@ class Entrypoint(Rule):
     An entrypoint passed to ``python3`` needs no such bit, and is not
     reported for lacking one.
 
+    Without a hand-written ``dispatch``, the entrypoint charmcraft's
+    generated one will run is checked instead, following how charmcraft
+    builds it:
+
+    * A ``charm`` plugin part (including the part charmcraft adds when
+      there's no ``parts``) gets a ``dispatch`` that execs
+      ``charm-entrypoint`` (default ``src/charm.py``) directly, so it
+      must exist and be executable. Inside a git repository the
+      executable bit is the mode git has recorded (``100755``), which
+      is what gets packed, rather than the working tree's.
+    * Otherwise, whatever the plugins are, charmcraft generates a
+      ``dispatch`` that runs ``src/charm.py`` with the charm's Python, so
+      only that file has to exist. charmcraft doesn't generate a
+      ``dispatch`` at all without it, so the charm deploys and no hook
+      ever runs. A part that builds from a ``source`` other than the
+      charm directory may put ``src/charm.py`` in place itself, so such
+      a charm is passed over.
+
+    A charm with ``hooks/`` or a ``layer.yaml`` (at the top or in
+    ``src/``), a part using the ``reactive`` plugin, and a bundle are
+    passed over: their hooks don't come from a generated ``dispatch``.
+    A missing entrypoint is only reported when the charm calls
+    ``ops.main()`` somewhere else, such as ``src/charm/charm.py``. Without
+    that, it's a ``charmcraft.yaml`` that only publishes libraries, or a
+    charm whose code is copied in at build time. Even then the build may
+    copy the entrypoint in, as a charm with ``k8s_charm.py`` and
+    ``machine_charm.py`` does, so a missing entrypoint for a generated
+    ``dispatch`` is a warning rather than an error.
+
     Anything the script does not spell out statically is left alone: a
     command built from a shell variable, a path leading outside the
     charm, or a ``dispatch`` whose last statement does not run a
@@ -120,7 +150,7 @@ class Entrypoint(Rule):
         # not have one. Only a hand-written dispatch is worth checking.
         dispatch = context.charm_dir / "dispatch"
         if not dispatch.is_file():
-            return []
+            return self._check_generated_dispatch(context)
         try:
             # Decoding never fails (errors="replace"), so this is only the
             # environmental cases — unreadable mode, I/O error — where the
@@ -158,6 +188,55 @@ class Entrypoint(Rule):
                     f"Entrypoint '{entrypoint_rel}' is not executable",
                     path=entrypoint_rel,
                     fix_hint=f"Run: chmod +x {entrypoint_rel}",
+                )
+            ]
+        return []
+
+    def _check_generated_dispatch(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        """Check the entrypoint that charmcraft's generated ``dispatch`` will run."""
+        resolved = _generated_entrypoint(context)
+        if resolved is None:
+            return []
+        entrypoint_rel, runs_directly, setting_line = resolved
+        entrypoint = context.charm_dir / entrypoint_rel
+        if not entrypoint.exists():
+            # A charmcraft.yaml that only publishes libraries, or a charm
+            # whose source is copied in at build time, has no charm code
+            # here at all. Only a charm whose ops.main() is somewhere else
+            # has its entrypoint in the wrong place.
+            if not _calls_ops_main(context):
+                return []
+            return [
+                self.diagnostic(
+                    f"Entrypoint '{entrypoint_rel}' does not exist, so the charm will "
+                    "deploy but no hook will run",
+                    # The build may copy the entrypoint in (a dual-substrate
+                    # charm picking k8s_charm.py or machine_charm.py, say),
+                    # so this is a likely problem rather than a certain one.
+                    severity=models.Severity.WARNING,
+                    path="charmcraft.yaml",
+                    line=setting_line,
+                    fix_hint=(
+                        f"Create {entrypoint_rel}, or set 'charm-entrypoint' in the charm part"
+                        if runs_directly
+                        else f"Create {entrypoint_rel}"
+                    ),
+                )
+            ]
+        if not entrypoint.is_file():
+            return [
+                self.diagnostic(
+                    f"Entrypoint '{entrypoint_rel}' is not a regular file",
+                    path=entrypoint_rel,
+                )
+            ]
+        if runs_directly and not _is_executable(context.charm_dir, entrypoint_rel):
+            return [
+                self.diagnostic(
+                    f"Entrypoint '{entrypoint_rel}' is not executable, and the charm "
+                    "plugin's dispatch runs it directly, so every hook will fail",
+                    path=entrypoint_rel,
+                    fix_hint=f"Run: chmod +x {entrypoint_rel}, and commit the mode change",
                 )
             ]
         return []
@@ -304,6 +383,149 @@ class UnknownResourceField(Rule):
                             fix_hint=_suggest_closest(key, _KNOWN_RESOURCE_FIELDS),
                         )
                     )
+        return diagnostics
+
+
+class InvalidStorage(Rule):
+    """Flag storage definitions that ``juju deploy`` will reject.
+
+    ``charmcraft pack`` does not validate the ``storage`` block, so a bad
+    definition packs cleanly and only fails at deploy time. Juju rejects
+    a definition that isn't a mapping, one with a missing ``type`` or a
+    ``type`` other than ``filesystem`` or ``block``, a ``location`` on
+    ``block`` storage, and a ``multiple`` that isn't a mapping with a
+    ``range``. A key Juju doesn't know is reported by CHARMCRAFT-014
+    instead.
+
+    ``shared`` is in Juju's storage schema, but Juju has never implemented
+    shared storage. Juju 3 refuses to deploy a charm with ``shared: true``
+    storage, and Juju 4 refuses unless the storage is optional (and then
+    never shares it), so that is an error. ``shared: false`` is reported
+    as information: it's what Juju assumes anyway, so the key does
+    nothing.
+    """
+
+    category = "CHARMCRAFT"
+    number = 12
+    name = "invalid-storage"
+    description = "Storage definition that Juju will not accept"
+    default_severity = models.Severity.ERROR
+    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-storage"
+
+    def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        diagnostics: list[models.Diagnostic] = []
+        for storage_name, storage in context.metadata.get("storage").items():
+            if not isinstance(storage.value, dict):
+                diagnostics.append(
+                    self.diagnostic(
+                        f"Storage '{storage_name}' is not a mapping, so Juju can't read it",
+                        path=storage.source,
+                        line=storage.line,
+                        fix_hint="Write it as a mapping, for example: 'type: filesystem'",
+                    )
+                )
+                continue
+            storage_type = storage.get("type")
+            if not storage_type.present:
+                diagnostics.append(
+                    self.diagnostic(
+                        f"Storage '{storage_name}' has no 'type', which Juju requires",
+                        path=storage.source,
+                        line=storage.line,
+                        fix_hint="Set 'type' to 'filesystem' or 'block'",
+                    )
+                )
+            elif storage_type.value not in _STORAGE_TYPES:
+                diagnostics.append(
+                    self.diagnostic(
+                        f"Storage '{storage_name}' has type '{storage_type.value}', "
+                        "but Juju only accepts 'filesystem' and 'block'",
+                        path=storage_type.source,
+                        line=storage_type.line,
+                        fix_hint="Set 'type' to 'filesystem' or 'block'",
+                    )
+                )
+            elif storage_type.value == "block" and (location := storage.get("location")).present:
+                diagnostics.append(
+                    self.diagnostic(
+                        f"Storage '{storage_name}' is block storage, which Juju doesn't accept a 'location' for",
+                        path=location.source,
+                        line=location.line,
+                        fix_hint="Remove 'location', or use 'type: filesystem'",
+                    )
+                )
+            multiple = storage.get("multiple")
+            if multiple.present and not (isinstance(multiple.value, dict) and "range" in multiple):
+                diagnostics.append(
+                    self.diagnostic(
+                        f"Storage '{storage_name}' has a 'multiple' that isn't a mapping with a 'range'",
+                        path=multiple.source,
+                        line=multiple.line,
+                        # Juju's storage schema accepts m, m-n, m+ and m-.
+                        fix_hint="Write it as 'multiple: {range: 1-3}' (or '1', '1+', '1-')",
+                    )
+                )
+            shared = storage.get("shared")
+            if shared.present and shared.value is True:
+                diagnostics.append(
+                    self.diagnostic(
+                        f"Storage '{storage_name}' sets 'shared: true', but Juju doesn't implement "
+                        "shared storage, so it won't deploy the charm (Juju 4 only allows it "
+                        "for optional storage, and never shares it)",
+                        path=shared.source,
+                        line=shared.line,
+                        fix_hint="Remove 'shared'",
+                    )
+                )
+            elif shared.present:
+                diagnostics.append(
+                    self.diagnostic(
+                        f"Storage '{storage_name}' sets 'shared', which does nothing: storage is "
+                        "never shared in Juju",
+                        severity=models.Severity.INFO,
+                        path=shared.source,
+                        line=shared.line,
+                        fix_hint="Remove 'shared'",
+                    )
+                )
+        return diagnostics
+
+
+class UnknownStorageField(Rule):
+    """Flag unrecognised keys inside storage definitions.
+
+    Juju silently ignores a key it doesn't know, so ``directory:`` instead
+    of ``location:`` deploys, but mounts somewhere else.
+    """
+
+    category = "CHARMCRAFT"
+    number = 14
+    name = "unknown-storage-field"
+    description = "Unrecognised field inside a storage definition (possible typo)"
+    default_severity = models.Severity.WARNING
+    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-storage"
+
+    def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        diagnostics: list[models.Diagnostic] = []
+        for storage_name, storage in context.metadata.get("storage").items():
+            if not isinstance(storage.value, dict):
+                continue
+            for key, field in storage.items():
+                if key in _KNOWN_STORAGE_FIELDS:
+                    continue
+                hint = (
+                    "Did you mean 'location'?"
+                    if key == "directory"
+                    else _suggest_closest(str(key), _KNOWN_STORAGE_FIELDS)
+                )
+                diagnostics.append(
+                    self.diagnostic(
+                        f"Unrecognised field '{key}' in storage '{storage_name}' — possible typo",
+                        path=field.source,
+                        line=field.line,
+                        fix_hint=hint,
+                    )
+                )
         return diagnostics
 
 
@@ -578,7 +800,57 @@ class ContainerRunsAsRoot(Rule):
         return None
 
 
-# --- Helpers ---------------------------------------------------------------
+class RedeclaredExtensionRelation(Rule):
+    """Flag a 12-factor charm that re-declares a relation its extension provides.
+
+    The ``*-framework`` extensions declare ``ingress`` and ``logging`` in
+    ``requires``, and ``metrics-endpoint`` and ``grafana-dashboard`` in
+    ``provides``. charmcraft refuses to pack a ``charmcraft.yaml`` that
+    declares any of them again, whatever the value, because the
+    extension's ``requires`` and ``provides`` may not overlap the charm's.
+    A declaration in a separate ``metadata.yaml`` is not part of that
+    check — charmcraft packs it, and the charm's own entry is the one that
+    ships — so only ``charmcraft.yaml`` is reported. Reporting it here
+    names the problem before a pack rather than partway through one.
+    """
+
+    category = "CHARMCRAFT"
+    number = 13
+    name = "redeclared-extension-relation"
+    description = "12-factor charm re-declares a relation its extension already provides"
+    default_severity = models.Severity.ERROR
+    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/extensions/"
+
+    def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        extension = next(
+            (
+                element.value
+                for element in context.metadata.get("extensions").elements or ()
+                if isinstance(element.value, str) and element.value in _FRAMEWORK_EXTENSIONS
+            ),
+            None,
+        )
+        if extension is None:
+            return []
+        diagnostics: list[models.Diagnostic] = []
+        for section, names in _EXTENSION_RELATIONS.items():
+            declared = context.metadata.get(section)
+            for name in sorted(names):
+                relation = declared.get(name)
+                if not relation.present or relation.source != "charmcraft.yaml":
+                    continue
+                diagnostics.append(
+                    self.diagnostic(
+                        f"{section}.{name} is already declared by the {extension} "
+                        'extension, so charmcraft pack will fail with "overlapping keys '
+                        f"{{'{name}'}} in {section} of charmcraft.yaml which conflict with "
+                        f'the {extension} extension"',
+                        path=relation.source,
+                        line=relation.line,
+                        fix_hint=f"Remove '{name}' from '{section}'",
+                    )
+                )
+        return diagnostics
 
 
 class LegacyBases(Rule):
@@ -598,7 +870,7 @@ class LegacyBases(Rule):
     name = "legacy-bases"
     description = "Legacy 'bases' block instead of 'base' and 'platforms'"
     default_severity = models.Severity.INFO
-    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-platforms"
+    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/platforms/"
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         bases = context.metadata.get("bases")
@@ -644,7 +916,7 @@ class OverrideBuildSkipsDefault(Rule):
 
     A script that uses ``snapcraftctl`` is left alone: there is no
     ``snapcraftctl`` in Charmcraft, so the build fails on that before the
-    missing default matters. A deliberate reimplementation of the build,
+    missing default matters, and CHARMCRAFT-011 reports it. A deliberate reimplementation of the build,
     such as the legacy way of building a reactive charm with the ``charm``
     plugin as a shell around ``charm build``, should be suppressed with a
     ``noqa`` on the ``override-build`` line.
@@ -663,9 +935,8 @@ class OverrideBuildSkipsDefault(Rule):
             return []
         diagnostics: list[models.Diagnostic] = []
         for part_name, part in parts.items():
-            # craft-parts falls back to the part name for any empty plugin.
-            plugin = part.get("plugin").value or part_name
-            if not isinstance(plugin, str) or plugin not in _PYTHON_PLUGINS:
+            plugin = _yaml.part_plugin(part_name, part)
+            if plugin not in _PYTHON_PLUGINS:
                 continue
             override = part.get("override-build")
             if not isinstance(override.value, str):
@@ -690,6 +961,159 @@ class OverrideBuildSkipsDefault(Rule):
         return diagnostics
 
 
+class SnapcraftInOverride(Rule):
+    """Flag ``snapcraftctl`` and ``$SNAPCRAFT_*`` in a part's override script.
+
+    Charmcraft part override scripts (``override-pull``, ``override-build``,
+    ``override-stage`` and ``override-prime``) run under craft-parts, where
+    the control tool is ``craftctl`` and the variables are ``$CRAFT_*``.
+    ``snapcraftctl`` and ``$SNAPCRAFT_*`` are the spellings snapcraft used
+    up to core22, and Charmcraft has neither. An override script copied
+    from an old snap either fails with "command not found" partway through
+    ``charmcraft pack``, or expands an unset ``$SNAPCRAFT_PART_INSTALL`` to
+    an empty string and copies files somewhere other than the part's
+    install directory. Naming it here saves finding out minutes into a
+    pack.
+
+    Comments are ignored, so an override script that mentions
+    ``snapcraftctl`` in a comment isn't flagged.
+    """
+
+    category = "CHARMCRAFT"
+    number = 11
+    name = "snapcraft-in-override"
+    description = "Part override uses snapcraftctl or $SNAPCRAFT_* instead of craftctl or $CRAFT_*"
+    default_severity = models.Severity.ERROR
+    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/common/craft-parts/reference/part_properties/#override-build"
+
+    def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        parts = context.metadata.get("parts")
+        if parts.source != "charmcraft.yaml":
+            return []
+        diagnostics: list[models.Diagnostic] = []
+        for part_name, part in parts.items():
+            # An unquoted ``on:`` key is the Boolean ``True`` under YAML 1.1.
+            described = f"the '{part_name}' part" if isinstance(part_name, str) else "a part"
+            for key in _OVERRIDE_KEYS:
+                field = part.get(key)
+                if not isinstance(field.value, str):
+                    continue
+                script = _strip_shell_comments(field.value)
+                match = _SNAPCRAFT_SPELLING.search(script)
+                if match is None:
+                    continue
+                diagnostics.append(
+                    self.diagnostic(
+                        f"{key} for {described} uses '{match.group()}', "
+                        f"which Charmcraft doesn't have",
+                        path=field.source,
+                        line=field.line,
+                        fix_hint="Use 'craftctl' instead of 'snapcraftctl', and $CRAFT_* "
+                        "instead of $SNAPCRAFT_* (for example, $CRAFT_PART_INSTALL)",
+                    )
+                )
+        return diagnostics
+
+
+# --- Helpers ---------------------------------------------------------------
+
+
+def _generated_entrypoint(context: models.CharmContext) -> tuple[str, bool, int | None] | None:
+    """Return the entrypoint a generated ``dispatch`` runs, and whether it runs it directly.
+
+    The third item is the line of an explicit ``charm-entrypoint``, so a
+    finding about a missing entrypoint can point at the setting.
+
+    ``None`` when the charm's hooks won't come from a generated
+    ``dispatch``, or charmlint can't tell what will build the charm.
+    """
+    charm_dir = context.charm_dir
+    if not (charm_dir / "charmcraft.yaml").is_file():
+        return None
+    if context.metadata.get("type").value == "bundle" or (charm_dir / "bundle.yaml").is_file():
+        return None
+    if (charm_dir / "hooks").is_dir() or any(
+        (charm_dir / layer).is_file() for layer in ("layer.yaml", "src/layer.yaml")
+    ):
+        return None
+    parts = context.metadata.get("parts")
+    if not parts:
+        # charmcraft adds a ``charm`` part when a charm has none, including
+        # an empty or null ``parts``.
+        return ("src/charm.py", True, None)
+    plugins: dict[str, models.Yaml] = {}
+    for part_name, part in parts.items():
+        # craft-parts falls back to the part name for an empty plugin.
+        plugin = part.get("plugin").value or part_name
+        if isinstance(plugin, str):
+            plugins.setdefault(plugin, part)
+    if "reactive" in plugins:
+        return None
+    if "charm" in plugins:
+        part = plugins["charm"]
+        setting = part.get("charm-entrypoint")
+        configured = setting.value
+        line = setting.line
+        if not isinstance(configured, str) or not configured:
+            configured, line = "src/charm.py", None
+        source = part.get("source").value
+        if isinstance(source, str) and source not in (".", "./"):
+            return None
+        entrypoint = pathlib.PurePosixPath(configured)
+        # As for a hand-written dispatch, a path leading outside the charm
+        # isn't something charmlint can check.
+        if entrypoint.is_absolute() or ".." in entrypoint.parts:
+            return None
+        return (entrypoint.as_posix(), True, line)
+    # Whatever the other plugins are, charmcraft generates a dispatch that
+    # runs src/charm.py from the prime directory. A part that builds from
+    # somewhere else may put it there, so the charm directory says nothing.
+    for _, part in parts.items():
+        source = part.get("source").value
+        if isinstance(source, str) and source not in (".", "./"):
+            return None
+    return ("src/charm.py", False, None)
+
+
+def _calls_ops_main(context: models.CharmContext) -> bool:
+    """Whether any of the charm's own modules calls ``ops.main()``."""
+    for module in context.charm_sources():
+        imports = _ast.Imports.of(module)
+        if any(
+            _ast.call_target(call, imports) in _ast.OPS_MAIN_TARGETS
+            for call in module.walk(ast.Call)
+        ):
+            return True
+    return False
+
+
+def _is_executable(charm_dir: pathlib.Path, relative: str) -> bool:
+    """Return whether ``relative`` is executable.
+
+    Inside a git repository the mode git has recorded (``100755``) is what
+    ends up in the packed charm, and is unaffected by ``core.fileMode=false``
+    or a filesystem without permission bits. Otherwise use the filesystem.
+    """
+    try:
+        result = subprocess.run(  # ruff: ignore[S603]
+            ["git", "ls-files", "-s", "--", relative],  # ruff: ignore[S607]
+            cwd=charm_dir,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        result = None
+    if result is not None and result.returncode == 0 and result.stdout.strip():
+        mode = result.stdout.split()[0]
+        # A symlink (120000) runs if its target does, which git doesn't
+        # record, so that falls through to the filesystem.
+        if mode != "120000":
+            return mode == "100755"
+    return os.access(charm_dir / relative, os.X_OK)
+
+
 def _entrypoint(context: models.CharmContext) -> str:
     """Return the charm-relative path of the entrypoint charmcraft will use.
 
@@ -703,6 +1127,22 @@ def _entrypoint(context: models.CharmContext) -> str:
         configured = "src/charm.py"
     return pathlib.PurePosixPath(configured).as_posix()
 
+
+_FRAMEWORK_EXTENSIONS: frozenset[str] = frozenset({
+    "flask-framework",
+    "django-framework",
+    "fastapi-framework",
+    "go-framework",
+    "expressjs-framework",
+    "spring-boot-framework",
+})
+
+# The relations the framework extensions declare (charmcraft's
+# ``extensions/app.py``). Update this when the extensions change.
+_EXTENSION_RELATIONS: dict[str, frozenset[str]] = {
+    "requires": frozenset({"ingress", "logging"}),
+    "provides": frozenset({"metrics-endpoint", "grafana-dashboard"}),
+}
 
 _VALID_CHARM_USERS: frozenset[str] = frozenset({"root", "sudoer", "non-root"})
 
@@ -875,6 +1315,23 @@ _KNOWN_RESOURCE_FIELDS: frozenset[str] = frozenset({
 })
 
 
+# Storage types Juju accepts, and the keys recognised inside ``storage.<name>``.
+_STORAGE_TYPES: frozenset[str] = frozenset({"filesystem", "block"})
+# Follows Juju's storage schema. The charmcraft reference page leaves out
+# ``shared`` because Juju never implemented it; CHARMCRAFT-012 reports it
+# rather than CHARMCRAFT-014 calling it unknown.
+_KNOWN_STORAGE_FIELDS: frozenset[str] = frozenset({
+    "type",
+    "description",
+    "location",
+    "shared",
+    "read-only",
+    "multiple",
+    "minimum-size",
+    "properties",
+})
+
+
 # ``bases`` is only accepted for bases supported before 2024-01-01, so every
 # Ubuntu release from 24.04 on is out — which is every channel whose year is
 # 24 or later, there being no release earlier in 2024 than 24.04.
@@ -965,6 +1422,11 @@ _PYTHON_PLUGINS: frozenset[str] = frozenset({"charm", "python", "uv", "poetry"})
 # ``(?:\s|\\)+`` spans a backslash line continuation as well as spaces.
 _CRAFTCTL_DEFAULT = re.compile(r"\bcraftctl(?:\s|\\)+default\b")
 _SNAPCRAFTCTL = re.compile(r"\bsnapcraftctl\b")
+# One pattern, so ``search`` finds whichever snapcraft spelling comes first.
+_SNAPCRAFT_SPELLING = re.compile(r"\bsnapcraftctl\b|\$(?:\{SNAPCRAFT_\w+\}|SNAPCRAFT_\w+)")
+
+# The part override scripts craft-parts runs, each of which holds shell code.
+_OVERRIDE_KEYS = ("override-pull", "override-build", "override-stage", "override-prime")
 
 
 def _runs_default(script: str) -> bool:
