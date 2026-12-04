@@ -130,7 +130,7 @@ Two workflows make a release, and you decide twice: once when you review the ver
 
 ## 1. Propose the release
 
-First, check the upper bound on `uv_build` in `[build-system]` in `pyproject.toml` against the current uv release. If uv has moved past it, raise the bound in a PR of its own before you go on: outside that range, a build installs the backend from PyPI instead of using the one uv bundles.
+First, check the upper bound on `uv_build` in `[build-system]` in `pyproject.toml` against the current uv release. If uv has moved past it, raise the bound in a PR of its own before you go on. Outside that range, `uv build` still uses the backend that uv bundles, but warns that the versions don't match, and anyone who builds the sdist with another tool, such as pip, gets an older `uv_build` than the one that made the release.
 
 Run the ["Propose a release"](https://github.com/canonical/charmlint/actions/workflows/propose-release.yaml) workflow from `main`. A run from any other branch stops with an error. It takes two inputs:
 

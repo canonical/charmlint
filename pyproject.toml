@@ -53,10 +53,11 @@ Issues = "https://github.com/canonical/charmlint/issues"
 exclude-newer = "7 days"
 
 [build-system]
-# uv uses the backend it bundles only when its own version is inside this
-# range; outside it, every build installs uv_build from PyPI instead. Move
-# the upper bound with uv when releasing.
-requires = ["uv_build>=0.9.18,<0.13"]
+# uv builds with the backend it bundles, and warns when its own version is
+# outside this range. Other front ends, such as pip, install a uv_build from
+# inside the range. uv_build can make breaking changes in a minor release, so
+# raise the upper bound once a new uv minor has been checked.
+requires = ["uv_build>=0.9.18,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
