@@ -200,7 +200,10 @@ class _Renderer:
     def flow(self, mapping: dict) -> str:
         parts = []
         for key, value in mapping.items():
-            rendered = self.flow(value) if isinstance(value, dict) else self.inline(value)
+            if isinstance(value, dict):
+                rendered = self.flow(value)
+            else:
+                rendered = self.inline(value, flow=True)
             parts.append(f"{self.key(key)}: {rendered}")
         return "{" + ", ".join(parts) + "}"
 
@@ -218,7 +221,7 @@ class _Renderer:
             return [f"{head} {style}", " " * indent + value]
         return [f"{head} {self.inline(value)}"]
 
-    def inline(self, value: object) -> str:
+    def inline(self, value: object, *, flow: bool = False) -> str:
         if not isinstance(value, str):
             # An int or a bool: JSON and YAML spell both the same way.
             return json.dumps(value)
@@ -227,7 +230,7 @@ class _Renderer:
         style = self.draw(st.sampled_from(["plain", "single", "double"]))
         if not value.isprintable():
             style = "double"
-        if style == "plain" and _loads_as(value, value):
+        if style == "plain" and _loads_as(value, value, flow=flow):
             return value
         if style == "single":
             return "'" + value.replace("'", "''") + "'"
@@ -264,10 +267,15 @@ def _plain_scalar(text: str) -> bool:
     return isinstance(loaded, dict) and len(loaded) == 1
 
 
-def _loads_as(text: str, value: str) -> bool:
-    """Whether *text*, written unquoted as a value, loads back as *value*."""
+def _loads_as(text: str, value: str, *, flow: bool) -> bool:
+    """Whether *text*, written unquoted as a value, loads back as *value*.
+
+    Inside a flow mapping more is off limits: ``a, b`` and ``0{`` are
+    plain scalars in block style, but not between braces.
+    """
+    document = f"{{k: {text}}}" if flow else f"k: {text}"
     try:
-        return yaml.safe_load(f"k: {text}") == {"k": value}
+        return yaml.safe_load(document) == {"k": value}
     except yaml.YAMLError:
         return False
 
