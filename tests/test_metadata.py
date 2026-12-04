@@ -160,6 +160,16 @@ class TestMissingOptionalIsAnchored:
         found = {d.line for d in lint(tmp_charm) if d.rule_id == rule_id}
         assert found == {3, 5}
 
+    def test_anchored_to_legacy_metadata_yaml(
+        self, tmp_charm: pathlib.Path, rule_id: str, section: str
+    ):
+        (tmp_charm / "charmcraft.yaml").write_text("type: charm\n")
+        (tmp_charm / "metadata.yaml").write_text(
+            f"name: x\nsummary: s\n{section}:\n  first:\n    interface: a\n"
+        )
+        [found] = [d for d in lint(tmp_charm) if d.rule_id == rule_id]
+        assert (found.path, found.line) == ("metadata.yaml", 4)
+
     def test_ignore_on_the_endpoint_line_suppresses(
         self, tmp_charm: pathlib.Path, rule_id: str, section: str
     ):

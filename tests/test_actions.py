@@ -311,6 +311,14 @@ class TestActionFindingsAreAnchored:
         write_charm_source(tmp_charm, self._CHARM)
         assert [d.line for d in lint(tmp_charm) if d.rule_id == rule_id] == [5]
 
+    def test_file_ignore_suppresses(self, tmp_charm: pathlib.Path, rule_id: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / "actions.yaml").write_text(
+            f"# charmlint: file-ignore[{rule_id}]\ndo-thing:\n  description: x\n"
+        )
+        write_charm_source(tmp_charm, self._CHARM)
+        assert rule_id not in {d.rule_id for d in lint(tmp_charm)}
+
 
 class TestActionMissingDescription:
     """ACTIONS-003 — declared actions must have a description."""
