@@ -365,14 +365,17 @@ class DiscourseDocsLink(Rule):
 
     Charm documentation is moving from Discourse topics to Sphinx projects
     published on Read the Docs. When the charm or its repository has a
-    ``docs/conf.py``, the documentation link should follow it: the docs
-    pull request touches only ``docs/``, so the link is easy to leave
+    ``docs/conf.py`` and a Read the Docs configuration file
+    (``.readthedocs.yaml``), the documentation link should follow it: the
+    docs pull request touches only ``docs/``, so the link is easy to leave
     behind. When ``conf.py`` sets ``html_baseurl`` or ``ogp_site_url`` to
-    a plain string, the fix hint suggests that URL.
+    a plain string, the fix hint quotes that URL.
 
-    A docs project that exists but is not published yet is a false positive;
-    silence it with ``# noqa: METADATA-011`` on the documentation link's
-    line until it is.
+    A ``docs/conf.py`` with no Read the Docs configuration is left alone:
+    Read the Docs builds nothing without one, so the docs are still the
+    Discourse topic. A docs project that is configured but not published
+    yet is a false positive; silence it with ``# noqa: METADATA-011`` on
+    the documentation link's line until it is.
     """
 
     category = "METADATA"
@@ -406,7 +409,7 @@ class DiscourseDocsLink(Rule):
         if not discourse:
             return []
         conf = _find_docs_conf(context.charm_dir)
-        if conf is None:
+        if conf is None or not _has_read_the_docs_config(conf):
             return []
         suggestion = _published_url(conf)
         return [
@@ -461,6 +464,23 @@ def _find_docs_conf(charm_dir: pathlib.Path) -> pathlib.Path | None:
         if directory == root:
             break
     return None
+
+
+def _has_read_the_docs_config(conf: pathlib.Path) -> bool:
+    """Report whether Read the Docs is configured to build the docs project.
+
+    The configuration file is looked for beside ``conf.py`` and in each
+    directory above it, up to the repository root (or, outside a
+    repository, the directory holding ``docs/``).
+    """
+    docs = conf.parent
+    root = _discovery.repo_root(docs.parent)
+    for directory in (docs, *docs.parents):
+        if (directory / ".readthedocs.yaml").is_file():
+            return True
+        if directory == root:
+            break
+    return False
 
 
 def _published_url(conf: pathlib.Path) -> str | None:

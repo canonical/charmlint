@@ -980,14 +980,17 @@ Flag a documentation link that still points at Charmhub Discourse.
 
 Charm documentation is moving from Discourse topics to Sphinx projects
 published on Read the Docs. When the charm or its repository has a
-`docs/conf.py`, the documentation link should follow it: the docs
-pull request touches only `docs/`, so the link is easy to leave
+`docs/conf.py` and a Read the Docs configuration file
+(`.readthedocs.yaml`), the documentation link should follow it: the
+docs pull request touches only `docs/`, so the link is easy to leave
 behind. When `conf.py` sets `html_baseurl` or `ogp_site_url` to
-a plain string, the fix hint suggests that URL.
+a plain string, the fix hint quotes that URL.
 
-A docs project that exists but is not published yet is a false positive;
-silence it with `# noqa: METADATA-011` on the documentation link's
-line until it is.
+A `docs/conf.py` with no Read the Docs configuration is left alone:
+Read the Docs builds nothing without one, so the docs are still the
+Discourse topic. A docs project that is configured but not published
+yet is a false positive; silence it with `# noqa: METADATA-011` on
+the documentation link's line until it is.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-links>
 

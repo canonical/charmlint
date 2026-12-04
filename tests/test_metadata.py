@@ -274,6 +274,7 @@ class TestDiscourseDocsLink:
             {"name": "x", "links": {"documentation": "https://discourse.charmhub.io/t/x/123"}},
         )
         (tmp_charm / "docs").mkdir()
+        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_charm / "docs" / "conf.py").write_text('ogp_site_url = "https://x.readthedocs.io/"\n')
         report = lint(tmp_charm)
         hits = [d for d in list(report) if d.rule_id == "METADATA-011"]
@@ -287,6 +288,7 @@ class TestDiscourseDocsLink:
             {"name": "x", "links": {"documentation": "https://discourse.charmhub.io/t/x/123"}},
         )
         (tmp_charm / "docs").mkdir()
+        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_charm / "docs" / "conf.py").write_text("project = 'x'\n")
         report = lint(tmp_charm)
         assert [d for d in list(report) if d.rule_id == "METADATA-011"]
@@ -299,6 +301,7 @@ class TestDiscourseDocsLink:
             "name: x\ndocs: https://discourse.charmhub.io/t/x/123\n"
         )
         (tmp_charm / "docs").mkdir()
+        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_charm / "docs" / "conf.py").write_text('ogp_site_url = "https://x.readthedocs.io/"\n')
         hits = [d for d in list(lint(tmp_charm)) if d.rule_id == "METADATA-011"]
         assert len(hits) == 1
@@ -319,9 +322,34 @@ class TestDiscourseDocsLink:
             {"name": "x", "links": {"documentation": "https://x.readthedocs.io/"}},
         )
         (tmp_charm / "docs").mkdir()
+        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_charm / "docs" / "conf.py").write_text("project = 'x'\n")
         report = lint(tmp_charm)
         assert "METADATA-011" not in {d.rule_id for d in report}
+
+    def test_silent_without_read_the_docs_config(self, tmp_charm: pathlib.Path):
+        # A conf.py that Read the Docs isn't building: the docs are still
+        # the Discourse topic.
+        self._discourse_charm(tmp_charm)
+        (tmp_charm / "docs").mkdir()
+        (tmp_charm / "docs" / "conf.py").write_text('html_baseurl = "https://x.io/"\n')
+        assert "METADATA-011" not in {d.rule_id for d in lint(tmp_charm)}
+
+    def test_fires_with_read_the_docs_config_beside_conf(self, tmp_charm: pathlib.Path):
+        self._discourse_charm(tmp_charm)
+        (tmp_charm / "docs").mkdir()
+        (tmp_charm / "docs" / "conf.py").write_text("project = 'x'\n")
+        (tmp_charm / "docs" / ".readthedocs.yaml").write_text("version: 2\n")
+        assert "METADATA-011" in {d.rule_id for d in lint(tmp_charm)}
+
+    def test_ignores_read_the_docs_config_above_the_repository(self, tmp_path: pathlib.Path):
+        charm_dir = tmp_path / "repo"
+        (charm_dir / ".git").mkdir(parents=True)
+        (charm_dir / "docs").mkdir()
+        (charm_dir / "docs" / "conf.py").write_text("project = 'x'\n")
+        (tmp_path / ".readthedocs.yaml").write_text("version: 2\n")
+        self._discourse_charm(charm_dir)
+        assert "METADATA-011" not in {d.rule_id for d in lint(charm_dir)}
 
     def _discourse_charm(self, charm_dir: pathlib.Path) -> None:
         write_charmcraft_yaml(
@@ -339,6 +367,7 @@ class TestDiscourseDocsLink:
     def test_fires_however_the_discourse_url_is_written(self, tmp_charm: pathlib.Path, url: str):
         write_charmcraft_yaml(tmp_charm, {"name": "x", "links": {"documentation": url}})
         (tmp_charm / "docs").mkdir()
+        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_charm / "docs" / "conf.py").write_text("project = 'x'\n")
         hits = [d for d in list(lint(tmp_charm)) if d.rule_id == "METADATA-011"]
         assert len(hits) == 1
@@ -357,6 +386,7 @@ class TestDiscourseDocsLink:
     def test_silent_for_a_link_that_is_not_on_discourse(self, tmp_charm: pathlib.Path, url: str):
         write_charmcraft_yaml(tmp_charm, {"name": "x", "links": {"documentation": url}})
         (tmp_charm / "docs").mkdir()
+        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_charm / "docs" / "conf.py").write_text("project = 'x'\n")
         assert "METADATA-011" not in {d.rule_id for d in lint(tmp_charm)}
 
@@ -369,6 +399,7 @@ class TestDiscourseDocsLink:
             },
         )
         (tmp_charm / "docs").mkdir()
+        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_charm / "docs" / "conf.py").write_text("project = 'x'\n")
         assert "METADATA-011" not in {d.rule_id for d in lint(tmp_charm)}
 
@@ -379,6 +410,7 @@ class TestDiscourseDocsLink:
             tmp_charm, {"name": "x", "docs": "https://discourse.charmhub.io/t/x/123"}
         )
         (tmp_charm / "docs").mkdir()
+        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_charm / "docs" / "conf.py").write_text("project = 'x'\n")
         assert "METADATA-011" not in {d.rule_id for d in lint(tmp_charm)}
 
@@ -388,6 +420,7 @@ class TestDiscourseDocsLink:
             "  documentation: https://discourse.charmhub.io/t/x/123  # noqa: METADATA-011\n"
         )
         (tmp_charm / "docs").mkdir()
+        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_charm / "docs" / "conf.py").write_text("project = 'x'\n")
         assert "METADATA-011" not in {d.rule_id for d in lint(tmp_charm)}
 
@@ -396,6 +429,7 @@ class TestDiscourseDocsLink:
         charm_dir.mkdir(parents=True)
         (tmp_path / "repo" / ".git").mkdir()
         (tmp_path / "repo" / "docs").mkdir()
+        (tmp_path / "repo" / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_path / "repo" / "docs" / "conf.py").write_text("html_baseurl = 'https://x.io/'\n")
         self._discourse_charm(charm_dir)
         hits = [d for d in list(lint(charm_dir)) if d.rule_id == "METADATA-011"]
@@ -407,12 +441,14 @@ class TestDiscourseDocsLink:
         charm_dir.mkdir()
         (charm_dir / ".git").mkdir()
         (tmp_path / "docs").mkdir()
+        (tmp_path / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_path / "docs" / "conf.py").write_text("project = 'other'\n")
         self._discourse_charm(charm_dir)
         assert "METADATA-011" not in {d.rule_id for d in lint(charm_dir)}
 
     def test_ignores_parent_docs_project_outside_a_repository(self, tmp_charm: pathlib.Path):
         (tmp_charm.parent / "docs").mkdir()
+        (tmp_charm.parent / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_charm.parent / "docs" / "conf.py").write_text("project = 'other'\n")
         self._discourse_charm(tmp_charm)
         assert "METADATA-011" not in {d.rule_id for d in lint(tmp_charm)}
@@ -431,6 +467,7 @@ class TestDiscourseDocsLink:
             },
         )
         (tmp_charm / "docs").mkdir()
+        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_charm / "docs" / "conf.py").write_text("project = 'x'\n")
         hits = [d for d in list(lint(tmp_charm)) if d.rule_id == "METADATA-011"]
         assert len(hits) == 1
@@ -473,6 +510,7 @@ class TestDiscourseDocsLink:
     def test_suggestion(self, tmp_charm: pathlib.Path, conf: str, expected: str | None):
         self._discourse_charm(tmp_charm)
         (tmp_charm / "docs").mkdir()
+        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_charm / "docs" / "conf.py").write_text(conf)
         [hit] = [d for d in list(lint(tmp_charm)) if d.rule_id == "METADATA-011"]
         if expected:
@@ -483,6 +521,7 @@ class TestDiscourseDocsLink:
     def test_no_suggestion_from_an_unreadable_conf(self, tmp_charm: pathlib.Path):
         self._discourse_charm(tmp_charm)
         (tmp_charm / "docs").mkdir()
+        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
         (tmp_charm / "docs" / "conf.py").write_bytes(b"html_baseurl = 'https://x.io/\xff'\n")
         [hit] = [d for d in list(lint(tmp_charm)) if d.rule_id == "METADATA-011"]
         assert "published URL" in (hit.fix_hint or "")
