@@ -54,7 +54,9 @@ class TestNoAssumesJujuVersion:
         write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju >= 3.6", "juju < 4"]})
         assert not _hits(tmp_charm)
 
-    @pytest.mark.parametrize("version", ["3", "3.6.1", "3.6-beta1", "3.6-beta1.2", "3.6.1.4"])
+    @pytest.mark.parametrize(
+        "version", ["3", "3.6.1", "3.6-beta", "3.6-beta1", "3.6-beta1.2", "3.6.1.4"]
+    )
     def test_version_forms_juju_accepts_suppress(self, tmp_charm: pathlib.Path, version: str):
         write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": [f"juju >= {version}"]})
         assert not _hits(tmp_charm)
@@ -62,6 +64,15 @@ class TestNoAssumesJujuVersion:
     def test_string_form_without_spaces_suppresses(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju>=3.6"]})
         assert not _hits(tmp_charm)
+
+    def test_surrounding_whitespace_suppresses(self, tmp_charm: pathlib.Path):
+        # Juju trims the entry before parsing it.
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": [" juju >= 3.6 "]})
+        assert not _hits(tmp_charm)
+
+    def test_other_feature_minimum_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["k8s-api >= 1.19"]})
+        assert len(_hits(tmp_charm)) == 1
 
     @pytest.mark.parametrize("version", [">= 3.6", ">=3.6", "< 4"])
     def test_mapping_form_flagged(self, tmp_charm: pathlib.Path, version: str):
