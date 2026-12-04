@@ -105,12 +105,11 @@ ignore = [
     "suspicious-subprocess-import",  # S404
     "missing-return-type-undocumented-public-function",  # ANN201
     "missing-return-type-private-function",  # ANN202
-    "print",  # T201
 ]
 # The CLI and the repository's scripts print as their output.
 "src/charmlint/_cli.py" = ["print"]  # T201
-"tools/*" = ["print"]  # T201
-".github/*" = ["print"]  # T201
+"tools/**" = ["print"]  # T201
+".github/**" = ["print"]  # T201
 
 # The release scripts run git, gh and uvx, with argument lists rather than a shell.
 ".github/release/**" = [

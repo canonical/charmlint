@@ -216,7 +216,8 @@ def _discover(start: pathlib.Path) -> tuple[pathlib.Path, dict[str, Any]] | None
                     continue
                 section = _extract(data, pyproject, from_pyproject=True)
             except ConfigError as exc:
-                # Skip a config file that can't be read, and say so on stderr, as the CLI's own messages do.
+                # Skip a config file that can't be read, and say so on stderr,
+                # as the CLI's own messages do.
                 print(f"Warning: {exc}", file=sys.stderr)  # ruff: ignore[print]
                 continue
             if section is not None:
