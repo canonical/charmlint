@@ -268,6 +268,19 @@ class TestSarif:
             "artifactLocation": {"uri": "charms/foo/a.py"}
         }
 
+    def test_relative_path_is_percent_encoded(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        report = _report(
+            tmp_path / "my charm#1",
+            models.Diagnostic("A-001", models.Severity.WARNING, "m", path="src/charm.py"),
+        )
+        result = json.loads(_formats.format_sarif(report))["runs"][0]["results"][0]
+        assert result["locations"][0]["physicalLocation"] == {
+            "artifactLocation": {"uri": "my%20charm%231/src/charm.py"}
+        }
+
     def test_fix_hint_and_reference_url(self, tmp_path: pathlib.Path):
         report = _report(
             tmp_path,
