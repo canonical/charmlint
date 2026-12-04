@@ -87,67 +87,6 @@ class NamingConventions(Rule):
         return diagnostics
 
 
-def _shell_code(text: str) -> tuple[str, str]:
-    """Return *text* with shell comments removed, and the same with quotes blanked.
-
-    A ``#`` starts a comment only at the start of a word, outside quotes,
-    and not escaped with a backslash, so ``exec ./src/charm.py --tag=a#b``,
-    ``echo "a # b"`` and ``echo \\#`` keep their text while
-    ``# use exec here`` loses all of it. Quotes are tracked across lines,
-    as the shell does, and a backslash escapes the next character outside
-    single quotes. Lines are kept (emptied rather than dropped) so nothing
-    that was on separate lines is joined, except where a backslash ends the
-    line and the shell joins them too.
-
-    The second string is the first with every quoted character replaced by
-    a space. The two are the same length, so a match found in the second,
-    where a quoted ``exec`` can't be found, can be read from the first.
-    """
-    code: list[str] = []
-    bare: list[str] = []
-    quote: str | None = None
-    escaped = False
-    at_word_start = True
-    in_comment = False
-    for char in text:
-        if char == "\n" and escaped and not in_comment:
-            # A line continuation: the shell joins the two lines, so the
-            # command after ``exec \`` is read from the next one. Spaces
-            # stand in for both characters, keeping the two strings aligned.
-            escaped = False
-            code[-1] = bare[-1] = " "
-            code.append(" ")
-            bare.append(" ")
-            continue
-        if char == "\n":
-            in_comment = False
-            escaped = False
-            at_word_start = quote is None
-            code.append(char)
-            bare.append(char)
-            continue
-        if in_comment:
-            continue
-        quoted = quote is not None
-        if escaped:
-            escaped = False
-        elif char == "\\" and quote != "'":
-            escaped = True
-        elif quote is not None:
-            if char == quote:
-                quote = None
-        elif char in "'\"":
-            quote = char
-            quoted = True
-        elif char == "#" and at_word_start:
-            in_comment = True
-            continue
-        at_word_start = quote is None and char.isspace()
-        code.append(char)
-        bare.append(" " if quoted else char)
-    return "".join(code), "".join(bare)
-
-
 class Entrypoint(Rule):
     """Check that a hand-written ``dispatch`` runs a real entrypoint.
 
@@ -192,9 +131,11 @@ class Entrypoint(Rule):
     Anything the script does not spell out statically is left alone: a
     command built from a shell variable, a path leading outside the
     charm, or a ``dispatch`` whose last statement does not run a
-    ``.py`` file at all. A ``dispatch`` that cannot be read is an
-    environment problem rather than the charm's, and is passed over
-    too.
+    ``.py`` file at all. The word ``exec`` in a comment, a quoted string
+    or a here-document is not a command, and neither is an ``exec`` that
+    only redirects, such as ``exec 2>&1``. A ``dispatch`` that cannot be
+    read is an environment problem rather than the charm's, and is
+    passed over too.
     """
 
     category = "CHARMCRAFT"
@@ -338,31 +279,42 @@ class Entrypoint(Rule):
 
     def _command_line(self, dispatch_content: str) -> str | None:
         """Return the dispatch line that runs the charm, sans any ``exec``."""
-        # Comments and quoted text are set aside first: a hand-written
-        # dispatch explaining itself in prose ("not bound by exec argument
-        # limits"), or printing a message that mentions exec, is not
-        # declaring an entrypoint. The ``[ \t]`` rather than ``\s`` keeps
-        # the match on one line, so an ``exec`` at the end of a line cannot
-        # take the next line as its argument either, and ``exec`` has to
-        # start a word, so ``FOO=exec ./x.py`` is not an exec.
-        code, bare = _shell_code(dispatch_content)
-        match = re.search(r"(?<![^\s;&|(])exec(?=[ \t])", bare)
-        if match is not None:
+        # Comments, quoted text and here-documents are set aside first: a
+        # hand-written dispatch explaining itself in prose ("not bound by
+        # exec argument limits"), or printing a message that mentions exec,
+        # is not declaring an entrypoint.
+        shell = _shell_code(dispatch_content)
+        if shell is None:
+            return None
+        code, bare = shell
+        # ``exec`` has to start a word, so ``FOO=exec ./x.py`` is not an
+        # exec. The ``[ \t]`` rather than ``\s`` keeps the match on one
+        # line, so an ``exec`` at the end of a line cannot take the next
+        # line as its argument.
+        for match in re.finditer(r"(?<![^\s;&|(])exec(?=[ \t])", bare):
+            after = code[match.end() :]
+            # ``exec 2>&1`` and ``exec >>"$LOG"`` redirect the script's own
+            # output and run nothing, so the entrypoint is further down.
+            if re.match(r"[ \t]+\d*[<>]", after):
+                continue
             # The command dispatch hands control to, e.g. the ``./src/charm.py``
             # in ``PYTHONPATH=lib:venv exec ./src/charm.py``, read from the
             # unblanked text so a quoted path keeps its name. Stops at a shell
-            # separator so a trailing redirect or ``&&`` is not swallowed in.
-            rest = re.match(r"[ \t]+(?P<rest>[^\n;&|<>]+)", code[match.end() :])
-            return rest.group("rest") if rest is not None else None
+            # separator so a trailing redirect, ``&&`` or the ``)`` closing a
+            # subshell is not swallowed in.
+            rest = re.match(r"[ \t]+(?P<rest>[^\n;&|<>)]+)", after)
+            if rest is not None:
+                return rest.group("rest")
         # No ``exec``: hand-written dispatch scripts often just run the charm
         # as their last statement. Only the last statement is considered, so a
         # ``.py`` path mentioned earlier in the script is not mistaken for the
-        # entrypoint.
-        for line in reversed(code.splitlines()):
-            line = line.strip()
-            if not line:
+        # entrypoint, and the ``.py`` has to be outside quotes, so the last
+        # statement printing a message about ``charm.py`` is not one either.
+        lines = zip(reversed(code.split("\n")), reversed(bare.split("\n")), strict=True)
+        for code_line, bare_line in lines:
+            if not code_line.strip():
                 continue
-            return line if ".py" in line else None
+            return code_line.strip() if ".py" in bare_line else None
         return None
 
     def _charm_relative(self, command: str) -> str | None:
@@ -1183,6 +1135,112 @@ def _is_executable(charm_dir: pathlib.Path, relative: str) -> bool:
         if mode != "120000":
             return mode == "100755"
     return os.access(charm_dir / relative, os.X_OK)
+
+
+def _shell_code(text: str) -> tuple[str, str] | None:
+    """Return *text* with shell comments removed, and the same with quotes blanked.
+
+    A ``#`` starts a comment only at the start of a word, outside quotes,
+    and not escaped with a backslash, so ``exec ./src/charm.py --tag=a#b``,
+    ``echo "a # b"`` and ``echo \\#`` keep their text while
+    ``# use exec here`` loses all of it. Quotes are tracked across lines,
+    as the shell does, and a backslash escapes the next character outside
+    single quotes. Lines are kept (emptied rather than dropped) so nothing
+    that was on separate lines is joined, except where a backslash ends the
+    line and the shell joins them too. The body of a here-document is
+    text rather than code, and is dropped along with its closing line.
+
+    The second string is the first with every quoted character replaced by
+    a space. The two are the same length, so a match found in the second,
+    where a quoted ``exec`` can't be found, can be read from the first.
+
+    ``None`` when a quote is still open at the end. The script is then not
+    what this reads it as (``$'it\\'s'``, say), so nothing can be said
+    about what is code and what is not.
+    """
+    code: list[str] = []
+    bare: list[str] = []
+    quote: str | None = None
+    escaped = False
+    at_word_start = True
+    in_comment = False
+    heredocs: list[tuple[str, bool]] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        index += 1
+        if char == "\n" and escaped and not in_comment:
+            # A line continuation: the shell joins the two lines, so the
+            # command after ``exec \`` is read from the next one. Spaces
+            # stand in for both characters, keeping the two strings aligned.
+            escaped = False
+            code[-1] = bare[-1] = " "
+            code.append(" ")
+            bare.append(" ")
+            continue
+        if char == "\n":
+            in_comment = False
+            escaped = False
+            at_word_start = quote is None
+            code.append(char)
+            bare.append(char)
+            if quote is None:
+                # The here-documents opened on this line follow it, in order.
+                for delimiter, strip_tabs in heredocs:
+                    index = _after_heredoc(text, index, delimiter, strip_tabs=strip_tabs)
+                heredocs = []
+            continue
+        if in_comment:
+            continue
+        quoted = quote is not None
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote is not None:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+            quoted = True
+        elif char == "#" and at_word_start:
+            in_comment = True
+            continue
+        elif char == "<" and (heredoc := _HEREDOC.match(text, index - 1)) is not None:
+            delimiter = heredoc["single"] or heredoc["double"] or heredoc["plain"]
+            heredocs.append((delimiter, bool(heredoc["tabs"])))
+        at_word_start = quote is None and char.isspace()
+        code.append(char)
+        bare.append(" " if quoted else char)
+    if quote is not None:
+        return None
+    return "".join(code), "".join(bare)
+
+
+# The start of a here-document, ``<<EOF``, ``<<-EOF``, ``<<'EOF'``, ``<<"EOF"``
+# or ``<<\EOF``, but not a ``<<<`` here-string.
+_HEREDOC = re.compile(
+    r"""(?<!<)<<(?!<)(?P<tabs>-?)[ \t]*"""
+    r"""(?:'(?P<single>[^'\n]+)'|"(?P<double>[^"\n]+)"|\\?(?P<plain>[\w.-]+))"""
+)
+
+
+def _after_heredoc(text: str, start: int, delimiter: str, *, strip_tabs: bool) -> int:
+    """Return the index after the here-document whose body starts at *start*.
+
+    The body runs to a line holding only *delimiter*, after any leading tabs
+    for ``<<-``, or to the end of *text* when there is no such line.
+    """
+    index = start
+    while index < len(text):
+        end = text.find("\n", index)
+        if end == -1:
+            end = len(text)
+        line = text[index:end]
+        index = min(end + 1, len(text))
+        if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+            break
+    return index
 
 
 def _entrypoint(context: models.CharmContext) -> str:
