@@ -91,7 +91,7 @@ ALLOWED_PREFIXES = (
     "src/charmlint/_ast.py",
     "src/charmlint/_yaml.py",
     "tests/",
-    "docs/rules.md",
+    "docs/reference/rules.md",
 )
 # Rule code only parses charm files, so it may only import these (and
 # charmlint itself). Tests get a list of modules they may not newly import
@@ -740,7 +740,8 @@ class Pipeline:
         self.restore(before, "the PR stage")
         existing = set(
             re.findall(
-                r"\b[A-Z]+-\d{3}\b", git(self.repo, "show", f"{self.base_sha}:docs/rules.md")
+                r"\b[A-Z]+-\d{3}\b",
+                git(self.repo, "show", f"{self.base_sha}:docs/reference/rules.md"),
             )
         )
         title = make_title(plan_md.read_text(), existing)
@@ -964,7 +965,7 @@ class Pipeline:
             run_bounded(["make", "docs"], self.repo, timeout=10 * 60)
         failures = {}
         env = {**os.environ, **TEST_ENV}
-        for target in ("lint", "test", "docs-check"):
+        for target in ("lint", "test", "rules-doc-check"):
             if target not in targets:
                 continue
             rc, output = run_bounded(["make", target], self.repo, timeout=20 * 60, env=env)
