@@ -153,7 +153,7 @@ class TestCLI:
         assert exit_code == 2
         assert "NOPE" in capsys.readouterr().err
 
-    @pytest.mark.parametrize("value", [",", " , ,"])
+    @pytest.mark.parametrize("value", ["", " ", ",", " , ,"])
     def test_select_naming_nothing_is_an_error(
         self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str], value: str
     ):
@@ -162,6 +162,17 @@ class TestCLI:
         exit_code = main([str(tmp_charm), "--select", value])
         assert exit_code == 2
         assert "--select names no rules" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("value", ["", ",", " , ,"])
+    def test_ignore_naming_nothing_ignores_nothing(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str], value: str
+    ):
+        write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
+        exit_code = main([str(tmp_charm), "--format", "json", "--ignore", value])
+        captured = capsys.readouterr()
+        assert exit_code != 2, captured.err
+        rule_ids = {d["rule_id"] for d in json.loads(captured.out)["diagnostics"]}
+        assert "METADATA-001" in rule_ids
 
     def test_severity_filter(self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]):
         write_charmcraft_yaml(tmp_charm, {"display-name": "X"})

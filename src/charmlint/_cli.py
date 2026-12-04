@@ -237,11 +237,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.verbose and config.source_path is not None:
         print(f"Loaded config from {config.source_path}", file=sys.stderr)
 
-    cli_select = _tokens(args.select) if args.select else []
-    cli_ignore = _tokens(args.ignore) if args.ignore else []
+    cli_select = _tokens(args.select or "")
+    cli_ignore = _tokens(args.ignore or "")
     # An empty select means no restriction, so a --select that names
     # nothing would otherwise quietly run every rule.
-    if args.select and not cli_select:
+    if args.select is not None and not cli_select:
         print(f"error: --select names no rules: {args.select!r}", file=sys.stderr)
         return 2
     if cli_select:
