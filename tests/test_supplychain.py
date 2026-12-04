@@ -2,6 +2,8 @@
 
 import pathlib
 
+import pytest
+
 from charmlint._linter import lint
 from charmlint._models import Severity
 from charmlint._rules import supplychain as _supplychain
@@ -445,6 +447,31 @@ class TestOpsPinningRules:
         report = lint(tmp_charm)
         assert [d for d in report if d.rule_id == "SUPPLYCHAIN-006"]
 
+    @pytest.mark.parametrize("plugin", [["charm"], {"charm": "uv"}])
+    def test_non_string_plugin_checks_requirements_txt(
+        self, tmp_charm: pathlib.Path, plugin: object
+    ):
+        # A plugin that isn't a string is Charmcraft's problem to report;
+        # it says nothing about where ops is declared, and must not crash.
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "parts": {"charm": {"plugin": plugin}}})
+        (tmp_charm / "requirements.txt").write_text("ops==3.7.1\n")
+        report = lint(tmp_charm)
+        assert [d for d in report if d.rule_id == "SUPPLYCHAIN-006"]
+
+    @pytest.mark.parametrize("part", ["uv", "poetry"])
+    @pytest.mark.parametrize("plugin", [None, ""])
+    def test_part_named_for_a_lockfile_plugin_uses_it(
+        self, tmp_charm: pathlib.Path, part: str, plugin: str | None
+    ):
+        # craft-parts uses the part name as the plugin when ``plugin`` is
+        # empty, so a bare ``uv:`` part resolves from the lock file and the
+        # stray requirements.txt isn't where ops is declared.
+        spec = {} if plugin is None else {"plugin": plugin}
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "parts": {part: spec}})
+        (tmp_charm / "requirements.txt").write_text("ops==3.7.1\n")
+        report = lint(tmp_charm)
+        assert not [d for d in report if d.rule_id in {"SUPPLYCHAIN-005", "SUPPLYCHAIN-006"}]
+
     def test_non_dependency_plugin_checks_requirements_txt(self, tmp_charm: pathlib.Path):
         # nil and dump put files in the payload without resolving
         # anything, so they say nothing about where ops is declared and
@@ -474,6 +501,24 @@ class TestOpsPinningRules:
         (tmp_charm / "deps" / "runtime.txt").write_text("ops==3.7.1\n")
         # A requirements.txt that the plugin does not read is not the
         # charm's declaration, so it must not be what we report on.
+        (tmp_charm / "requirements.txt").write_text("ops>=2.23,<4\n")
+        report = lint(tmp_charm)
+        pinned = [d for d in report if d.rule_id == "SUPPLYCHAIN-006"]
+        assert len(pinned) == 1
+        assert pinned[0].path == "deps/runtime.txt"
+
+    @pytest.mark.parametrize("plugin", [None, ""])
+    def test_part_named_python_reads_declared_requirements_files(
+        self, tmp_charm: pathlib.Path, plugin: str | None
+    ):
+        # A bare ``python:`` part builds with the python plugin, so its
+        # python-requirements are what get read, not requirements.txt.
+        spec: dict[str, object] = {"python-requirements": ["deps/runtime.txt"]}
+        if plugin is not None:
+            spec["plugin"] = plugin
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "parts": {"python": spec}})
+        (tmp_charm / "deps").mkdir()
+        (tmp_charm / "deps" / "runtime.txt").write_text("ops==3.7.1\n")
         (tmp_charm / "requirements.txt").write_text("ops>=2.23,<4\n")
         report = lint(tmp_charm)
         pinned = [d for d in report if d.rule_id == "SUPPLYCHAIN-006"]
@@ -540,9 +585,9 @@ class TestOpsDependencyParsing:
         assert dep.is_unpinned
 
     def test_section_recorded_for_optional_dependencies(self):
-        dep = _supplychain._find_ops_in_pyproject(
-            {"project": {"optional-dependencies": {"dev": ["ops==3.7.1"]}}}
-        )
+        dep = _supplychain._find_ops_in_pyproject({
+            "project": {"optional-dependencies": {"dev": ["ops==3.7.1"]}}
+        })
         assert dep is not None
         assert dep.section == "project.optional-dependencies.dev"
 
@@ -552,52 +597,46 @@ class TestOpsDependencyParsing:
         assert dep.section == "dependency-groups.test"
 
     def test_section_recorded_for_poetry_group(self):
-        dep = _supplychain._find_ops_in_pyproject(
-            {"tool": {"poetry": {"group": {"dev": {"dependencies": {"ops": "==3.7.1"}}}}}}
-        )
+        dep = _supplychain._find_ops_in_pyproject({
+            "tool": {"poetry": {"group": {"dev": {"dependencies": {"ops": "==3.7.1"}}}}}
+        })
         assert dep is not None
         assert dep.section == "tool.poetry.group.dev.dependencies"
 
     def test_testing_extra_is_skipped(self):
         """`ops[testing]` is the test harness, not the charm's runtime dependency."""
-        dep = _supplychain._find_ops_in_pyproject(
-            {"project": {"optional-dependencies": {"dev": ["ops[testing]"]}}}
-        )
+        dep = _supplychain._find_ops_in_pyproject({
+            "project": {"optional-dependencies": {"dev": ["ops[testing]"]}}
+        })
         assert dep is None
 
     def test_runtime_wins_over_a_testing_extra(self):
         """A test-group declaration is stepped over, not returned in place of the runtime one."""
-        dep = _supplychain._find_ops_in_pyproject(
-            {
-                "project": {"dependencies": ["ops>=3,<4"]},
-                "dependency-groups": {"unit": ["ops[testing]"]},
-            }
-        )
+        dep = _supplychain._find_ops_in_pyproject({
+            "project": {"dependencies": ["ops>=3,<4"]},
+            "dependency-groups": {"unit": ["ops[testing]"]},
+        })
         assert dep is not None
         assert dep.section == "project.dependencies"
         assert dep.specifier == ">=3,<4"
 
     def test_testing_extra_skipped_in_dependency_groups(self):
-        dep = _supplychain._find_ops_in_pyproject(
-            {"dependency-groups": {"unit": ["ops[testing]"]}}
-        )
+        dep = _supplychain._find_ops_in_pyproject({
+            "dependency-groups": {"unit": ["ops[testing]"]}
+        })
         assert dep is None
 
     def test_testing_extra_skipped_for_poetry(self):
-        dep = _supplychain._find_ops_in_pyproject(
-            {
-                "tool": {
-                    "poetry": {
-                        "dependencies": {"ops": {"version": "*", "extras": ["testing"]}},
-                        "group": {
-                            "unit": {
-                                "dependencies": {"ops": {"version": "*", "extras": ["testing"]}}
-                            }
-                        },
-                    }
+        dep = _supplychain._find_ops_in_pyproject({
+            "tool": {
+                "poetry": {
+                    "dependencies": {"ops": {"version": "*", "extras": ["testing"]}},
+                    "group": {
+                        "unit": {"dependencies": {"ops": {"version": "*", "extras": ["testing"]}}}
+                    },
                 }
             }
-        )
+        })
         assert dep is None
 
     def test_testing_extra_skipped_in_requirements(self, tmp_charm: pathlib.Path):

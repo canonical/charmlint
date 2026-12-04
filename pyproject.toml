@@ -1,7 +1,7 @@
 [project]
 name = "charmlint"
-version = "0.2.1"
-description = "A charm-aware, model-agnostic linter for Juju charms"
+version = "0.5.0"
+description = "A linter for Juju charms"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.12"
@@ -30,13 +30,13 @@ dependencies = [
 dev = [
     "pytest>=9.0.3",
     "pytest-cov>=7.0.0",
-    "hypothesis>=6.152.4",
-    "coverage[toml]>=7.13.5",
+    "hypothesis>=6.168.1",
+    "coverage[toml]>=7.16.1",
     "pip-audit==2.10.1",
     "pre-commit-hooks==6.0.0",
-    "ruff==0.15.14",
-    "ty==0.0.38",
-    "zizmor==1.11.0",
+    "ruff==0.17.6",
+    "ty==0.0.111",
+    "zizmor==1.33.1",
 ]
 
 [project.scripts]
@@ -64,11 +64,13 @@ line-length = 99
 target-version = "py312"
 
 [tool.ruff.format]
+preview = true
 # A Charm Tech baseline governance file, kept byte-identical to the baseline
 # so it can be updated from there. It is still linted and type-checked.
 exclude = [".github/check-conventional-pr-title.py"]
 
 [tool.ruff.lint]
+preview = true
 select = [
     "E",   # pycodestyle errors
     "W",   # pycodestyle warnings
@@ -79,24 +81,63 @@ select = [
     "UP",  # pyupgrade
     "ARG", # flake8-unused-arguments
     "SIM", # flake8-simplify
+    "S",   # flake8-bandit
+    "ANN", # flake8-annotations
+    "noqa-comments",  # RUF105: use `# ruff: ignore[...]`
 ]
 ignore = [
-    "E501",  # line too long (handled by formatter)
+    "line-too-long",  # E501 (handled by formatter)
+    "missing-return-type-special-method",  # ANN204
+    "any-type",  # ANN401
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["ARG002"]
+"tests/**" = [
+    "unused-method-argument",  # ARG002
+    "assert",  # S101
+    "suspicious-subprocess-import",  # S404
+    "missing-return-type-undocumented-public-function",  # ANN201
+    "missing-return-type-private-function",  # ANN202
+]
+# The release scripts run git, gh and uvx, with argument lists rather than a shell.
+".github/release/**" = [
+    "suspicious-subprocess-import",  # S404
+    "subprocess-without-shell-equals-true",  # S603
+]
+
+# The agent pipeline's scripts drive git, gh, uv and pi; running fixed
+# commands is what they're for.
+".github/agent/**" = [
+    "suspicious-subprocess-import",  # S404
+    "subprocess-without-shell-equals-true",  # S603
+    "start-process-with-partial-path",  # S607
+]
+".github/agent/tests/**" = [
+    "assert",  # S101
+    # Stand-ins for the gh and git helpers and the pipeline's stages take their signatures.
+    "unused-function-argument",  # ARG001
+    "unused-method-argument",  # ARG002
+    "unused-lambda-argument",  # ARG005
+    "missing-return-type-undocumented-public-function",  # ANN201
+]
+
+[tool.ruff.lint.flake8-annotations]
+allow-star-arg-any = true
 
 [tool.ruff.lint.isort]
 known-first-party = ["charmlint"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+# The agent tests live beside the scripts, out of the agent's reach.
+testpaths = ["tests", ".github/agent/tests"]
+markers = ["network: needs internet access; deselected by default, run with `-m network`"]
+addopts = "-m 'not network'"
 
 [tool.coverage.run]
 source = ["charmlint"]
 
 [tool.coverage.report]
-# _pypi_attest.py (0%) is untested until the ATT rules land — see
-# RULES_TRACKER.md. Raise this floor when it gains tests or is removed.
-fail_under = 75
+# Total coverage is about 94% even with _pypi_attest.py at 0%: it is kept,
+# untested, for the attestation rules to come back to (#299). Raise this
+# floor again once it has tests.
+fail_under = 90

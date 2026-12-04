@@ -20,8 +20,7 @@ Monorepo layouts (`repo/charms/*`, `repo/charm/`, `repo/kubernetes/`, `repo/mach
 import pathlib, yaml
 
 ROOT = pathlib.Path.home() / ".cache/hyrum/charms"
-NOISE = (".tox", "/tests/", "/.template/", "cookiecutter",
-         "/node_modules/", "/.venv/", "/build/")
+NOISE = (".tox", "/tests/", "/.template/", "cookiecutter", "/node_modules/", "/.venv/", "/build/")
 
 
 def charm_dirs():
@@ -59,6 +58,7 @@ def _declared_name(d: pathlib.Path) -> str | None:
 
 ```python
 import sys
+
 sys.path.insert(0, "src")
 from charmlint._linter import lint
 
@@ -69,6 +69,8 @@ for charm in charm_dirs():
 ```
 
 `lint` raises nothing for a broken charm: an unreadable file becomes a `FATAL` diagnostic in the report. Count those separately — they are neither true nor false positives, and they are usually pre-existing.
+
+Run the measurement on the newest Python release. `ast` parses with the grammar of the interpreter that runs it, so a charm that uses newer syntax is a `FATAL` on an older Python. For example, a charm using 3.14's unparenthesised `except A, B:` can't be parsed on 3.12. Those `FATAL`s are still real for anyone running charmlint on the oldest supported Python, and a run on the newest release doesn't count them.
 
 ## Reporting
 
