@@ -56,8 +56,8 @@ _CHECK_MARKERS = frozenset({
     "exec",
 })
 
-# The spellings of the typed-dict constructor whose keywords are a layer.
-_LAYER_DICT = frozenset({"LayerDict", "pebble.LayerDict", "ops.pebble.LayerDict"})
+# The typed-dict constructor whose keywords are a layer.
+_LAYER_DICT = "ops.pebble.LayerDict"
 
 # The Container methods that only make sense on a workload with checks.
 # A charm that reads or drives its checks at runtime plainly has them,
@@ -245,15 +245,17 @@ def _sections(
     it came from a YAML document and there is no expression to hand back.
     """
     for module in context.charm_sources():
+        imports = _ast.Imports.of(module)
         for node in module.walk(ast.Dict):
             value = _ast.dict_get(node, section)
-            if _is_populated(value) and _is_section(section, set(_ast.dict_keys(node)), value):
+            if _is_populated(value) and _is_section(section, _ast.dict_keys(node), value, imports):
                 yield _Site(module.path, node.lineno), value
         for call in module.walk(ast.Call):
             value = _ast.keyword(call, section)
             keys = {kw.arg for kw in call.keywords if kw.arg}
             if _is_populated(value) and (
-                _ast.dotted_name(call.func) in _LAYER_DICT or _is_section(section, keys, value)
+                _ast.call_target(call, imports) == _LAYER_DICT
+                or _is_section(section, keys, value, imports)
             ):
                 yield _Site(module.path, call.lineno), value
         for node in module.walk(ast.Constant, ast.JoinedStr):
@@ -278,44 +280,29 @@ def _is_populated(node: ast.expr | None) -> bool:
     return not (isinstance(node, ast.Constant) and node.value is None)
 
 
-def _is_section(section: str, keys: set[str], value: ast.expr | None) -> bool:
-    """Whether *value*, found under *section* beside *keys*, is a layer's section."""
+def _is_section(
+    section: str, keys: set[str], value: ast.expr | None, imports: _ast.Imports
+) -> bool:
+    """Whether *value*, found under *section* beside *keys*, is a layer's section.
+
+    Where no other key marks the surrounding mapping as a layer, the
+    entries have to give it away: each is a check or a service only if it
+    carries one of that thing's own keys, or is built by its typed-dict
+    constructor.
+    """
     if _LAYER_MARKERS.intersection(keys - {section}):
         return True
-    if section == _CHECKS:
-        return _is_check_shaped(value)
-    return _is_service_shaped(value)
-
-
-def _is_check_shaped(checks: ast.expr | None) -> bool:
-    """Whether a mapping's entries are recognisably Pebble checks.
-
-    Used where the surrounding mapping is not itself identifiable as a
-    layer: the entries have to carry a check's own keys, or be built by
-    the ``CheckDict`` typed-dict constructor, before a ``checks`` key is
-    taken to mean Pebble's.
-    """
-    if not isinstance(checks, ast.Dict):
+    if not isinstance(value, ast.Dict):
         return False
-    return any(
-        (isinstance(check, ast.Dict) and _CHECK_MARKERS.intersection(_ast.dict_keys(check)))
-        or (isinstance(check, ast.Call) and _ast.dotted_name(check.func) == "CheckDict")
-        for check in checks.values
+    markers, constructor = (
+        (_CHECK_MARKERS, "ops.pebble.CheckDict")
+        if section == _CHECKS
+        else (_SERVICE_MARKERS, "ops.pebble.ServiceDict")
     )
-
-
-def _is_service_shaped(services: ast.expr | None) -> bool:
-    """Whether a mapping's entries are recognisably Pebble services.
-
-    The ``services`` counterpart of :func:`_is_check_shaped`, for a layer
-    with no other key to give it away.
-    """
-    if not isinstance(services, ast.Dict):
-        return False
     return any(
-        (isinstance(service, ast.Dict) and _SERVICE_MARKERS.intersection(_ast.dict_keys(service)))
-        or (isinstance(service, ast.Call) and _ast.dotted_name(service.func) == "ServiceDict")
-        for service in services.values
+        (isinstance(entry, ast.Dict) and markers.intersection(_ast.dict_keys(entry)))
+        or (isinstance(entry, ast.Call) and _ast.call_target(entry, imports) == constructor)
+        for entry in value.values
     )
 
 

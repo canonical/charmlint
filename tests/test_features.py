@@ -1130,6 +1130,71 @@ class TestMissingPebbleChecks:
         )
         assert findings == []
 
+    @pytest.mark.parametrize(
+        ("import_line", "constructor"),
+        [
+            ("import ops", "ops.pebble.CheckDict"),
+            ("from ops import pebble", "pebble.CheckDict"),
+            ("from ops.pebble import CheckDict", "CheckDict"),
+        ],
+    )
+    def test_check_dict_constructor_marks_checks(
+        self, tmp_charm: pathlib.Path, import_line: str, constructor: str
+    ):
+        """Checks built by the typed-dict constructor are checks, however it is imported."""
+        findings = _lint_pebble(
+            tmp_charm,
+            f"""\
+                import ops
+                {import_line}
+
+                class C(ops.CharmBase):
+                    def _layer(self):
+                        return {{"services": {{"workload": {{"command": "/bin/workload"}}}}}}
+
+                    def _checks(self):
+                        return {{"checks": {{"up": {constructor}(override="replace")}}}}
+            """,
+        )
+        assert "FEATURES-002" not in {d.rule_id for d in findings}
+
+    @pytest.mark.parametrize(
+        ("import_line", "constructor"),
+        [
+            ("import ops", "ops.pebble.LayerDict"),
+            ("from ops import pebble", "pebble.LayerDict"),
+            ("from ops.pebble import LayerDict", "LayerDict"),
+        ],
+    )
+    def test_layer_dict_constructor_is_a_layer(
+        self, tmp_charm: pathlib.Path, import_line: str, constructor: str
+    ):
+        """``LayerDict(services=...)`` is a layer with nothing else to mark it as one."""
+        findings = _lint_pebble(
+            tmp_charm,
+            f"""\
+                import ops
+                {import_line}
+
+                class C(ops.CharmBase):
+                    def _layer(self):
+                        return {constructor}(services=self._services(), checks=self._checks())
+            """,
+        )
+        assert findings == []
+        findings = _lint_pebble(
+            tmp_charm,
+            f"""\
+                import ops
+                {import_line}
+
+                class C(ops.CharmBase):
+                    def _layer(self):
+                        return {constructor}(services={{"workload": {{"image": "x"}}}})
+            """,
+        )
+        assert [d.rule_id for d in findings] == ["FEATURES-002"]
+
     def test_layer_dict_keyword_form_flagged(self, tmp_charm: pathlib.Path):
         findings = _lint_pebble(
             tmp_charm,
