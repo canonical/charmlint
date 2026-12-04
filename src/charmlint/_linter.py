@@ -272,22 +272,20 @@ def _no_metadata(charm_dir: pathlib.Path) -> models.Diagnostic:
     rather than claiming the files are missing.
     """
     present = [name for name in _discovery._METADATA_FILES if (charm_dir / name).is_file()]
-    path = None
     if not present:
         # Only reachable if the files vanish between discovery and loading.
         message = "No charmcraft.yaml or metadata.yaml found — is this a charm directory?"
     elif len(present) == 1:
         message = f"{present[0]} is empty — there is no charm metadata to lint"
-        path = present[0]
     else:
-        # Both files are named in the message, so anchoring to one of them
-        # would only repeat it.
         message = f"{' and '.join(present)} are empty — there is no charm metadata to lint"
     return models.Diagnostic(
         rule_id="FATAL",
         severity=models.Severity.ERROR,
         message=message,
-        path=path,
+        # Anchored to a file even when both are named in the message: in a
+        # run over several charms the path is what says which charm this is.
+        path=present[0] if present else None,
     )
 
 

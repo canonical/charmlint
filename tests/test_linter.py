@@ -193,7 +193,17 @@ class TestLintFiltering:
         (charm_dir / "metadata.yaml").write_text("{}\n")
         [diag] = list(lint(charm_dir))
         assert "charmcraft.yaml and metadata.yaml are empty" in diag.message
-        assert diag.path is None
+        assert diag.path == "charmcraft.yaml"
+
+    def test_empty_metadata_in_a_repo_of_charms_names_the_charm(self, tmp_path: pathlib.Path):
+        # A path-less diagnostic would not say which of the charms is hollow.
+        (tmp_path / "single").mkdir()
+        (tmp_path / "single" / "metadata.yaml").write_text("")
+        (tmp_path / "split").mkdir()
+        (tmp_path / "split" / "charmcraft.yaml").write_text("")
+        (tmp_path / "split" / "metadata.yaml").write_text("")
+        diags = [d for d in lint(tmp_path) if d.rule_id == "FATAL"]
+        assert [d.path for d in diags] == ["single/metadata.yaml", "split/charmcraft.yaml"]
 
     def test_metadata_gone_since_discovery_is_reported_missing(self, tmp_path: pathlib.Path):
         # ``lint()`` reports a directory with no metadata files itself, before
