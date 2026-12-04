@@ -70,8 +70,7 @@ def _parse_python_modules(
 
 
 # Directories whose tests run against a real deployment, not unit tests.
-# A name starting `integration-`, `integration_`, `e2e-` or `e2e_`
-# (`integration_tests`, say) is one too, but `integrations` isn't: that's
+# The prefixes end in a separator so that `integrations` isn't one: that's
 # usually unit tests of the charm's integrations.
 _DEPLOYED_TEST_DIRS = frozenset({"integration", "functional", "spread", "e2e"})
 _DEPLOYED_TEST_DIR_PREFIXES = ("integration-", "integration_", "e2e-", "e2e_")
@@ -82,14 +81,10 @@ def _check_tests(charm_dir: pathlib.Path) -> tuple[bool, bool]:
 
     A unit test is any regular file that pytest collects by default
     (``test_*.py`` or ``*_test.py``) under ``tests/``, ``test/`` or the
-    reactive-charm ``unit_tests/``, at any depth, outside an
-    ``integration``, ``functional``, ``spread`` or ``e2e`` directory, or
-    one whose name starts ``integration-``, ``integration_``, ``e2e-`` or
-    ``e2e_`` (one inside a ``unit`` directory doesn't count against it).
-    That covers ``tests/unit/`` and the other layouts charms use: a flat
-    ``tests/test_*.py``, ``tests/scenario/``, ``tests/v0/unit/``, and so
-    on. Integration, functional, Spread and end-to-end suites drive a
-    real deployment, so they don't count.
+    reactive-charm ``unit_tests/``, at any depth, that isn't part of a
+    deployed suite (see :func:`_is_unit_test`). That covers ``tests/unit/``
+    and the other layouts charms use: a flat ``tests/test_*.py``,
+    ``tests/scenario/``, ``tests/v0/unit/``, and so on.
     """
     unit_roots = [charm_dir / "tests", charm_dir / "test", charm_dir / "unit_tests"]
     has_unit = any(
@@ -102,10 +97,12 @@ def _check_tests(charm_dir: pathlib.Path) -> tuple[bool, bool]:
 def _is_unit_test(path: pathlib.PurePath) -> bool:
     """Report whether the test file at *path*, relative to a test root, is a unit test.
 
-    Anything under a ``unit`` directory is, even in a directory named for a
-    deployed suite, such as unit tests for a charm's ``integration.py`` in
-    ``tests/unit/integration/``. Otherwise, a deployed-suite directory
-    anywhere above the file means it isn't.
+    A deployed-suite directory above the file means it isn't, unless that
+    directory is itself below a ``unit`` directory: ``tests/unit/integration/``
+    holds unit tests for a charm's ``integration.py``. A ``unit`` directory
+    below a deployed suite doesn't count, since that's where the unit tests
+    of a charm deployed by the suite live
+    (``tests/integration/testers/db/tests/unit/``).
     """
     dirs = path.parts[:-1]
     if "unit" in dirs:
