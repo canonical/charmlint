@@ -213,6 +213,7 @@ exclude_patterns = [
     # [BEYOND SPHINX STACK] Contributor-only notes, kept in docs/ so links to them still
     # work, but not part of the published site.
     "corpus.md",
+    "agent-workflow.md",
 ]
 
 # Adds custom CSS files, located remotely or in 'html_static_path'.
