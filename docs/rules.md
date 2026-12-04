@@ -303,6 +303,9 @@ key has no effect on a machine charm. An invalid *value* is reported
 wherever it appears: it is a malformed key rather than a question of
 privilege.
 
+A charm that has a metadata.yaml is told to set the key there, even
+alongside a charmcraft.yaml: charmcraft packs that file as it is.
+
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-charm-user>
 
 ### CHARMCRAFT-009 container-runs-as-root
