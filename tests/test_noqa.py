@@ -418,3 +418,101 @@ class TestPackagingSuppression:
         write_charmcraft_yaml(tmp_charm, {"name": "x"})
         (tmp_charm / "requirements.txt").write_text("ops==3.7.1  # noqa\n")
         assert self._pinning_hits(tmp_charm) == ["SUPPLYCHAIN-006"]
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            # On a line of its own, above the requirement.
+            ("requirements.txt", "# charmlint: ignore[SUPPLYCHAIN-006]\n\nops==3.7.1\n"),
+            # The same, when the requirement has a trailing directive too.
+            (
+                "requirements.txt",
+                "# charmlint: ignore[SUPPLYCHAIN-006]\n"
+                "ops==3.7.1  # charmlint: ignore[METADATA-001]\n",
+            ),
+            # A hashed requirement is reported on its first line, and pip
+            # allows no comment after the backslash.
+            (
+                "requirements.txt",
+                "# charmlint: ignore[SUPPLYCHAIN-006]\n"
+                "ops==3.7.1 \\\n    --hash=sha256:abc \\\n    --hash=sha256:def\n",
+            ),
+            # Several codes, and the rule's name rather than its ID.
+            ("requirements.txt", "ops==3.7.1  # charmlint: ignore[METADATA-001, SUPPLYCHAIN]\n"),
+            (
+                "requirements.txt",
+                "ops==3.7.1  # charmlint: ignore[ops-dependency-exactly-pinned]\n",
+            ),
+            (
+                "requirements.txt",
+                "pyyaml\nops==3.7.1\n# charmlint: file-ignore[SUPPLYCHAIN-006]\n",
+            ),
+            (
+                "pyproject.toml",
+                '[project]\nname = "x"\ndependencies = [\n'
+                '    # charmlint: ignore[SUPPLYCHAIN-006]\n    "ops==3.7.1",\n]\n',
+            ),
+            (
+                "pyproject.toml",
+                '[project]\nname = "x"\n# charmlint: ignore[SUPPLYCHAIN-006]\n'
+                'dependencies = ["ops==3.7.1"]  # charmlint: ignore[METADATA-001]\n',
+            ),
+            (
+                "pyproject.toml",
+                "[tool.poetry.dependencies]\n"
+                'ops = "==3.7.1"  # charmlint: ignore[SUPPLYCHAIN-006]\n',
+            ),
+        ],
+    )
+    def test_suppresses(self, tmp_charm: pathlib.Path, name: str, text: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / name).write_text(text)
+        assert self._pinning_hits(tmp_charm) == []
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            # A code that names no rule.
+            ("requirements.txt", "ops==3.7.1  # charmlint: ignore[NOPE-999]\n"),
+            # A trailing directive covers its own line only.
+            ("requirements.txt", "pyyaml  # charmlint: ignore[SUPPLYCHAIN-006]\nops==3.7.1\n"),
+            # The finding is on the first line of a continued requirement.
+            (
+                "requirements.txt",
+                "ops==3.7.1 \\\n    --hash=sha256:abc  # charmlint: ignore[SUPPLYCHAIN-006]\n",
+            ),
+            # A URL fragment is not a comment.
+            (
+                "requirements.txt",
+                "foo @ git+https://example.com/foo#charmlint:ignore\nops==3.7.1\n",
+            ),
+            # Above a multi-line array, the directive covers the key's line.
+            (
+                "pyproject.toml",
+                '[project]\nname = "x"\n# charmlint: ignore[SUPPLYCHAIN-006]\n'
+                'dependencies = [\n    "ops==3.7.1",\n]\n',
+            ),
+            # A ``#`` inside a string is not a comment.
+            (
+                "pyproject.toml",
+                '[project]\nname = "x"\n'
+                'dependencies = ["ops==3.7.1", "foo @ https://example.com/foo#egg=foo"]\n',
+            ),
+        ],
+    )
+    def test_does_not_suppress(self, tmp_charm: pathlib.Path, name: str, text: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / name).write_text(text)
+        assert self._pinning_hits(tmp_charm) == ["SUPPLYCHAIN-006"]
+
+    def test_pyproject_finding_without_a_line_needs_file_ignore(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        pyproject = 'project.name = "x"\nproject.dependencies = ["ops==3.7.1"]'
+        (tmp_charm / "pyproject.toml").write_text(
+            pyproject + "  # charmlint: ignore[SUPPLYCHAIN-006]\n"
+        )
+        assert self._pinning_hits(tmp_charm) == ["SUPPLYCHAIN-006"]
+        (tmp_charm / "pyproject.toml").write_text(
+            pyproject + "\n# charmlint: file-ignore[SUPPLYCHAIN-006]\n"
+        )
+        assert self._pinning_hits(tmp_charm) == []

@@ -327,13 +327,13 @@ def lint(
     return models.LintReport.from_diagnostics(charm_dir=path, diagnostics=diagnostics)
 
 
-# The files scanned for suppression comments: every kind of file a rule
-# reports on that has ``#`` comments (TOML, and pip requirements files,
-# which are ``.txt`` or ``.in``). The gate is the extension, not the
-# file's role, so a finding in any other ``.txt`` file can be suppressed
-# too, which is harmless since the directive has to say ``charmlint:``. The bare ``noqa`` forms are honoured only
-# in YAML: in a Python file such a comment is ruff's, and it has never been
-# a form for the others.
+# The files scanned for suppression comments. Besides YAML and Python
+# that is TOML and pip requirements files (``.txt`` or ``.in``). The
+# gate is the extension, not the file's role, so a finding in any other
+# ``.txt`` file can be suppressed too, which is harmless since the
+# directive has to say ``charmlint:``. The bare ``noqa`` forms are
+# honoured only in YAML: in a Python file such a comment is ruff's, and
+# it has never been a form for the others.
 _NOQA_SUFFIXES = frozenset({".yaml", ".yml", ".py", ".toml", ".txt", ".in"})
 _LEGACY_NOQA_SUFFIXES = frozenset({".yaml", ".yml"})
 
