@@ -1,6 +1,6 @@
 [project]
 name = "charmlint"
-version = "0.2.1"
+version = "0.5.0"
 description = "A linter for Juju charms"
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -34,9 +34,9 @@ dev = [
     "coverage[toml]>=7.16.1",
     "pip-audit==2.10.1",
     "pre-commit-hooks==6.0.0",
-    "ruff==0.16.9",
-    "ty==0.0.84",
-    "zizmor==1.30.1",
+    "ruff==0.17.6",
+    "ty==0.0.111",
+    "zizmor==1.33.1",
 ]
 
 [project.scripts]
@@ -82,10 +82,13 @@ select = [
     "ARG", # flake8-unused-arguments
     "SIM", # flake8-simplify
     "S",   # flake8-bandit
+    "ANN", # flake8-annotations
     "noqa-comments",  # RUF105: use `# ruff: ignore[...]`
 ]
 ignore = [
     "line-too-long",  # E501 (handled by formatter)
+    "missing-return-type-special-method",  # ANN204
+    "any-type",  # ANN401
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -93,13 +96,40 @@ ignore = [
     "unused-method-argument",  # ARG002
     "assert",  # S101
     "suspicious-subprocess-import",  # S404
+    "missing-return-type-undocumented-public-function",  # ANN201
+    "missing-return-type-private-function",  # ANN202
 ]
+# The release scripts run git, gh and uvx, with argument lists rather than a shell.
+".github/release/**" = [
+    "suspicious-subprocess-import",  # S404
+    "subprocess-without-shell-equals-true",  # S603
+]
+
+# The agent pipeline's scripts drive git, gh, uv and pi; running fixed
+# commands is what they're for.
+".github/agent/**" = [
+    "suspicious-subprocess-import",  # S404
+    "subprocess-without-shell-equals-true",  # S603
+    "start-process-with-partial-path",  # S607
+]
+".github/agent/tests/**" = [
+    "assert",  # S101
+    # Stand-ins for the gh and git helpers and the pipeline's stages take their signatures.
+    "unused-function-argument",  # ARG001
+    "unused-method-argument",  # ARG002
+    "unused-lambda-argument",  # ARG005
+    "missing-return-type-undocumented-public-function",  # ANN201
+]
+
+[tool.ruff.lint.flake8-annotations]
+allow-star-arg-any = true
 
 [tool.ruff.lint.isort]
 known-first-party = ["charmlint"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+# The agent tests live beside the scripts, out of the agent's reach.
+testpaths = ["tests", ".github/agent/tests"]
 markers = ["network: needs internet access; deselected by default, run with `-m network`"]
 addopts = "-m 'not network'"
 
@@ -107,6 +137,7 @@ addopts = "-m 'not network'"
 source = ["charmlint"]
 
 [tool.coverage.report]
-# _pypi_attest.py (0%) is untested until the ATT rules land — see
-# RULES_TRACKER.md. Raise this floor when it gains tests or is removed.
-fail_under = 75
+# Total coverage is about 94% even with _pypi_attest.py at 0%: it is kept,
+# untested, for the attestation rules to come back to (#299). Raise this
+# floor again once it has tests.
+fail_under = 90
