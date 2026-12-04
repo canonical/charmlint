@@ -536,6 +536,23 @@ class TestJunit:
         output = self._case(ET.fromstring(text), "METADATA-001").findtext("system-out")
         assert output == "a\ufffd.yaml: error: bad \ufffd byte, café"
 
+    def test_characters_xml_cannot_hold_are_replaced_in_attributes(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        fatal = models.Diagnostic("FATAL", models.Severity.ERROR, "bad \x01 byte")
+        report = models.LintReport.from_runs(
+            tmp_path, [models.CharmRun("charms/a\x02b", loaded=False, diagnostics=(fatal,))]
+        )
+        root = ET.fromstring(_formats.format_junit(report))
+        error = self._case(root, "FATAL").find("error")
+        assert error is not None
+        assert error.get("message") == "bad \ufffd byte"
+        [path] = [
+            p.get("value") for p in root.iter("property") if p.get("name") == "charmlint.path"
+        ]
+        assert path == "charms/a\ufffdb"
+
     def test_same_charm_gives_the_same_output(
         self, charm: str, capsys: pytest.CaptureFixture[str]
     ):
