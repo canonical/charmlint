@@ -88,10 +88,10 @@ class _OpsDependency:
 
         Empty for a flat requirements file, where the section *is* the
         file the diagnostic already points at, and naming it again
-        would only pad the message. For ``pyproject.toml``, where
-        there is no line to anchor to and a charm can declare ``ops``
-        in any of half a dozen places, it is the only thing telling
-        the author which one to go and edit.
+        would only pad the message. For ``pyproject.toml``, where a
+        charm can declare ``ops`` in any of half a dozen places and
+        the line can't always be found, it tells the author which one
+        to go and edit.
         """
         if self.section == self.source:
             return ""
@@ -180,6 +180,8 @@ def _declaration_line(text: str, declaration: _dependencies.Declaration) -> int 
     """
     if declaration.requirement is None:
         # A Poetry entry: the section is the table and the name is the key.
+        # The name is normalised, so a key spelled ``Ops`` is matched by
+        # ignoring case.
         return _toml_line(text, declaration.section, declaration.name)
     for table in _PEP508_TABLES:
         if declaration.section.startswith(f"{table}."):
@@ -204,7 +206,7 @@ def _toml_line(text: str, table: str, key: str, entry: str | None = None) -> int
     file instead.
     """
     quoted = (f'"{entry}"', f"'{entry}'") if entry is not None else ()
-    key_re = re.compile(rf"""^\s*["']?{re.escape(key)}["']?\s*=""")
+    key_re = re.compile(rf"""^\s*["']?{re.escape(key)}["']?\s*=""", re.IGNORECASE)
     in_table = after_key = False
     for lineno, line in enumerate(text.splitlines(), start=1):
         header = _TOML_HEADER_RE.match(line.strip())
@@ -347,7 +349,8 @@ def _find_ops_dep(context: models.CharmContext) -> _OpsDependency | None:
     """
     if context.pyproject is not None:
         try:
-            text = (context.charm_dir / "pyproject.toml").read_text()
+            # TOML is always UTF-8, whatever the locale's encoding is.
+            text = (context.charm_dir / "pyproject.toml").read_text(encoding="utf-8")
         except OSError:
             text = ""
         dep = _find_ops_in_pyproject(context.pyproject, text)

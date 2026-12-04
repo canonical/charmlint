@@ -713,6 +713,30 @@ class TestPyprojectLines:
         assert line(text, "tool.poetry.dependencies", "ops") == 3
         assert line(text, "tool.poetry.group.unit.dependencies", "ops") == 5
 
+    @pytest.mark.parametrize(
+        ("text", "line"),
+        [
+            ('[project]\nname = "x"\n[project.optional-dependencies]\ncharm = ["ops"]\n', 4),
+            ('[dependency-groups]\nlint = ["ruff"]\ncharm = [\n  "ops",\n]\n', 4),
+            # A group name with a dot in it, which TOML needs quoted.
+            ('[dependency-groups]\n"charm.deps" = ["ops"]\n', 2),
+            ('[tool.poetry.dependencies]\npython = "^3.12"\nops = "*"\n', 3),
+            # Poetry matches package names without regard to case.
+            ('[tool.poetry.dependencies]\npython = "^3.12"\nOps = "*"\n', 3),
+            ('[tool.poetry.group.charm.dependencies]\nops = "*"\n', 2),
+            # Layouts the lookup doesn't follow anchor to the file.
+            ('[tool.poetry]\ndependencies = { ops = "*" }\n', None),
+            ('[project]\nname = "x"\noptional-dependencies.charm = ["ops"]\n', None),
+        ],
+    )
+    def test_finding_line_in_each_layout(
+        self, tmp_charm: pathlib.Path, text: str, line: int | None
+    ):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "pyproject.toml").write_text(text)
+        [diag] = [d for d in lint(tmp_charm) if d.rule_id == "SUPPLYCHAIN-005"]
+        assert diag.line == line
+
     def test_finding_carries_the_line(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x"})
         (tmp_charm / "pyproject.toml").write_text(
