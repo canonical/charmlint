@@ -13,6 +13,73 @@ from .. import _ast
 from .. import _models as models
 from ._base import Rule
 
+_UPGRADE_CHARM = "upgrade_charm"
+
+
+class NoUpgradeCharmObserver(Rule):
+    """Flag a charm that never handles the ``upgrade-charm`` event.
+
+    An upgraded unit starts from whatever the previous revision left on
+    disk. A charm that installs a snap, writes a systemd unit, or keeps
+    on-disk state in ``install``, and never redoes any of it on
+    ``upgrade-charm``, leaves the unit running the old workload or the
+    old layout under new charm code.
+
+    The rule stays quiet in the same places FEATURES-007 does, because
+    the question is the same one about a different event: the charm's own
+    source names the event anywhere, an observe call could not be read,
+    the charm class is built on something charmlint cannot see into, the
+    charm reconciles in ``__init__`` or hands a callback to a collaborator,
+    or it registers no observers at all. Only the charm's own code counts:
+    a vendored library that observes ``upgrade-charm`` refreshes its own
+    concern, not the charm's workload.
+
+    Informational: plenty of charms genuinely have nothing to do on an
+    upgrade, and Juju fires ``config-changed`` straight afterwards. A
+    charm in that position should suppress the rule with a ``file-ignore``
+    comment in the file that defines its charm class.
+    """
+
+    category = "FEATURES"
+    number = 1
+    name = "no-upgrade-charm-observer"
+    description = "Charm does not observe the upgrade-charm event"
+    default_severity = models.Severity.INFO
+    reference_url = "https://canonical.com/juju/docs/juju-cli/latest/reference/hook/#upgrade-charm"
+
+    def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        anchor: tuple[str, int] | None = None
+        observer_count = 0
+        for module in context.charm_sources():
+            if _mentions_event(module, _UPGRADE_CHARM) or _has_opaque_observe(module):
+                return []
+            classes = _classes(module)
+            if classes.framework or classes.holistic:
+                return []
+            if anchor is None and classes.first_line is not None:
+                anchor = (module.path, classes.first_line)
+            for observer in _ast.observers(module):
+                observer_count += 1
+                if not observer.resolved or observer.event == _UPGRADE_CHARM:
+                    return []
+        if anchor is None or not observer_count:
+            return []
+        path, line = anchor
+        return [
+            self.diagnostic(
+                "Charm never handles 'upgrade-charm', so an upgraded unit keeps whatever "
+                "the previous revision left on disk, with no chance to migrate it or "
+                "refresh the workload",
+                path=path,
+                line=line,
+                fix_hint=(
+                    "Add `framework.observe(self.on.upgrade_charm, self._on_upgrade_charm)` "
+                    "in __init__, or have a holistic handler reconcile the unit on it"
+                ),
+            )
+        ]
+
+
 # `assumes` entries nest: a group is a single-key mapping whose value is
 # the list of nested entries. Both quantifiers are valid at any depth.
 _GROUP_KEYS = ("any-of", "all-of")
@@ -136,7 +203,7 @@ _VERSION_CALLS = frozenset({"set_workload_version", "application_version_set"})
 # the charm tree, so there is no call for the check above to find; importing
 # one is the evidence that the version does get set.
 #
-# The entries here are the COS worker module, whose ``Worker`` calls
+# Two entries are for the COS worker module, whose ``Worker`` calls
 # ``unit.set_workload_version(...)`` on every reconcile, under both the
 # spelling it has now and the ``cosl`` one it shipped under before it moved
 # to its own distribution. Each is deliberately the module rather than the
@@ -144,9 +211,17 @@ _VERSION_CALLS = frozenset({"set_workload_version", "application_version_set"})
 # the COS worker charms do one each. ``coordinated_workers.coordinator`` is
 # *not* listed: ``Coordinator`` does not set a version, and the coordinator
 # charms are real findings.
+#
+# ``charms_openstack.charm`` is the base-class module for the OpenStack
+# charms: ``OpenStackCharm._assess_status()``, which ``assess_status()``
+# defers to the end of every hook, calls ``hookenv.application_version_set``.
+# No charms in the corpus use ``from charms_openstack import charm``, so we
+# only match ``charms_openstack.charm``. There's no need to consider
+# ``ops_sunbeam`` or ``charm_refresh`` here, as neither sets a version.
 _WORKLOAD_VERSION_SETTERS = frozenset({
     "coordinated_workers.worker",
     "cosl.coordinated_workers.worker",
+    "charms_openstack.charm",
 })
 
 # Charm-name suffixes that say the charm has no workload of its own. By
@@ -467,71 +542,96 @@ class NoConfigChangedObserver(Rule):
         ]
 
 
-_UPGRADE_CHARM = "upgrade_charm"
+class CharmObservesNoEvents(Rule):
+    """Flag a charm class that never observes an event.
 
+    Juju runs a hook for every event, but a charm only reacts to the ones
+    it observes. A charm whose class never calls ``framework.observe``
+    deploys cleanly, runs every hook, does nothing, and leaves the unit at
+    ``unknown`` status with no error to explain why. No real charm should
+    observe nothing.
 
-class NoUpgradeCharmObserver(Rule):
-    """Flag a charm that never handles the ``upgrade-charm`` event.
+    The rule stays quiet wherever something charmlint cannot see might be
+    observing on the charm's behalf:
 
-    An upgraded unit starts from whatever the previous revision left on
-    disk. A charm that installs a snap, writes a systemd unit, or keeps
-    on-disk state in ``install``, and never redoes any of it on
-    ``upgrade-charm``, leaves the unit running the old workload or the
-    old layout under new charm code.
-
-    The rule stays quiet in the same places FEATURES-007 does, because
-    the question is the same one about a different event: the charm's own
-    source names the event anywhere, an observe call could not be read,
-    the charm class is built on something charmlint cannot see into, the
-    charm reconciles in ``__init__`` or hands a callback to a collaborator,
-    or it registers no observers at all. Only the charm's own code counts:
-    a vendored library that observes ``upgrade-charm`` refreshes its own
-    concern, not the charm's workload.
-
-    Informational: plenty of charms genuinely have nothing to do on an
-    upgrade, and Juju fires ``config-changed`` straight afterwards. A
-    charm in that position should suppress the rule with a ``file-ignore``
-    comment in the file that defines its charm class.
+    * An observe call could not be read statically, such as a helper that
+      observes a list of events.
+    * A charm class is built on a framework base class or a mixin, or no
+      plain ``ops.CharmBase`` subclass was found in the charm's own source.
+    * ``ops.main()`` is handed a charm class that isn't a plain one defined
+      in the charm's own source, such as one imported from a shared package.
+    * A charm class hands ``self`` to a collaborator in ``__init__``
+      (a charm library, say), which can observe the charm's events itself,
+      or reconciles unconditionally in ``__init__``.
     """
 
     category = "FEATURES"
-    number = 1
-    name = "no-upgrade-charm-observer"
-    description = "Charm does not observe the upgrade-charm event"
-    default_severity = models.Severity.INFO
-    reference_url = "https://canonical.com/juju/docs/juju-cli/latest/reference/hook/#upgrade-charm"
+    number = 8
+    name = "charm-observes-no-events"
+    description = "Charm class never observes any event"
+    default_severity = models.Severity.WARNING
+    reference_url = (
+        "https://canonical.com/juju/docs/ops/latest/reference/ops/#ops.Framework.observe"
+    )
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
-        anchor: tuple[models.Module, ast.ClassDef] | None = None
-        observer_count = 0
+        first_path: str | None = None
+        first_line: int | None = None
+        plain_names: set[str] = set()
+        entry_points: set[str] = set()
         for module in context.charm_sources():
-            if _mentions_event(module, _UPGRADE_CHARM) or _has_opaque_observe(module):
+            if _ast.observers(module) or _has_opaque_observe(module):
                 return []
             classes = _classes(module)
-            if classes.framework or classes.holistic:
+            if classes.framework or classes.holistic or classes.delegating:
                 return []
-            if anchor is None and classes.first_plain is not None:
-                anchor = (module, classes.first_plain)
-            for observer in _ast.observers(module):
-                observer_count += 1
-                if not observer.resolved or observer.event == _UPGRADE_CHARM:
-                    return []
-        if anchor is None or not observer_count:
+            if classes.first_line is not None and first_path is None:
+                first_path, first_line = module.path, classes.first_line
+            plain_names |= classes.plain_names
+            entry_points |= {name.rpartition(".")[2] for name in classes.entry_points}
+        # A charm handed to ops.main() that isn't one of the plain classes,
+        # such as one imported from a shared package, is the real charm, and
+        # charmlint can't see what it observes.
+        if first_path is None or entry_points - plain_names:
             return []
-        module, charm_class = anchor
         return [
             self.diagnostic(
-                "Charm never handles 'upgrade-charm', so an upgraded unit keeps whatever "
-                "the previous revision left on disk, with no chance to migrate it or "
-                "refresh the workload",
-                path=module.path,
-                line=charm_class.lineno,
+                "Charm class never observes any event, so no hook will do anything",
+                path=first_path,
+                line=first_line,
                 fix_hint=(
-                    "Add `framework.observe(self.on.upgrade_charm, self._on_upgrade_charm)` "
-                    "in __init__, or have a holistic handler reconcile the unit on it"
+                    "Add `framework.observe(self.on.<event>, self._on_<event>)` calls in "
+                    "__init__ and matching handlers"
                 ),
             )
         ]
+
+
+def _passes_self(node: ast.ClassDef) -> bool:
+    """Whether *node*'s ``__init__`` passes ``self`` to anything but ``super()``.
+
+    ``TracingEndpointRequirer(self)`` and friends observe the charm's
+    events from inside the library, so the charm's own source can look
+    observer-free and still be wired up.
+    """
+    for function in node.body:
+        if not isinstance(function, ast.FunctionDef) or function.name != "__init__":
+            continue
+        for call in ast.walk(function):
+            if not isinstance(call, ast.Call):
+                continue
+            # Neither ``super().__init__(...)`` nor the ``super(C, self)``
+            # inside the two-argument form hands the charm to anyone.
+            if _called_name(call.func) == "super" or (
+                isinstance(call.func, ast.Attribute)
+                and isinstance(call.func.value, ast.Call)
+                and _called_name(call.func.value.func) == "super"
+            ):
+                continue
+            arguments = [*call.args, *(kw.value for kw in call.keywords)]
+            if any(isinstance(a, ast.Name) and a.id == "self" for a in arguments):
+                return True
+    return False
 
 
 def _mentions_event(module: models.Module, event: str) -> bool:
@@ -593,14 +693,21 @@ class _Classes:
     # Classes deriving straight from ``ops.CharmBase``: the ones whose
     # observers are all in the charm's own source.
     plain: int = 0
-    # The first of those, for a finding that is about the charm class.
-    first_plain: ast.ClassDef | None = None
     # A charm class built on a framework base, or on a mixin alongside
     # ``ops.CharmBase``: it inherits observers charmlint cannot see.
     framework: bool = False
     # A charm class that reconciles unconditionally in ``__init__``, or
     # hands a callback to a collaborator that will observe for it.
     holistic: bool = False
+    # A charm class whose ``__init__`` hands ``self`` to a collaborator,
+    # which may observe the charm's events itself.
+    delegating: bool = False
+    # The line of the first plain charm class, if there is one.
+    first_line: int | None = None
+    # The names of the plain charm classes, and of everything handed to
+    # ``ops.main()``.
+    plain_names: set[str] = dataclasses.field(default_factory=set)
+    entry_points: set[str] = dataclasses.field(default_factory=set)
 
 
 def _classes(module: models.Module) -> _Classes:
@@ -612,16 +719,19 @@ def _classes(module: models.Module) -> _Classes:
     """
     imports = _ast.Imports.of(module)
     entry_points = _main_arguments(module, imports)
-    result = _Classes()
+    result = _Classes(entry_points=entry_points)
     for node in module.walk(ast.ClassDef):
         bases = {name for name in (imports.resolve(base) for base in node.bases) if name}
         ops_bases = bases & _ast.CHARM_BASES
         if ops_bases and not bases - ops_bases:
             result.plain += 1
-            result.first_plain = result.first_plain or node
+            result.plain_names.add(node.name)
+            if result.first_line is None:
+                result.first_line = node.lineno
             result.holistic = (
                 result.holistic or _reconciles_in_init(node) or _delegates_to_collaborator(node)
             )
+            result.delegating = result.delegating or _passes_self(node)
         elif ops_bases or node.name in entry_points:
             # Either a mixin alongside ``ops.CharmBase``, or a charm class
             # whose base is something charmlint cannot see into.

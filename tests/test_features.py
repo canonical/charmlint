@@ -4,9 +4,325 @@ import pathlib
 import textwrap
 from typing import Any
 
+import pytest
+
 from charmlint._linter import lint
-from charmlint._models import Severity
+from charmlint._models import Diagnostic, Severity
 from tests.conftest import write_charm_source, write_charmcraft_yaml
+
+
+def _upgrade_findings(charm_dir: pathlib.Path, source: str, name: str = "test"):
+    """Lint a charm whose src/charm.py is *source*, returning FEATURES-001 findings."""
+    write_charmcraft_yaml(charm_dir, {"name": name})
+    write_charm_source(charm_dir, textwrap.dedent(source))
+    report = lint(charm_dir)
+    return [d for d in report if d.rule_id == "FEATURES-001"]
+
+
+def _write_lib(charm_dir: pathlib.Path, owner: str, source: str) -> None:
+    """Write a charm library under ``lib/charms/<owner>/v0/thing.py``."""
+    directory = charm_dir / "lib" / "charms" / owner / "v0"
+    directory.mkdir(parents=True)
+    (directory / "thing.py").write_text(textwrap.dedent(source))
+
+
+_UPGRADE_CHARM = """\
+    import ops
+
+    class Charm(ops.CharmBase):
+        def __init__(self, framework):
+            super().__init__(framework)
+            self.framework.observe(self.on.config_changed, self._on_event)
+            {observe}
+
+        def _on_event(self, event):
+            pass
+
+    if __name__ == "__main__":
+        ops.main(Charm)
+"""
+
+
+def _upgrade_charm(observe: str = "pass") -> str:
+    """A charm that observes config-changed, plus *observe* in ``__init__``."""
+    return _UPGRADE_CHARM.format(observe=observe)
+
+
+class TestNoUpgradeCharmObserver:
+    """FEATURES-001 — a charm should observe the upgrade-charm event."""
+
+    def test_no_observer_flagged(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(tmp_charm, _upgrade_charm())
+        assert len(findings) == 1
+        assert findings[0].severity == Severity.INFO
+        assert "upgrade-charm" in findings[0].message
+        # Anchored on the charm class, so a file-ignore there can suppress it.
+        assert findings[0].path == "src/charm.py"
+        assert findings[0].line == 3
+
+    def test_other_observers_do_not_suppress(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm("self.framework.observe(self.on.install, self._on_event)"),
+        )
+        assert len(findings) == 1
+
+    def test_upgrade_charm_observer_suppresses(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm("self.framework.observe(self.on.upgrade_charm, self._on_event)"),
+        )
+        assert findings == []
+
+    def test_bare_framework_observe_suppresses(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm("framework.observe(self.on.upgrade_charm, self._on_event)"),
+        )
+        assert findings == []
+
+    def test_getattr_observer_suppresses(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm('framework.observe(getattr(self.on, "upgrade_charm"), self._on_event)'),
+        )
+        assert findings == []
+
+    def test_unresolved_observer_suppresses(self, tmp_charm: pathlib.Path):
+        # The event can't be read statically, so it might be upgrade-charm.
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm("framework.observe(getattr(self.on, EVENT), self._on_event)"),
+        )
+        assert findings == []
+
+    def test_observer_in_another_src_module_suppresses(self, tmp_charm: pathlib.Path):
+        write_charm_source(
+            tmp_charm,
+            "def wire(charm):\n"
+            "    charm.framework.observe(charm.on.upgrade_charm, charm._on_event)\n",
+            filename="wiring.py",
+        )
+        findings = _upgrade_findings(tmp_charm, _upgrade_charm())
+        assert findings == []
+
+    def test_observer_in_owned_lib_suppresses(self, tmp_charm: pathlib.Path):
+        _write_lib(
+            tmp_charm,
+            "test_charm",
+            """\
+            import ops
+
+            class Thing(ops.Object):
+                def __init__(self, charm):
+                    charm.framework.observe(charm.on.upgrade_charm, self._on_event)
+
+                def _on_event(self, event):
+                    pass
+            """,
+        )
+        findings = _upgrade_findings(tmp_charm, _upgrade_charm(), name="test-charm")
+        assert findings == []
+
+    def test_observer_in_vendored_lib_does_not_suppress(self, tmp_charm: pathlib.Path):
+        _write_lib(
+            tmp_charm,
+            "someone_else",
+            """\
+            import ops
+
+            class Thing(ops.Object):
+                def __init__(self, charm):
+                    charm.framework.observe(charm.on.upgrade_charm, self._on_event)
+
+                def _on_event(self, event):
+                    pass
+            """,
+        )
+        findings = _upgrade_findings(tmp_charm, _upgrade_charm(), name="test-charm")
+        assert len(findings) == 1
+
+    def test_observer_in_tests_does_not_suppress(self, tmp_charm: pathlib.Path):
+        unit = tmp_charm / "tests" / "unit"
+        unit.mkdir(parents=True)
+        (unit / "test_charm.py").write_text(
+            "def test_upgrade(harness):\n"
+            "    harness.framework.observe(harness.on.upgrade_charm, None)\n"
+        )
+        findings = _upgrade_findings(tmp_charm, _upgrade_charm())
+        assert len(findings) == 1
+
+    def test_charmbase_recognised_by_bare_name(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            """\
+            from ops import CharmBase
+
+            class Charm(CharmBase):
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    framework.observe(self.on.config_changed, self._on_event)
+
+                def _on_event(self, event):
+                    pass
+            """,
+        )
+        assert len(findings) == 1
+
+    def test_charmbase_recognised_by_legacy_import(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            """\
+            from ops.charm import CharmBase
+
+            class Charm(CharmBase):
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    framework.observe(self.on.config_changed, self._on_event)
+
+                def _on_event(self, event):
+                    pass
+            """,
+        )
+        assert len(findings) == 1
+
+    def test_external_base_class_not_flagged(self, tmp_charm: pathlib.Path):
+        # The base class is a pip dependency, so its observe calls are not
+        # in the tree and the rule can't tell what it handles.
+        findings = _upgrade_findings(
+            tmp_charm,
+            """\
+            import ops
+            import paas_charm.flask
+
+            class Charm(paas_charm.flask.Charm):
+                pass
+
+            if __name__ == "__main__":
+                ops.main(Charm)
+            """,
+        )
+        assert findings == []
+
+    def test_event_passed_to_a_library_suppresses(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm("Refresher(self, refresh_events=[self.on.upgrade_charm])"),
+        )
+        assert findings == []
+
+    def test_event_class_passed_to_a_helper_suppresses(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm("observe_events(self, (ops.UpgradeCharmEvent,), self._on_event)"),
+        )
+        assert findings == []
+
+    def test_event_class_imported_bare_suppresses(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            "from ops import UpgradeCharmEvent\n"
+            + textwrap.dedent(
+                _upgrade_charm("observe_events(self, (UpgradeCharmEvent,), self._on_event)")
+            ),
+        )
+        assert findings == []
+
+    def test_observe_helper_suppresses(self, tmp_charm: pathlib.Path):
+        # The helper registers a set of events named inside it, so the
+        # charm's own source doesn't say what is observed.
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm("observe_events(self, all_events, self._on_event)"),
+        )
+        assert findings == []
+
+    def test_reconciler_object_suppresses(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm, _upgrade_charm("Reconciler(self, self._reconcile)")
+        )
+        assert findings == []
+
+    def test_charm_that_observes_nothing_not_flagged(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            """\
+            import ops
+
+            class Charm(ops.CharmBase):
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    self.reconciler = Reconciler(self, self._reconcile)
+
+                def _reconcile(self):
+                    pass
+            """,
+        )
+        assert findings == []
+
+    def test_hook_name_dispatch_suppresses(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm('if os.environ["JUJU_HOOK_NAME"] == "upgrade-charm": self._migrate()'),
+        )
+        assert findings == []
+
+    def test_not_a_charm_not_flagged(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(tmp_charm, "VALUE = 1\n")
+        assert findings == []
+
+    def test_charm_only_in_vendored_lib_not_flagged(self, tmp_charm: pathlib.Path):
+        _write_lib(
+            tmp_charm,
+            "someone_else",
+            """\
+            import ops
+
+            class Base(ops.CharmBase):
+                pass
+            """,
+        )
+        findings = _upgrade_findings(tmp_charm, "VALUE = 1\n", name="test-charm")
+        assert findings == []
+
+    def test_file_ignore_suppresses(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            "# charmlint: file-ignore[FEATURES-001]\n" + textwrap.dedent(_upgrade_charm()),
+        )
+        assert findings == []
+
+    def test_mixin_base_not_flagged(self, tmp_charm: pathlib.Path):
+        # The mixin may observe upgrade-charm in its own __init__.
+        findings = _upgrade_findings(
+            tmp_charm,
+            """\
+            import ops
+            from connect import ConnectCharmBase
+
+            class Charm(ConnectCharmBase, ops.CharmBase):
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    framework.observe(self.on.install, self._on_event)
+
+                def _on_event(self, event):
+                    pass
+            """,
+        )
+        assert findings == []
+
+    def test_reconcile_in_init_not_flagged(self, tmp_charm: pathlib.Path):
+        # __init__ runs on every dispatch, upgrade-charm included.
+        findings = _upgrade_findings(tmp_charm, _upgrade_charm("self._reconcile()"))
+        assert findings == []
+
+    def test_unrelated_upgrade_charm_name_still_flagged(self, tmp_charm: pathlib.Path):
+        findings = _upgrade_findings(
+            tmp_charm,
+            _upgrade_charm("self._stored.upgrade_charm = False"),
+        )
+        assert len(findings) == 1
+
 
 RULE_ID = "FEATURES-004"
 
@@ -314,6 +630,38 @@ class TestNoSetWorkloadVersion:
                     super().__init__(framework)
                     self.coordinator = Coordinator(self)
         """
+        assert len(_lint(tmp_charm, {"containers": _CONTAINERS}, source)) == 1
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            # The import alone is what counts, not subclassing.
+            "import charms_openstack.charm\n",
+            """\
+            from charms_openstack.charm import OpenStackCharm
+
+            class C(OpenStackCharm):
+                pass
+            """,
+        ],
+    )
+    def test_charms_openstack_charm_suppresses(self, tmp_charm: pathlib.Path, source: str):
+        assert _lint(tmp_charm, {"containers": _CONTAINERS}, source) == []
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            """\
+            import ops_sunbeam.charm
+
+            class C(ops_sunbeam.charm.OSBaseOperatorCharm):
+                pass
+            """,
+            # Full of workload_version names, but never sets the version.
+            "import charm_refresh\n",
+        ],
+    )
+    def test_non_setting_framework_does_not_suppress(self, tmp_charm: pathlib.Path, source: str):
         assert len(_lint(tmp_charm, {"containers": _CONTAINERS}, source)) == 1
 
     def test_charm_with_no_source_not_flagged(self, tmp_charm: pathlib.Path):
@@ -796,314 +1144,241 @@ class TestNoConfigChangedObserver:
         assert len(findings) == 1
 
 
-def _upgrade_findings(charm_dir: pathlib.Path, source: str, name: str = "test"):
-    """Lint a charm whose src/charm.py is *source*, returning FEATURES-001 findings."""
-    write_charmcraft_yaml(charm_dir, {"name": name})
-    write_charm_source(charm_dir, textwrap.dedent(source))
-    report = lint(charm_dir)
-    return [d for d in report if d.rule_id == "FEATURES-001"]
+class TestCharmObservesNoEvents:
+    """Tests for FEATURES-008 — charm class that observes no events."""
 
+    @staticmethod
+    def _hits(charm_dir: pathlib.Path, source: str) -> list[Diagnostic]:
+        write_charmcraft_yaml(charm_dir, {"name": "test"})
+        write_charm_source(charm_dir, textwrap.dedent(source))
+        return [d for d in lint(charm_dir) if d.rule_id == "FEATURES-008"]
 
-def _write_lib(charm_dir: pathlib.Path, owner: str, source: str) -> None:
-    """Write a charm library under ``lib/charms/<owner>/v0/thing.py``."""
-    directory = charm_dir / "lib" / "charms" / owner / "v0"
-    directory.mkdir(parents=True)
-    (directory / "thing.py").write_text(textwrap.dedent(source))
-
-
-_UPGRADE_CHARM = """\
-    import ops
-
-    class Charm(ops.CharmBase):
-        def __init__(self, framework):
-            super().__init__(framework)
-            self.framework.observe(self.on.config_changed, self._on_event)
-            {observe}
-
-        def _on_event(self, event):
-            pass
-
-    if __name__ == "__main__":
-        ops.main(Charm)
-"""
-
-
-def _upgrade_charm(observe: str = "pass") -> str:
-    """A charm that observes config-changed, plus *observe* in ``__init__``."""
-    return _UPGRADE_CHARM.format(observe=observe)
-
-
-class TestNoUpgradeCharmObserver:
-    """FEATURES-001 — a charm should observe the upgrade-charm event."""
-
-    def test_no_observer_flagged(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(tmp_charm, _upgrade_charm())
-        assert len(findings) == 1
-        assert findings[0].severity == Severity.INFO
-        assert "upgrade-charm" in findings[0].message
-        # Anchored on the charm class, so a file-ignore there can suppress it.
-        assert findings[0].path == "src/charm.py"
-        assert findings[0].line == 3
-
-    def test_other_observers_do_not_suppress(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
+    def test_no_observers_flagged(self, tmp_charm: pathlib.Path):
+        hits = self._hits(
             tmp_charm,
-            _upgrade_charm("self.framework.observe(self.on.install, self._on_event)"),
-        )
-        assert len(findings) == 1
-
-    def test_upgrade_charm_observer_suppresses(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
-            tmp_charm,
-            _upgrade_charm("self.framework.observe(self.on.upgrade_charm, self._on_event)"),
-        )
-        assert findings == []
-
-    def test_bare_framework_observe_suppresses(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
-            tmp_charm,
-            _upgrade_charm("framework.observe(self.on.upgrade_charm, self._on_event)"),
-        )
-        assert findings == []
-
-    def test_getattr_observer_suppresses(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
-            tmp_charm,
-            _upgrade_charm('framework.observe(getattr(self.on, "upgrade_charm"), self._on_event)'),
-        )
-        assert findings == []
-
-    def test_unresolved_observer_suppresses(self, tmp_charm: pathlib.Path):
-        # The event can't be read statically, so it might be upgrade-charm.
-        findings = _upgrade_findings(
-            tmp_charm,
-            _upgrade_charm("framework.observe(getattr(self.on, EVENT), self._on_event)"),
-        )
-        assert findings == []
-
-    def test_observer_in_another_src_module_suppresses(self, tmp_charm: pathlib.Path):
-        write_charm_source(
-            tmp_charm,
-            "def wire(charm):\n"
-            "    charm.framework.observe(charm.on.upgrade_charm, charm._on_event)\n",
-            filename="wiring.py",
-        )
-        findings = _upgrade_findings(tmp_charm, _upgrade_charm())
-        assert findings == []
-
-    def test_observer_in_owned_lib_suppresses(self, tmp_charm: pathlib.Path):
-        _write_lib(
-            tmp_charm,
-            "test_charm",
             """\
             import ops
 
-            class Thing(ops.Object):
-                def __init__(self, charm):
-                    charm.framework.observe(charm.on.upgrade_charm, self._on_event)
 
-                def _on_event(self, event):
-                    pass
-            """,
-        )
-        findings = _upgrade_findings(tmp_charm, _upgrade_charm(), name="test-charm")
-        assert findings == []
-
-    def test_observer_in_vendored_lib_does_not_suppress(self, tmp_charm: pathlib.Path):
-        _write_lib(
-            tmp_charm,
-            "someone_else",
-            """\
-            import ops
-
-            class Thing(ops.Object):
-                def __init__(self, charm):
-                    charm.framework.observe(charm.on.upgrade_charm, self._on_event)
-
-                def _on_event(self, event):
-                    pass
-            """,
-        )
-        findings = _upgrade_findings(tmp_charm, _upgrade_charm(), name="test-charm")
-        assert len(findings) == 1
-
-    def test_observer_in_tests_does_not_suppress(self, tmp_charm: pathlib.Path):
-        unit = tmp_charm / "tests" / "unit"
-        unit.mkdir(parents=True)
-        (unit / "test_charm.py").write_text(
-            "def test_upgrade(harness):\n"
-            "    harness.framework.observe(harness.on.upgrade_charm, None)\n"
-        )
-        findings = _upgrade_findings(tmp_charm, _upgrade_charm())
-        assert len(findings) == 1
-
-    def test_charmbase_recognised_by_bare_name(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
-            tmp_charm,
-            """\
-            from ops import CharmBase
-
-            class Charm(CharmBase):
+            class C(ops.CharmBase):
                 def __init__(self, framework):
                     super().__init__(framework)
-                    framework.observe(self.on.config_changed, self._on_event)
 
-                def _on_event(self, event):
-                    pass
+
+            ops.main(C)
             """,
         )
-        assert len(findings) == 1
+        assert len(hits) == 1
+        assert hits[0].severity == Severity.WARNING
+        assert hits[0].path == "src/charm.py"
+        assert hits[0].line == 4
 
-    def test_charmbase_recognised_by_legacy_import(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
+    def test_imported_charm_handed_to_main_suppresses(self, tmp_charm: pathlib.Path):
+        # The mysql-operators shape: a local fallback class, but the charm
+        # that usually runs comes from a shared package.
+        hits = self._hits(
             tmp_charm,
             """\
             from ops.charm import CharmBase
+            from ops.main import main
+            from single_kernel.charm import VMCharm, check_architecture
 
-            class Charm(CharmBase):
-                def __init__(self, framework):
-                    super().__init__(framework)
-                    framework.observe(self.on.config_changed, self._on_event)
 
-                def _on_event(self, event):
-                    pass
-            """,
-        )
-        assert len(findings) == 1
+            class WrongArchitectureCharm(CharmBase):
+                def __init__(self, *args):
+                    super().__init__(*args)
+                    raise RuntimeError("wrong architecture")
 
-    def test_external_base_class_not_flagged(self, tmp_charm: pathlib.Path):
-        # The base class is a pip dependency, so its observe calls are not
-        # in the tree and the rule can't tell what it handles.
-        findings = _upgrade_findings(
-            tmp_charm,
-            """\
-            import ops
-            import paas_charm.flask
-
-            class Charm(paas_charm.flask.Charm):
-                pass
 
             if __name__ == "__main__":
-                ops.main(Charm)
+                if check_architecture():
+                    main(VMCharm)
+                else:
+                    main(WrongArchitectureCharm)
             """,
         )
-        assert findings == []
+        assert hits == []
 
-    def test_event_passed_to_a_library_suppresses(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
-            tmp_charm,
-            _upgrade_charm("Refresher(self, refresh_events=[self.on.upgrade_charm])"),
+    def test_observer_in_a_later_module_suppresses(self, tmp_charm: pathlib.Path):
+        # Modules are read in sorted order, so charm.py records the plain
+        # class before handlers.py turns out to observe for it.
+        (tmp_charm / "src" / "handlers.py").write_text(
+            textwrap.dedent(
+                """\
+                def wire_up(charm):
+                    charm.framework.observe(charm.on.start, charm._on_start)
+                """
+            )
         )
-        assert findings == []
-
-    def test_event_class_passed_to_a_helper_suppresses(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
-            tmp_charm,
-            _upgrade_charm("observe_events(self, (ops.UpgradeCharmEvent,), self._on_event)"),
-        )
-        assert findings == []
-
-    def test_event_class_imported_bare_suppresses(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
-            tmp_charm,
-            "from ops import UpgradeCharmEvent\n"
-            + textwrap.dedent(
-                _upgrade_charm("observe_events(self, (UpgradeCharmEvent,), self._on_event)")
-            ),
-        )
-        assert findings == []
-
-    def test_observe_helper_suppresses(self, tmp_charm: pathlib.Path):
-        # The helper registers a set of events named inside it, so the
-        # charm's own source doesn't say what is observed.
-        findings = _upgrade_findings(
-            tmp_charm,
-            _upgrade_charm("observe_events(self, all_events, self._on_event)"),
-        )
-        assert findings == []
-
-    def test_reconciler_object_suppresses(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
-            tmp_charm, _upgrade_charm("Reconciler(self, self._reconcile)")
-        )
-        assert findings == []
-
-    def test_charm_that_observes_nothing_not_flagged(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
+        hits = self._hits(
             tmp_charm,
             """\
             import ops
 
-            class Charm(ops.CharmBase):
+
+            class C(ops.CharmBase):
                 def __init__(self, framework):
                     super().__init__(framework)
-                    self.reconciler = Reconciler(self, self._reconcile)
+
+
+            ops.main(C)
+            """,
+        )
+        assert hits == []
+
+    def test_reconciling_in_init_suppresses(self, tmp_charm: pathlib.Path):
+        hits = self._hits(
+            tmp_charm,
+            """\
+            import ops
+
+
+            class C(ops.CharmBase):
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    self._reconcile()
 
                 def _reconcile(self):
                     pass
+
+
+            ops.main(C)
             """,
         )
-        assert findings == []
+        assert hits == []
 
-    def test_hook_name_dispatch_suppresses(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
-            tmp_charm,
-            _upgrade_charm('if os.environ["JUJU_HOOK_NAME"] == "upgrade-charm": self._migrate()'),
-        )
-        assert findings == []
-
-    def test_not_a_charm_not_flagged(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(tmp_charm, "VALUE = 1\n")
-        assert findings == []
-
-    def test_charm_only_in_vendored_lib_not_flagged(self, tmp_charm: pathlib.Path):
-        _write_lib(
-            tmp_charm,
-            "someone_else",
-            """\
-            import ops
-
-            class Base(ops.CharmBase):
-                pass
-            """,
-        )
-        findings = _upgrade_findings(tmp_charm, "VALUE = 1\n", name="test-charm")
-        assert findings == []
-
-    def test_file_ignore_suppresses(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
-            tmp_charm,
-            "# charmlint: file-ignore[FEATURES-001]\n" + textwrap.dedent(_upgrade_charm()),
-        )
-        assert findings == []
-
-    def test_mixin_base_not_flagged(self, tmp_charm: pathlib.Path):
-        # The mixin may observe upgrade-charm in its own __init__.
-        findings = _upgrade_findings(
+    def test_reconciler_collaborator_suppresses(self, tmp_charm: pathlib.Path):
+        hits = self._hits(
             tmp_charm,
             """\
             import ops
-            from connect import ConnectCharmBase
+            from ops.manifests import Reconciler
 
-            class Charm(ConnectCharmBase, ops.CharmBase):
+
+            class C(ops.CharmBase):
                 def __init__(self, framework):
                     super().__init__(framework)
-                    framework.observe(self.on.install, self._on_event)
+                    self.reconciler = Reconciler(self, self.reconcile)
 
-                def _on_event(self, event):
+                def reconcile(self, event):
+                    pass
+
+
+            ops.main(C)
+            """,
+        )
+        assert hits == []
+
+    def test_two_argument_super_does_not_suppress(self, tmp_charm: pathlib.Path):
+        hits = self._hits(
+            tmp_charm,
+            """\
+            import ops
+
+
+            class C(ops.CharmBase):
+                def __init__(self, framework):
+                    super(C, self).__init__(framework)
+
+
+            ops.main(C)
+            """,
+        )
+        assert len(hits) == 1
+
+    def test_self_passed_outside_the_charm_class_does_not_suppress(self, tmp_charm: pathlib.Path):
+        # Only a charm class handing itself to a collaborator counts; a
+        # helper class in another module doing the same says nothing.
+        (tmp_charm / "src" / "workload.py").write_text(
+            textwrap.dedent(
+                """\
+                class Workload:
+                    def __init__(self, container):
+                        self.manager = Manager(self)
+                """
+            )
+        )
+        hits = self._hits(
+            tmp_charm,
+            """\
+            import ops
+
+
+            class C(ops.CharmBase):
+                def __init__(self, framework):
+                    super().__init__(framework)
+
+
+            ops.main(C)
+            """,
+        )
+        assert len(hits) == 1
+        assert hits[0].path == "src/charm.py"
+
+    def test_observer_suppresses(self, tmp_charm: pathlib.Path):
+        hits = self._hits(
+            tmp_charm,
+            """\
+            import ops
+
+
+            class C(ops.CharmBase):
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    framework.observe(self.on.start, self._on_start)
+
+                def _on_start(self, event):
                     pass
             """,
         )
-        assert findings == []
+        assert not hits
 
-    def test_reconcile_in_init_not_flagged(self, tmp_charm: pathlib.Path):
-        # __init__ runs on every dispatch, upgrade-charm included.
-        findings = _upgrade_findings(tmp_charm, _upgrade_charm("self._reconcile()"))
-        assert findings == []
-
-    def test_unrelated_upgrade_charm_name_still_flagged(self, tmp_charm: pathlib.Path):
-        findings = _upgrade_findings(
+    def test_opaque_observe_suppresses(self, tmp_charm: pathlib.Path):
+        hits = self._hits(
             tmp_charm,
-            _upgrade_charm("self._stored.upgrade_charm = False"),
+            """\
+            import ops
+
+
+            class C(ops.CharmBase):
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    observe_events(self, EVENTS, self._reconcile)
+            """,
         )
-        assert len(findings) == 1
+        assert not hits
+
+    def test_library_given_self_suppresses(self, tmp_charm: pathlib.Path):
+        hits = self._hits(
+            tmp_charm,
+            """\
+            import ops
+
+
+            class C(ops.CharmBase):
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    self.tracing = TracingEndpointRequirer(self)
+            """,
+        )
+        assert not hits
+
+    def test_framework_base_suppresses(self, tmp_charm: pathlib.Path):
+        hits = self._hits(
+            tmp_charm,
+            """\
+            import ops
+            from somewhere import BaseCharm
+
+
+            class C(BaseCharm):
+                pass
+
+
+            ops.main(C)
+            """,
+        )
+        assert not hits
+
+    def test_no_charm_class_not_flagged(self, tmp_charm: pathlib.Path):
+        assert not self._hits(tmp_charm, "x = 1\n")
