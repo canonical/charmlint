@@ -1,3 +1,9 @@
+---
+myst:
+  html_meta:
+    description: An explanation of charmlint's versioning scheme, including which changes are breaking and how to pin a version.
+---
+
 # Versioning
 
 charmlint uses a versioning scheme modelled on [ruff's](https://docs.astral.sh/ruff/versioning/). If you are familiar with ruff, charmlint's version numbers should behave the way you expect: the **minor** version number is used for breaking changes and the **patch** version number is used for bug fixes.

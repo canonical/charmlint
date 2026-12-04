@@ -1,3 +1,9 @@
+---
+myst:
+  html_meta:
+    description: Reference for charmlint's rule ID scheme, including the category catalogue and how rules are named.
+---
+
 # Rule ID scheme
 
 charmlint rule IDs follow the form `CATEGORY-###`, such as `SECURITY-001` and `METADATA-003`. The category groups related rules, and the three-digit number is unique within that category.

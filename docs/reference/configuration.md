@@ -1,3 +1,9 @@
+---
+myst:
+  html_meta:
+    description: Reference for charmlint's configuration, including how to select and ignore rules and how to suppress individual findings.
+---
+
 # Configuration
 
 Configure under `[tool.charmlint]` in `pyproject.toml`, or in a standalone `charmlint.toml` / `.charmlint.toml`. Discovery walks up from the charm directory.
