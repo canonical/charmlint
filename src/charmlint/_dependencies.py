@@ -201,8 +201,9 @@ def _logical_lines(text: str) -> Iterator[tuple[int, str]]:
     """Yield ``(line, text)`` for each logical line of a requirements file.
 
     As pip does, a line ending in a backslash is joined to the next
-    before comments are stripped. The line number is the first physical
-    line's. Blank lines are skipped.
+    before comments are stripped, unless the line is itself a comment.
+    The line number is the first physical line's. Blank lines are
+    skipped.
     """
     pending: list[str] = []
     start = 0
@@ -210,7 +211,7 @@ def _logical_lines(text: str) -> Iterator[tuple[int, str]]:
         if not pending:
             start = lineno
         stripped = raw.rstrip()
-        if stripped.endswith("\\"):
+        if stripped.endswith("\\") and not stripped.lstrip().startswith("#"):
             pending.append(stripped[:-1])
             continue
         pending.append(raw)

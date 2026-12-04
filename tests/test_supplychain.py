@@ -926,6 +926,14 @@ class TestOpsDependencyParsing:
         assert dep.is_unpinned is unpinned
         assert dep.is_exact is exact
 
+    def test_requirements_comment_is_not_continued(self, tmp_charm: pathlib.Path):
+        path = tmp_charm / "requirements.txt"
+        path.write_text("# requests==2.32.0 \\\nops==2.17.0\n")
+        dep = _supplychain._find_ops_in_requirements(path)
+        assert dep is not None
+        assert dep.line == 2
+        assert dep.is_exact
+
     def test_requirements_url_without_egg_is_not_ops(self, tmp_charm: pathlib.Path):
         path = tmp_charm / "requirements.txt"
         path.write_text("git+https://github.com/canonical/operator\n")
