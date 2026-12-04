@@ -68,7 +68,7 @@ def test_tutorial_outputs_match(
     for lang, body in _blocks():
         if lang == "text":
             command, _, expected = body.partition("\n")
-            if body == "$ mkdir -p my-charm/src\n$ cd my-charm\n":
+            if body == "mkdir -p my-charm/src\ncd my-charm\n":
                 (charm / "src").mkdir(parents=True)
                 monkeypatch.chdir(charm)
             elif command == "$ uvx charmlint":

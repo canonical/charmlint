@@ -21,8 +21,8 @@ charmlint requires Python 3.12 or later. uv downloads a suitable Python if your 
 You'd usually start a charm with `charmcraft init`. That creates more files than we need here, so we'll write a tiny charm by hand instead. Create a directory for the charm:
 
 ```text
-$ mkdir -p my-charm/src
-$ cd my-charm
+mkdir -p my-charm/src
+cd my-charm
 ```
 
 Create `charmcraft.yaml` with this content:
@@ -177,7 +177,7 @@ Only the configuration and security rules ran, and one finding is left.
 
 ## Suppress a finding
 
-`CONFIG-002` suggests a default for `external-hostname`. But this option has no default on purpose: when it's unset, the charm uses the unit's address. We'll suppress the finding with a comment, so that the reason sits next to the option.
+`CONFIG-002` suggests a default for `external-hostname`. But this option has no default on purpose. When it's unset, the charm uses the unit's address. We'll suppress the finding with a comment, so that the reason sits next to the option.
 
 In `charmcraft.yaml`, add a comment on the line above `external-hostname`:
 
