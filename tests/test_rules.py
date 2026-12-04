@@ -455,6 +455,7 @@ class TestTestingRules:
             "tests/integration-auth/test_x.py",
             "tests/e2e-tests/test_x.py",
             "tests/e2e_tests/test_x.py",
+            "tests/integration/testers/db/tests/unit/test_charm.py",
             "tests/conftest.py",
             "tests/helpers.py",
         ],
