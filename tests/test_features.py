@@ -53,7 +53,7 @@ def _upgrade_charm(observe: str = "pass", install: str = "install_packages()") -
 
 
 class TestNoUpgradeCharmObserver:
-    """FEATURES-001 — a charm should observe the upgrade-charm event."""
+    """FEATURES-001 — set-up done on install should be redone on upgrade-charm."""
 
     def test_no_observer_flagged(self, tmp_charm: pathlib.Path):
         findings = _upgrade_findings(tmp_charm, _upgrade_charm())
