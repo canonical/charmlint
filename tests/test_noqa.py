@@ -505,6 +505,21 @@ class TestPackagingSuppression:
         (tmp_charm / name).write_text(text)
         assert self._pinning_hits(tmp_charm) == ["SUPPLYCHAIN-006"]
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "[testenv]\ndeps =\n    ops-scenario  # charmlint: ignore[TESTING-004]\n",
+            "[testenv]\ndeps =\n    # charmlint: ignore[TESTING-004]\n    ops-scenario\n",
+            "# charmlint: file-ignore[TESTING-004]\n[testenv]\ndeps =\n    ops-scenario\n",
+        ],
+    )
+    def test_tox_ini(self, tmp_charm: pathlib.Path, text: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "tox.ini").write_text("[testenv]\ndeps =\n    ops-scenario\n")
+        assert "TESTING-004" in [d.rule_id for d in lint(tmp_charm)]
+        (tmp_charm / "tox.ini").write_text(text)
+        assert "TESTING-004" not in [d.rule_id for d in lint(tmp_charm)]
+
     def test_pyproject_finding_without_a_line_needs_file_ignore(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x"})
         pyproject = 'project.name = "x"\nproject.dependencies = ["ops==3.7.1"]'

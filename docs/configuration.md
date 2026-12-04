@@ -32,7 +32,7 @@ On the command line, `--select` sets the rules to run, and the config's `select`
 
 ## Suppressing findings inline
 
-Individual findings can be silenced with ruff-style suppression comments in the file the finding is in: a charm's YAML, Python and TOML files, and its pip requirements files (`.txt` or `.in`). A finding in any other file can only be turned off with `ignore` in the configuration. Codes inside a directive are the same three spellings as `select` and `ignore` accept — rule ID, rule name, or category.
+Individual findings can be silenced with ruff-style suppression comments in the file the finding is in: a charm's YAML, Python and TOML files, its pip requirements files (`.txt` or `.in`), and `tox.ini`. A finding in any other file can only be turned off with `ignore` in the configuration. Codes inside a directive are the same three spellings as `select` and `ignore` accept — rule ID, rule name, or category.
 
 `# charmlint: ignore[...]` suppresses the listed rules on one line. At the end of a line it covers that line; on a line of its own it covers the next line that is not blank or a comment:
 
@@ -89,4 +89,4 @@ config:
       type: string
 ```
 
-In Python files, charmlint only considers `# charmlint:` directives; `# noqa` is for ruff. TOML and requirements files only have the `# charmlint:` forms too.
+In Python files, charmlint only considers `# charmlint:` directives; `# noqa` is for ruff. TOML files, requirements files and `tox.ini` only have the `# charmlint:` forms too.

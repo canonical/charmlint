@@ -1,4 +1,4 @@
-"""Ruff-style suppression comments in a charm's YAML, Python, TOML and requirements files.
+"""Ruff-style suppression comments in a charm's YAML, Python and packaging files.
 
 charmlint borrows ruff's directive syntax, but only where ruff's shape
 is a design rather than an inheritance: ruff carries ``# noqa`` for
@@ -32,6 +32,9 @@ A code is a rule ID (``SECURITY-001``), a rule name
 spellings ``select`` and ``ignore`` accept, resolved by
 :mod:`charmlint._selectors`. A code that names no rule silences nothing,
 so a trailing free-text reason on a legacy ``# noqa:`` is harmless.
+
+The packaging files are ``pyproject.toml`` and the other TOML files,
+pip requirements files and ``tox.ini``, which all take ``#`` comments.
 
 Diagnostics are line-anchored only when a rule records a line;
 everything else anchors to the file, so it can still be silenced with a
