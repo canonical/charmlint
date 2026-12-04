@@ -1,17 +1,26 @@
 # Leave a blank line at the end of this file to support concatenation
+allowlisted
+bot's
+cgroup
 charmlint
 configurators
 Cookiecutter
+craftctl
 [Dd]eduplicated
 hardcoded
 hyrum
+Kimi
 liveness
+maintainer's
 misconfigured
+mixin
 [Mm]onorepo
+PR's
 pyright
 reimplementation
+ruleset
+snapcraftctl
 systemd
 unparenthesised
 uv
 vendored
-
