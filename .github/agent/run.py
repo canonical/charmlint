@@ -961,8 +961,8 @@ class Pipeline:
         targets = make_targets(self.repo)
         if "format" in targets:
             run_bounded(["make", "format"], self.repo, timeout=10 * 60)
-        if "docs" in targets:
-            run_bounded(["make", "docs"], self.repo, timeout=10 * 60)
+        if "rules-doc" in targets:
+            run_bounded(["make", "rules-doc"], self.repo, timeout=10 * 60)
         failures = {}
         env = {**os.environ, **TEST_ENV}
         for target in ("lint", "test", "rules-doc-check"):
