@@ -1030,7 +1030,7 @@ def _generated_entrypoint(context: models.CharmContext) -> tuple[str, bool, int 
     charm_dir = context.charm_dir
     if not (charm_dir / "charmcraft.yaml").is_file():
         return None
-    if context.metadata.get("type").value == "bundle" or (charm_dir / "bundle.yaml").is_file():
+    if context.metadata.get("type").value == "bundle":
         return None
     if (charm_dir / "hooks").is_dir() or any(
         (charm_dir / layer).is_file() for layer in ("layer.yaml", "src/layer.yaml")

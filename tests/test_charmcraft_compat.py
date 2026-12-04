@@ -378,6 +378,15 @@ class TestEntrypoint:
         write_charm_source(tmp_charm, _OPS_MAIN, filename="main.py")
         assert Entrypoint().check(build_context(tmp_charm)) == []
 
+    def test_charm_with_a_test_bundle_yaml_is_checked(self, tmp_charm: pathlib.Path):
+        # Only ``type: bundle`` makes a bundle. A bundle.yaml beside a charm's
+        # charmcraft.yaml is there to deploy the charm in its tests.
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / "bundle.yaml").write_text("applications: {}\n")
+        write_charm_source(tmp_charm, _OPS_MAIN, filename="main.py")
+        [diag] = self._ids(tmp_charm)
+        assert "'src/charm.py' does not exist" in diag.message
+
     def test_git_mode_beats_working_tree(self, tmp_charm: pathlib.Path):
         git = shutil.which("git")
         if git is None:
