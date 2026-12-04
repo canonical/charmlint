@@ -306,7 +306,7 @@ def _find_ops_in_requirements(
     """
     for source, lineno, requirement in _dependencies.walk_requirements(requirements, name):
         dep = _parse_pep508(requirement, source, source, lineno)
-        if dep is not None and not dep.is_test_only:
+        if dep is not None:
             return dep
     return None
 
@@ -373,7 +373,7 @@ def _find_ops_in_charm_plugin_packages(context: models.CharmContext) -> _OpsDepe
             if not isinstance(entry.value, str):
                 continue
             dep = _parse_pep508(entry.value, entry.source, entry.source, entry.line)
-            if dep is not None and not dep.is_test_only:
+            if dep is not None:
                 return dep
     return None
 
@@ -439,7 +439,7 @@ def _find_ops_dep(context: models.CharmContext) -> _OpsDependency | None:
     the requirements files the charm's build plugin reads (see
     :func:`_requirements_files`), and only then the optional
     dependencies and groups of ``pyproject.toml``. A ``==`` pin in a
-    ``unit`` group therefore no longer hides the range in
+    ``unit`` group therefore doesn't hide the range in
     ``requirements.txt`` that actually ships.
 
     A named package with no specifier is only kept as a fallback. Listing
