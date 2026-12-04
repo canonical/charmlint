@@ -226,17 +226,14 @@ class TestMetadataRules:
         assert set(found) == set(self._SPLIT_RULES)
         assert {d.path for d in found.values()} == {"metadata.yaml"}
 
-    def test_split_charm_missing_summary_and_description_point_at_metadata_yaml(
+    def test_split_charm_missing_required_fields_point_at_metadata_yaml(
         self, tmp_charm: pathlib.Path
     ):
         write_charmcraft_yaml(tmp_charm, self._SPLIT_CHARMCRAFT)
-        (tmp_charm / "metadata.yaml").write_text("name: test-charm\n")
-        found = {
-            d.rule_id: d.path
-            for d in lint(tmp_charm)
-            if d.rule_id in ("METADATA-003", "METADATA-004")
-        }
-        assert found == {"METADATA-003": "metadata.yaml", "METADATA-004": "metadata.yaml"}
+        (tmp_charm / "metadata.yaml").write_text("display-name: Test Charm\n")
+        required = ("METADATA-001", "METADATA-003", "METADATA-004")
+        found = {d.rule_id: d.path for d in lint(tmp_charm) if d.rule_id in required}
+        assert found == dict.fromkeys(required, "metadata.yaml")
 
     def test_modern_charmcraft_title_and_links_satisfy_meta(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(

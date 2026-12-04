@@ -250,6 +250,19 @@ class TestCircularWebsiteLink:
         assert len(meta010) == 1
         assert meta010[0].path == "metadata.yaml"
 
+    def test_circular_website_link_in_charmcraft_yaml_of_a_split_charm(
+        self, tmp_charm: pathlib.Path
+    ):
+        # charmcraft packs a split charm's metadata.yaml as it is, so `links`
+        # in its charmcraft.yaml is not a link that Charmhub ever shows.
+        write_charmcraft_yaml(
+            tmp_charm,
+            {"type": "charm", "links": {"website": "https://charmhub.io/test-charm"}},
+        )
+        (tmp_charm / "metadata.yaml").write_text("name: test-charm\n")
+        report = lint(tmp_charm)
+        assert "METADATA-010" not in {d.rule_id for d in report}
+
     def test_circular_website_link_wrong_spelling_for_file(self, tmp_charm: pathlib.Path):
         # `website` at the top level belongs in metadata.yaml; in
         # charmcraft.yaml it is a misplaced field, which CHARMCRAFT-004 reports.
