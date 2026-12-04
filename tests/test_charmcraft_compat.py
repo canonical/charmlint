@@ -1,11 +1,19 @@
 """Tests for charmcraft-compatible rules."""
 
 import pathlib
+import re
+import shutil
+import subprocess
+from collections.abc import Callable
+
+import pytest
 
 from charmlint._linter import lint
 from charmlint._models import CharmContext, Diagnostic, LintReport, Severity
 from charmlint._rules.charmcraft_compat import Entrypoint
 from tests.conftest import write_charm_source, write_charmcraft_yaml
+
+_OPS_MAIN = "import ops\n\nops.main(ops.CharmBase)\n"
 
 
 class TestDeprecatedSeries:
@@ -235,10 +243,169 @@ class TestEntrypoint:
         assert len(diags) == 1
         assert "does not exist" in diags[0].message
 
-    def test_no_dispatch(self, tmp_charm: pathlib.Path):
+    @staticmethod
+    def _ids(tmp_charm: pathlib.Path) -> list[Diagnostic]:
+        return [d for d in list(lint(tmp_charm)) if d.rule_id == "CHARMCRAFT-003"]
+
+    def test_no_dispatch_with_executable_entrypoint(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test"})
-        report = lint(tmp_charm)
-        assert "CHARMCRAFT-003" not in {d.rule_id for d in list(report)}
+        write_charm_source(tmp_charm, "import ops\n")
+        assert self._ids(tmp_charm) == []
+
+    def test_no_dispatch_and_no_charm_code(self, tmp_charm: pathlib.Path):
+        # A charmcraft.yaml that only publishes libraries, or a charm whose
+        # code is copied in at build time.
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        assert self._ids(tmp_charm) == []
+
+    def test_no_dispatch_and_no_entrypoint(self, tmp_charm: pathlib.Path):
+        # The charm part charmcraft adds when there are no parts.
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_charm_source(tmp_charm, _OPS_MAIN, filename="main.py")
+        [diag] = self._ids(tmp_charm)
+        assert diag.severity == Severity.WARNING
+        assert "'src/charm.py' does not exist" in diag.message
+
+    def test_no_dispatch_entrypoint_in_a_package(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test", "parts": {"charm": {}}})
+        (tmp_charm / "src" / "charm").mkdir()
+        (tmp_charm / "src" / "charm" / "charm.py").write_text(_OPS_MAIN)
+        [diag] = self._ids(tmp_charm)
+        assert "does not exist" in diag.message
+
+    def test_charm_entrypoint_setting(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {"name": "test", "parts": {"charm": {"charm-entrypoint": "src/main.py"}}},
+        )
+        write_charm_source(tmp_charm, "import ops\n", filename="main.py")
+        assert self._ids(tmp_charm) == []
+
+    def test_missing_configured_entrypoint_points_at_the_setting(self, tmp_charm: pathlib.Path):
+        (tmp_charm / "charmcraft.yaml").write_text(
+            "name: test\nparts:\n  charm:\n    charm-entrypoint: src/missing.py\n"
+        )
+        write_charm_source(tmp_charm, _OPS_MAIN, filename="main.py")
+        [diag] = self._ids(tmp_charm)
+        assert "does not exist" in diag.message
+        assert diag.severity == Severity.WARNING
+        assert (diag.path, diag.line) == ("charmcraft.yaml", 4)
+
+    @pytest.mark.parametrize("entrypoint", ["../shared/charm.py", "/opt/charm.py"])
+    def test_entrypoint_outside_the_charm_is_skipped(
+        self, tmp_charm: pathlib.Path, entrypoint: str
+    ):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {"name": "test", "parts": {"charm": {"charm-entrypoint": entrypoint}}},
+        )
+        write_charm_source(tmp_charm, _OPS_MAIN, filename="main.py")
+        assert self._ids(tmp_charm) == []
+
+    def test_charm_plugin_entrypoint_not_executable(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test", "parts": {"charm": {}}})
+        write_charm_source(tmp_charm, "import ops\n", executable=False)
+        [diag] = self._ids(tmp_charm)
+        assert "not executable" in diag.message
+        # charmcraft's own Entrypoint linter fails the pack on this.
+        assert diag.severity == Severity.ERROR
+
+    @pytest.mark.parametrize("parts", [{}, None])
+    def test_empty_parts_get_the_charm_plugin(self, tmp_charm: pathlib.Path, parts: object):
+        write_charmcraft_yaml(tmp_charm, {"name": "test", "parts": parts})
+        write_charm_source(tmp_charm, "import ops\n", executable=False)
+        [diag] = self._ids(tmp_charm)
+        assert "not executable" in diag.message
+
+    @pytest.mark.parametrize("plugin", ["uv", "poetry", "python"])
+    def test_venv_plugin_entrypoint_need_not_be_executable(
+        self, tmp_charm: pathlib.Path, plugin: str
+    ):
+        write_charmcraft_yaml(
+            tmp_charm, {"name": "test", "parts": {"charm": {"plugin": plugin, "source": "."}}}
+        )
+        write_charm_source(tmp_charm, "import ops\n", executable=False)
+        assert self._ids(tmp_charm) == []
+
+    def test_part_built_from_elsewhere_is_skipped(self, tmp_charm: pathlib.Path):
+        # The part may put src/charm.py in the prime directory itself.
+        write_charmcraft_yaml(
+            tmp_charm,
+            {"name": "test", "parts": {"my-charm": {"plugin": "uv", "source": "./charm"}}},
+        )
+        write_charm_source(tmp_charm, _OPS_MAIN, filename="main.py")
+        assert self._ids(tmp_charm) == []
+
+    @pytest.mark.parametrize("plugin", ["uv", "dump"])
+    def test_generated_dispatch_entrypoint_missing(self, tmp_charm: pathlib.Path, plugin: str):
+        # charmcraft generates the python-run dispatch whatever the plugin.
+        write_charmcraft_yaml(
+            tmp_charm, {"name": "test", "parts": {"my-charm": {"plugin": plugin, "source": "."}}}
+        )
+        write_charm_source(tmp_charm, _OPS_MAIN, filename="main.py")
+        [diag] = self._ids(tmp_charm)
+        assert "'src/charm.py' does not exist" in diag.message
+        assert diag.severity == Severity.WARNING
+
+    @pytest.mark.parametrize(
+        "setup",
+        [
+            pytest.param(lambda d: (d / "hooks").mkdir(), id="hooks"),
+            pytest.param(lambda d: (d / "layer.yaml").write_text("includes: []\n"), id="layer"),
+            pytest.param(
+                lambda d: (d / "src" / "layer.yaml").write_text("includes: []\n"), id="src-layer"
+            ),
+        ],
+    )
+    def test_hook_charms_skipped(
+        self, tmp_charm: pathlib.Path, setup: Callable[[pathlib.Path], object]
+    ):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        setup(tmp_charm)
+        assert self._ids(tmp_charm) == []
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            {"type": "bundle"},
+            {"name": "test", "parts": {"charm": {"plugin": "reactive", "source": "."}}},
+        ],
+        ids=["bundle", "reactive"],
+    )
+    def test_not_built_with_a_generated_dispatch(self, tmp_charm: pathlib.Path, data: dict):
+        write_charmcraft_yaml(tmp_charm, data)
+        assert self._ids(tmp_charm) == []
+
+    def test_git_mode_beats_working_tree(self, tmp_charm: pathlib.Path):
+        git = shutil.which("git")
+        if git is None:
+            pytest.skip("needs git")
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_charm_source(tmp_charm, "import ops\n")
+        for args in (
+            ["init", "-q"],
+            ["add", "src/charm.py"],
+            ["update-index", "--chmod=-x", "src/charm.py"],
+        ):
+            subprocess.run(  # ruff: ignore[S603]
+                [git, *args], cwd=tmp_charm, check=True, capture_output=True
+            )
+        # Executable on disk, but not in what git would commit.
+        [diag] = self._ids(tmp_charm)
+        assert "not executable" in diag.message
+
+    def test_symlinked_entrypoint_follows_its_target(self, tmp_charm: pathlib.Path):
+        git = shutil.which("git")
+        if git is None:
+            pytest.skip("needs git")
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_charm_source(tmp_charm, "import ops\n", filename="real.py")
+        (tmp_charm / "src" / "charm.py").symlink_to("real.py")
+        for args in (["init", "-q"], ["add", "src/charm.py", "src/real.py"]):
+            subprocess.run(  # ruff: ignore[S603]
+                [git, *args], cwd=tmp_charm, check=True, capture_output=True
+            )
+        assert self._ids(tmp_charm) == []
 
     def test_dispatch_without_exec(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test"})
@@ -1282,3 +1449,483 @@ class TestContainerRunsAsRoot:
             "name: test\ncontainers:\n  w:  # noqa: CHARMCRAFT-009\n    resource: img\n"
         )
         assert not _diags(lint(tmp_charm), "CHARMCRAFT-009")
+
+
+def _parts_charm(charm_dir: pathlib.Path, parts: str) -> None:
+    """Write a charmcraft.yaml whose ``parts:`` block is *parts*, verbatim."""
+    (charm_dir / "charmcraft.yaml").write_text(f"name: test\nparts:\n{parts}")
+
+
+class TestOverrideBuildSkipsDefault:
+    """Tests for CHARMCRAFT-010 — override-build without craftctl default."""
+
+    def test_charm_plugin_without_default_is_flagged(self, tmp_charm: pathlib.Path):
+        _parts_charm(
+            tmp_charm,
+            "  charm:\n    plugin: charm\n    override-build: |\n      echo building\n",
+        )
+        diags = _diags(lint(tmp_charm), "CHARMCRAFT-010")
+        assert len(diags) == 1
+        assert diags[0].severity == Severity.WARNING
+        assert diags[0].path == "charmcraft.yaml"
+        assert diags[0].line == 5
+        assert "'charm' part" in diags[0].message
+
+    def test_each_python_plugin_is_in_scope(self, tmp_charm: pathlib.Path):
+        _parts_charm(
+            tmp_charm,
+            "".join(
+                f"  my-{plugin}:\n    plugin: {plugin}\n    override-build: echo hi\n"
+                for plugin in ("charm", "python", "uv", "poetry")
+            ),
+        )
+        diags = _diags(lint(tmp_charm), "CHARMCRAFT-010")
+        assert sorted(d.message.split("'")[1] for d in diags) == [
+            "my-charm",
+            "my-poetry",
+            "my-python",
+            "my-uv",
+        ]
+
+    def test_plugin_defaults_to_the_part_name(self, tmp_charm: pathlib.Path):
+        """craft-parts uses the part's name as its plugin when none is given."""
+        _parts_charm(tmp_charm, "  uv:\n    override-build: echo hi\n")
+        diags = _diags(lint(tmp_charm), "CHARMCRAFT-010")
+        assert len(diags) == 1
+        assert "uv plugin" in diags[0].message
+
+    @pytest.mark.parametrize("plugin", ["", "''", "null"])
+    def test_empty_plugin_defaults_to_the_part_name(self, tmp_charm: pathlib.Path, plugin: str):
+        """craft-parts falls back to the part name for any empty plugin, not just a missing one."""
+        _parts_charm(tmp_charm, f"  uv:\n    plugin: {plugin}\n    override-build: echo hi\n")
+        diags = _diags(lint(tmp_charm), "CHARMCRAFT-010")
+        assert len(diags) == 1
+        assert "uv plugin" in diags[0].message
+
+    @pytest.mark.parametrize("plugin", ["[charm]", "{charm: uv}"])
+    def test_non_string_plugin_not_flagged(self, tmp_charm: pathlib.Path, plugin: str):
+        _parts_charm(tmp_charm, f"  charm:\n    plugin: {plugin}\n    override-build: echo hi\n")
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-010")
+
+    def test_boolean_part_name_is_not_quoted_in_message(self, tmp_charm: pathlib.Path):
+        # An unquoted ``on`` key is the boolean True under YAML 1.1.
+        _parts_charm(tmp_charm, "  on:\n    plugin: charm\n    override-build: echo hi\n")
+        diags = _diags(lint(tmp_charm), "CHARMCRAFT-010")
+        assert len(diags) == 1
+        assert "True" not in diags[0].message
+        assert "for a part" in diags[0].message
+
+    def test_part_name_is_ignored_when_plugin_is_given(self, tmp_charm: pathlib.Path):
+        _parts_charm(tmp_charm, "  charm:\n    plugin: nil\n    override-build: echo hi\n")
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-010")
+
+    def test_nil_and_dump_parts_not_flagged(self, tmp_charm: pathlib.Path):
+        _parts_charm(
+            tmp_charm,
+            "  files:\n    plugin: dump\n    source: .\n    override-build: cp a b\n"
+            "  tools:\n    plugin: nil\n    override-build: apt-get install -y jq\n",
+        )
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-010")
+
+    def test_craftctl_default_not_flagged(self, tmp_charm: pathlib.Path):
+        _parts_charm(
+            tmp_charm,
+            "  charm:\n"
+            "    plugin: uv\n"
+            "    override-build: |\n"
+            "      craftctl default\n"
+            "      git describe --always > $CRAFT_PART_INSTALL/version\n",
+        )
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-010")
+
+    def test_craftctl_default_after_other_commands_not_flagged(self, tmp_charm: pathlib.Path):
+        _parts_charm(
+            tmp_charm,
+            "  charm:\n"
+            "    override-build: |\n"
+            "      uv export --frozen -o requirements.txt && craftctl default\n",
+        )
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-010")
+
+    def test_commented_out_craftctl_default_is_flagged(self, tmp_charm: pathlib.Path):
+        _parts_charm(
+            tmp_charm,
+            "  charm:\n"
+            "    override-build: |\n"
+            "      # craftctl default\n"
+            "      echo building  # craftctl default runs later\n",
+        )
+        assert len(_diags(lint(tmp_charm), "CHARMCRAFT-010")) == 1
+
+    def test_craftctl_default_across_a_line_continuation_not_flagged(
+        self, tmp_charm: pathlib.Path
+    ):
+        _parts_charm(
+            tmp_charm,
+            "  charm:\n    override-build: |\n      craftctl \\\n        default\n",
+        )
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-010")
+
+    def test_other_craftctl_commands_are_not_the_default(self, tmp_charm: pathlib.Path):
+        _parts_charm(
+            tmp_charm,
+            "  charm:\n"
+            "    override-build: |\n"
+            "      uv export --frozen -o requirements.txt\n"
+            "      craftctl set version=1.0\n",
+        )
+        assert len(_diags(lint(tmp_charm), "CHARMCRAFT-010")) == 1
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            '[ "$#" -eq 0 ] && craftctl default',
+            "curl -fsSO https://example.com/notes#latest && craftctl default",
+        ],
+    )
+    def test_hash_inside_a_word_is_not_a_comment(self, tmp_charm: pathlib.Path, line: str):
+        _parts_charm(tmp_charm, f"  charm:\n    override-build: |\n      {line}\n")
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-010")
+
+    def test_own_override_stage_does_not_exempt(self, tmp_charm: pathlib.Path):
+        """A build that skips the default packs no charm code, whatever staging does."""
+        _parts_charm(
+            tmp_charm,
+            "  charm:\n"
+            "    override-build: |\n"
+            "      ./build.sh\n"
+            "    override-stage: |\n"
+            "      cp -r $CRAFT_PART_BUILD/out/* $CRAFT_STAGE/\n",
+        )
+        assert len(_diags(lint(tmp_charm), "CHARMCRAFT-010")) == 1
+
+    def test_override_stage_that_runs_the_default_does_not_exempt(self, tmp_charm: pathlib.Path):
+        """A default stage step still relies on what the build should have installed."""
+        _parts_charm(
+            tmp_charm,
+            "  charm:\n"
+            "    plugin: python\n"
+            "    override-build: |\n"
+            "      pip install --target $CRAFT_PART_INSTALL requests\n"
+            "    override-stage: |\n"
+            "      craftctl default\n"
+            "      rm -rf $CRAFT_STAGE/tests\n",
+        )
+        assert len(_diags(lint(tmp_charm), "CHARMCRAFT-010")) == 1
+
+    def test_snapcraftctl_left_to_its_own_finding(self, tmp_charm: pathlib.Path):
+        _parts_charm(tmp_charm, "  charm:\n    override-build: snapcraftctl build\n")
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-010")
+
+    def test_no_override_build_not_flagged(self, tmp_charm: pathlib.Path):
+        _parts_charm(tmp_charm, "  charm:\n    plugin: charm\n    override-prime: echo hi\n")
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-010")
+
+    def test_parts_in_metadata_yaml_not_checked(self, tmp_charm: pathlib.Path):
+        """charmcraft only reads parts from charmcraft.yaml."""
+        (tmp_charm / "metadata.yaml").write_text(
+            "name: test\nparts:\n  charm:\n    override-build: echo hi\n"
+        )
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-010")
+
+    def test_malformed_parts_not_flagged(self, tmp_charm: pathlib.Path):
+        _parts_charm(tmp_charm, "  - charm\n")
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-010")
+        _parts_charm(tmp_charm, "  charm:\n    override-build: [echo, hi]\n")
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-010")
+
+    def test_noqa_on_the_override_build_line_suppresses(self, tmp_charm: pathlib.Path):
+        _parts_charm(
+            tmp_charm,
+            "  charm:\n    override-build: |  # noqa: CHARMCRAFT-010\n      ./build.sh\n",
+        )
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-010")
+
+
+class TestSnapcraftInOverride:
+    """Tests for CHARMCRAFT-011 — snapcraft spellings in part override scripts."""
+
+    def _lint(self, charm: pathlib.Path, parts: dict) -> list[Diagnostic]:
+        write_charmcraft_yaml(charm, {"name": "test", "parts": parts})
+        return _diags(lint(charm), "CHARMCRAFT-011")
+
+    def test_snapcraftctl_is_flagged(self, tmp_charm: pathlib.Path):
+        diags = self._lint(
+            tmp_charm,
+            {"charm": {"plugin": "charm", "override-build": "snapcraftctl build\n"}},
+        )
+        assert len(diags) == 1
+        assert diags[0].severity == Severity.ERROR
+        assert diags[0].path == "charmcraft.yaml"
+        assert "'snapcraftctl'" in diags[0].message
+        assert "override-build for the 'charm' part" in diags[0].message
+
+    @pytest.mark.parametrize("key", ["override-pull", "override-stage", "override-prime"])
+    def test_snapcraft_variable_is_flagged(self, tmp_charm: pathlib.Path, key: str):
+        diags = self._lint(
+            tmp_charm, {"x": {"plugin": "nil", key: "cp a $SNAPCRAFT_PART_INSTALL/a"}}
+        )
+        assert len(diags) == 1
+        assert "'$SNAPCRAFT_PART_INSTALL'" in diags[0].message
+
+    def test_braced_variable_is_flagged(self, tmp_charm: pathlib.Path):
+        diags = self._lint(
+            tmp_charm,
+            {"x": {"plugin": "nil", "override-stage": "cp a ${SNAPCRAFT_PROJECT_DIR}/a"}},
+        )
+        assert len(diags) == 1
+        assert "'${SNAPCRAFT_PROJECT_DIR}'" in diags[0].message
+
+    def test_one_finding_per_override(self, tmp_charm: pathlib.Path):
+        script = "snapcraftctl pull\ncp a $SNAPCRAFT_PART_INSTALL\n"
+        diags = self._lint(
+            tmp_charm,
+            {"x": {"plugin": "nil", "override-pull": script, "override-prime": script}},
+        )
+        assert len(diags) == 2
+
+    def test_earliest_spelling_is_quoted(self, tmp_charm: pathlib.Path):
+        script = "cp a $SNAPCRAFT_PART_INSTALL/a\nsnapcraftctl pull\n"
+        diags = self._lint(tmp_charm, {"x": {"plugin": "nil", "override-pull": script}})
+        assert len(diags) == 1
+        assert "'$SNAPCRAFT_PART_INSTALL'" in diags[0].message
+
+    def test_craftctl_is_fine(self, tmp_charm: pathlib.Path):
+        diags = self._lint(
+            tmp_charm,
+            {
+                "x": {
+                    "plugin": "nil",
+                    "override-build": "craftctl default\ncp a $CRAFT_PART_INSTALL",
+                }
+            },
+        )
+        assert diags == []
+
+    def test_comment_is_ignored(self, tmp_charm: pathlib.Path):
+        diags = self._lint(
+            tmp_charm,
+            {
+                "x": {
+                    "plugin": "nil",
+                    "override-build": "# was snapcraftctl build\ncraftctl default",
+                }
+            },
+        )
+        assert diags == []
+
+    def test_other_fields_are_not_scanned(self, tmp_charm: pathlib.Path):
+        diags = self._lint(
+            tmp_charm,
+            {
+                "x": {
+                    "plugin": "nil",
+                    "build-environment": [{"PATH": "$SNAPCRAFT_PART_INSTALL/bin"}],
+                }
+            },
+        )
+        assert diags == []
+
+    def test_no_parts(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-011")
+
+    def test_noqa_suppresses(self, tmp_charm: pathlib.Path):
+        _parts_charm(
+            tmp_charm,
+            "  x:\n    plugin: nil\n    override-build: |  # noqa: CHARMCRAFT-011\n"
+            "      snapcraftctl build\n",
+        )
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-011")
+
+
+class TestInvalidStorage:
+    """Tests for CHARMCRAFT-012 — storage definitions Juju will not accept."""
+
+    def _diags(self, tmp_charm: pathlib.Path, storage: dict) -> list[Diagnostic]:
+        write_charmcraft_yaml(tmp_charm, {"name": "test", "storage": storage})
+        return [d for d in list(lint(tmp_charm)) if d.rule_id == "CHARMCRAFT-012"]
+
+    def test_valid_storage(self, tmp_charm: pathlib.Path):
+        storage = {
+            "data": {"type": "filesystem", "location": "/data", "minimum-size": "1G"},
+            "disk": {"type": "block", "multiple": {"range": "1-3"}, "properties": ["transient"]},
+        }
+        assert self._diags(tmp_charm, storage) == []
+
+    def test_file_type_is_an_error(self, tmp_charm: pathlib.Path):
+        diags = self._diags(tmp_charm, {"config": {"type": "file", "location": "/etc/x"}})
+        assert len(diags) == 1
+        assert diags[0].severity == Severity.ERROR
+        assert "'file'" in diags[0].message
+        assert "config" in diags[0].message
+
+    def test_missing_type(self, tmp_charm: pathlib.Path):
+        diags = self._diags(tmp_charm, {"data": {"location": "/data"}})
+        assert len(diags) == 1
+        assert diags[0].severity == Severity.ERROR
+
+    def test_no_storage(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        assert "CHARMCRAFT-012" not in {d.rule_id for d in list(lint(tmp_charm))}
+
+    def test_location_on_block_storage(self, tmp_charm: pathlib.Path):
+        diags = self._diags(tmp_charm, {"disk": {"type": "block", "location": "/dev/x"}})
+        assert len(diags) == 1
+        assert diags[0].severity == Severity.ERROR
+        assert "'location'" in diags[0].message
+
+    @pytest.mark.parametrize("multiple", ["0-3", 3, {"min": 1}])
+    def test_multiple_without_range(self, tmp_charm: pathlib.Path, multiple: object):
+        diags = self._diags(tmp_charm, {"data": {"type": "filesystem", "multiple": multiple}})
+        assert len(diags) == 1
+        assert diags[0].severity == Severity.ERROR
+        assert "'multiple'" in diags[0].message
+
+    def test_multiple_hint_only_suggests_ranges_juju_accepts(self, tmp_charm: pathlib.Path):
+        diags = self._diags(tmp_charm, {"data": {"type": "filesystem", "multiple": 3}})
+        hint = diags[0].fix_hint
+        assert hint is not None
+        forms = ["1-3", *re.findall(r"'([^']+)'", hint.split("(or", 1)[1])]
+        # The grammar of Juju's storage-count parser: m, m-n, m+ or m-.
+        assert all(re.fullmatch(r"[0-9]+(?:[-+]|-[0-9]+)?", form) for form in forms), forms
+
+    @pytest.mark.parametrize("value", [["filesystem"], "filesystem"])
+    def test_storage_that_is_not_a_mapping(self, tmp_charm: pathlib.Path, value: object):
+        diags = self._diags(tmp_charm, {"data": value})
+        assert len(diags) == 1
+        assert diags[0].severity == Severity.ERROR
+        assert "not a mapping" in diags[0].message
+
+    def test_noqa(self, tmp_charm: pathlib.Path):
+        (tmp_charm / "charmcraft.yaml").write_text(
+            "name: test\nstorage:\n  config:\n    type: file  # noqa: CHARMCRAFT-012\n"
+        )
+        assert "CHARMCRAFT-012" not in {d.rule_id for d in list(lint(tmp_charm))}
+
+    def test_shared_true_is_an_error(self, tmp_charm: pathlib.Path):
+        diags = self._diags(tmp_charm, {"data": {"type": "filesystem", "shared": True}})
+        assert len(diags) == 1
+        assert diags[0].severity == Severity.ERROR
+        assert "shared" in diags[0].message
+        assert diags[0].fix_hint == "Remove 'shared'"
+
+    def test_shared_false_is_info(self, tmp_charm: pathlib.Path):
+        diags = self._diags(tmp_charm, {"data": {"type": "filesystem", "shared": False}})
+        assert len(diags) == 1
+        assert diags[0].severity == Severity.INFO
+        assert "does nothing" in diags[0].message
+
+
+class TestUnknownStorageField:
+    """Tests for CHARMCRAFT-014 — unrecognised keys in a storage definition."""
+
+    def _diags(self, tmp_charm: pathlib.Path, storage: dict) -> list[Diagnostic]:
+        write_charmcraft_yaml(tmp_charm, {"name": "test", "storage": storage})
+        return [d for d in list(lint(tmp_charm)) if d.rule_id == "CHARMCRAFT-014"]
+
+    def test_known_keys_are_clean(self, tmp_charm: pathlib.Path):
+        storage = {
+            "data": {"type": "filesystem", "location": "/data", "minimum-size": "1G"},
+            "disk": {"type": "block", "multiple": {"range": "1-3"}, "read-only": True},
+        }
+        assert self._diags(tmp_charm, storage) == []
+
+    def test_shared_is_not_unknown(self, tmp_charm: pathlib.Path):
+        # CHARMCRAFT-012 reports 'shared'; CHARMCRAFT-014 doesn't add a second finding.
+        assert self._diags(tmp_charm, {"data": {"type": "filesystem", "shared": False}}) == []
+
+    def test_directory_key_suggests_location(self, tmp_charm: pathlib.Path):
+        diags = self._diags(tmp_charm, {"data": {"type": "filesystem", "directory": "/d"}})
+        assert len(diags) == 1
+        assert diags[0].severity == Severity.WARNING
+        assert diags[0].fix_hint == "Did you mean 'location'?"
+
+    def test_unknown_key_without_close_match(self, tmp_charm: pathlib.Path):
+        diags = self._diags(tmp_charm, {"data": {"type": "filesystem", "colour": "blue"}})
+        assert len(diags) == 1
+        assert diags[0].severity == Severity.WARNING
+        assert "'colour'" in diags[0].message
+
+    def test_unknown_key_is_not_an_invalid_storage_error(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {"name": "test", "storage": {"data": {"type": "filesystem", "colour": "blue"}}},
+        )
+        assert "CHARMCRAFT-012" not in {d.rule_id for d in list(lint(tmp_charm))}
+
+    def test_not_a_mapping_is_left_to_invalid_storage(self, tmp_charm: pathlib.Path):
+        assert self._diags(tmp_charm, {"data": ["filesystem"]}) == []
+
+    def test_noqa(self, tmp_charm: pathlib.Path):
+        (tmp_charm / "charmcraft.yaml").write_text(
+            "name: test\nstorage:\n  data:\n    type: filesystem\n"
+            "    directory: /d  # noqa: CHARMCRAFT-014\n"
+        )
+        assert "CHARMCRAFT-014" not in {d.rule_id for d in list(lint(tmp_charm))}
+
+
+class TestRedeclaredExtensionRelation:
+    """Tests for CHARMCRAFT-013 — relation re-declared over a framework extension."""
+
+    @staticmethod
+    def _lint(
+        charm_dir: pathlib.Path, body: str, extension: str = "flask-framework"
+    ) -> list[Diagnostic]:
+        (charm_dir / "charmcraft.yaml").write_text(
+            f"name: test\nextensions:\n  - {extension}\n{body}"
+        )
+        return _diags(lint(charm_dir), "CHARMCRAFT-013")
+
+    @pytest.mark.parametrize(
+        ("section", "name"),
+        [
+            ("requires", "ingress"),
+            ("requires", "logging"),
+            ("provides", "metrics-endpoint"),
+            ("provides", "grafana-dashboard"),
+        ],
+    )
+    def test_redeclared_relation_is_an_error(
+        self, tmp_charm: pathlib.Path, section: str, name: str
+    ):
+        [diag] = self._lint(tmp_charm, f"{section}:\n  {name}:\n    optional: true\n")
+        assert diag.severity == Severity.ERROR
+        assert diag.line == 5
+        assert "overlapping keys" in diag.message
+        assert "flask-framework" in diag.message
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            # charmcraft checks the key, not the value, so an identical
+            # restatement fails the pack too.
+            "requires:\n  ingress:\n    interface: ingress\n    limit: 1\n",
+            "provides:\n  grafana-dashboard: {}\n",
+        ],
+    )
+    def test_identical_restatement_is_an_error_too(self, tmp_charm: pathlib.Path, body: str):
+        [diag] = self._lint(tmp_charm, body, extension="django-framework")
+        assert diag.severity == Severity.ERROR
+        assert "django-framework" in diag.message
+
+    def test_no_extension_is_clean(self, tmp_charm: pathlib.Path):
+        (tmp_charm / "charmcraft.yaml").write_text(
+            "name: test\nrequires:\n  ingress:\n    interface: other\n"
+        )
+        assert not _diags(lint(tmp_charm), "CHARMCRAFT-013")
+
+    def test_other_relation_is_clean(self, tmp_charm: pathlib.Path):
+        assert not self._lint(
+            tmp_charm, "requires:\n  database:\n    interface: postgresql_client\n"
+        )
+
+    def test_metadata_yaml_declaration_is_clean(self, tmp_charm: pathlib.Path):
+        """charmcraft only checks charmcraft.yaml for overlap; metadata.yaml packs fine."""
+        (tmp_charm / "metadata.yaml").write_text("requires:\n  ingress:\n    interface: ingress\n")
+        assert not self._lint(tmp_charm, "")
+
+    def test_noqa_suppresses(self, tmp_charm: pathlib.Path):
+        assert not self._lint(
+            tmp_charm, "requires:\n  ingress:  # noqa: CHARMCRAFT-013\n    interface: other\n"
+        )
