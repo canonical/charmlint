@@ -108,7 +108,9 @@ class TestLibraryOwner:
             ({}, None),
         ],
     )
-    def test_from_the_declared_name(self, tmp_charm: pathlib.Path, metadata, owner):
+    def test_from_the_declared_name(
+        self, tmp_charm: pathlib.Path, metadata: dict[str, object], owner: str | None
+    ):
         write_charmcraft_yaml(tmp_charm, metadata)
         assert build_context(tmp_charm).library_owner == owner
 
