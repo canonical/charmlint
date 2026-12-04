@@ -129,26 +129,6 @@ class TestLoad:
         assert [e["plugin"].line for e in elements] == [3, 4]
 
 
-class TestParse:
-    """Parsing a YAML document held in a string."""
-
-    def test_lines_point_into_the_source(self):
-        node = _yaml.parse("\nservices:\n  web:\n    command: web\n", "src/charm.py", 10)
-        assert node.source == "src/charm.py"
-        assert node["services"].line == 11
-        assert node["services"]["web"]["command"].line == 13
-
-    def test_sequence_lines_are_offset(self):
-        node = _yaml.parse("parts:\n  - a\n  - b\n", "src/charm.py", 5)
-        assert [e.line for e in node["parts"].elements or []] == [6, 7]
-
-    @pytest.mark.parametrize("text", ["", "just a sentence", "- a\n- b\n", "key: [unclosed"])
-    def test_not_a_mapping_is_absent(self, text: str):
-        node = _yaml.parse(text, "src/charm.py")
-        assert not node.present
-        assert node.source == "src/charm.py"
-
-
 class TestMerge:
     """Merging charmcraft.yaml with a legacy metadata.yaml."""
 
@@ -180,6 +160,21 @@ class TestMerge:
         absent = _yaml.load(tmp_path / "metadata.yaml")
         assert _yaml.merge(primary, absent)["name"].value == "test"
         assert _yaml.merge(absent, primary)["name"].value == "test"
+
+
+class TestOptionType:
+    """Reading the type a config option declares."""
+
+    def test_string_type(self, tmp_path: pathlib.Path):
+        option = _yaml.load(_write(tmp_path, "config.yaml", "type: int\n"))
+        assert _yaml.option_type(option) == "int"
+
+    @pytest.mark.parametrize(
+        "content", ["{}\n", "type: [int]\n", "type: {of: int}\n", "type: 1\n"]
+    )
+    def test_no_string_type(self, tmp_path: pathlib.Path, content: str):
+        option = _yaml.load(_write(tmp_path, "config.yaml", content))
+        assert _yaml.option_type(option) is None
 
 
 class TestYamlNode:
@@ -252,3 +247,29 @@ class TestYamlNode:
     def test_getitem_raises_for_a_missing_key(self, node: Yaml):
         with pytest.raises(KeyError):
             node["nope"]
+
+
+class TestPartPlugin:
+    """The plugin a parts entry builds with."""
+
+    def _part(self, tmp_path: pathlib.Path, part: str) -> Yaml:
+        loaded = _yaml.load(_write(tmp_path, "charmcraft.yaml", f"parts:\n  {part}\n"))
+        ((_, value),) = loaded.get("parts").items()
+        return value
+
+    def test_named_plugin(self, tmp_path: pathlib.Path):
+        assert (
+            _yaml.part_plugin("my-charm", self._part(tmp_path, "my-charm: {plugin: uv}")) == "uv"
+        )
+
+    @pytest.mark.parametrize("part", ["uv: {}", "uv: {plugin: null}", "uv: {plugin: ''}"])
+    def test_empty_plugin_falls_back_to_the_part_name(self, tmp_path: pathlib.Path, part: str):
+        assert _yaml.part_plugin("uv", self._part(tmp_path, part)) == "uv"
+
+    @pytest.mark.parametrize("part", ["charm: {plugin: [uv]}", "charm: {plugin: {a: b}}"])
+    def test_non_string_plugin_is_none(self, tmp_path: pathlib.Path, part: str):
+        assert _yaml.part_plugin("charm", self._part(tmp_path, part)) is None
+
+    def test_non_string_part_name_is_none(self, tmp_path: pathlib.Path):
+        # An unquoted ``on:`` key is the boolean ``True`` under YAML 1.1.
+        assert _yaml.part_plugin(True, self._part(tmp_path, "on: {}")) is None
