@@ -226,9 +226,11 @@ copy the entrypoint in, as a charm with `k8s_charm.py` and
 Anything the script does not spell out statically is left alone: a
 command built from a shell variable, a path leading outside the
 charm, or a `dispatch` whose last statement does not run a
-`.py` file at all. A `dispatch` that cannot be read is an
-environment problem rather than the charm's, and is passed over
-too.
+`.py` file at all. The word `exec` in a comment, a quoted string
+or a here-document is not a command, and neither is an `exec` that
+only redirects, such as `exec 2>&1`. A `dispatch` that cannot be
+read is an environment problem rather than the charm's, and is
+passed over too.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/dispatch-file/>
 
