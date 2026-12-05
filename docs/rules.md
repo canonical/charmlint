@@ -53,8 +53,6 @@ config file overrides it per rule.
 | [CORRECTNESS-008](#correctness-008-observe-target-mismatch) | `observe-target-mismatch` | Error | framework.observe() names an event or handler that cannot exist |
 | [CORRECTNESS-009](#correctness-009-container-name-mismatch) | `container-name-mismatch` | Error | get_container() names a container not declared in containers: |
 | [DOCUMENTATION-001](#documentation-001-no-readme) | `no-readme` | Warning | No README file found |
-| [FEATURES-002](#features-002-missing-pebble-checks) | `missing-pebble-checks` | Info | Pebble layer defines services but no health checks |
-| [FEATURES-003](#features-003-unhandled-pebble-check-failure) | `unhandled-pebble-check-failure` | Warning | Pebble check is defined but its failure is never handled |
 | [FEATURES-004](#features-004-no-assumes-juju-version) | `no-assumes-juju-version` | Info | No `assumes:` entry declaring a minimum Juju version |
 | [FEATURES-005](#features-005-no-set-workload-version) | `no-set-workload-version` | Info | Charm never calls set_workload_version() |
 | [FEATURES-006](#features-006-hardcoded-workload-version) | `hardcoded-workload-version` | Warning | Workload version is a hardcoded constant, not read from the workload |
@@ -73,6 +71,8 @@ config file overrides it per rule.
 | [METADATA-010](#metadata-010-circular-website-link) | `circular-website-link` | Info | 'website' link points to the charm's own Charmhub page |
 | [PEBBLE-005](#pebble-005-pebble-env-non-string) | `pebble-env-non-string` | Info | Pebble layer environment value is not a string |
 | [PEBBLE-006](#pebble-006-pebble-check-level-alive) | `pebble-check-level-alive` | Info | Pebble check uses level 'alive', which drives the Kubernetes liveness probe |
+| [PEBBLE-007](#pebble-007-missing-pebble-checks) | `missing-pebble-checks` | Info | Pebble layer defines services but no health checks |
+| [PEBBLE-008](#pebble-008-unhandled-pebble-check-failure) | `unhandled-pebble-check-failure` | Warning | Pebble check is defined but its failure is never handled |
 | [PERFORMANCE-001](#performance-001-logging-in-loop) | `logging-in-loop` | Info | Logging inside a loop over relations or units runs juju-log at least once per iteration |
 | [SECURITY-001](#security-001-secret-in-plain-config) | `secret-in-plain-config` | Error | Secret-like config option found — use Juju secrets instead |
 | [STATUS-001](#status-001-blocked-status-in-non-repeating-handler) | `blocked-status-in-non-repeating-handler` | Warning | BlockedStatus set in an install/start/stop/remove handler |
@@ -639,64 +639,6 @@ renders it.
 
 Expected features.
 
-### FEATURES-002 missing-pebble-checks
-
-**Info** — Pebble layer defines services but no health checks
-
-Detect a Pebble layer whose services have no health checks.
-
-Pebble only knows that a service's process is running. A health check
-tells it, and through it Juju and the charm, whether the workload is
-actually serving, so a Kubernetes charm that defines services should
-define a check for them too.
-
-The rule looks at layers the charm writes out in its own source, as a
-dict literal, as `LayerDict(...)` keyword arguments, or as a YAML
-string, and reports once per charm, on the first layer with services.
-It stays quiet wherever the charm might have checks that charmlint
-cannot see:
-
-* No layer with services is written out in the charm's source: the
-  plan comes from the rock, or from a library installed as a
-  dependency.
-* Any layer in the charm's source has a `checks` section, even one
-  whose contents are computed.
-* The charm calls `get_check`, `get_checks`, `start_checks` or
-  `stop_checks` on a container, observes
-  `<container>_pebble_check_failed`, or passes a keyword argument
-  naming Pebble or readiness checks to a helper.
-
-Reference: <https://ubuntu.com/docs/pebble/reference/health-checks/>
-
-### FEATURES-003 unhandled-pebble-check-failure
-
-**Warning** — Pebble check is defined but its failure is never handled
-
-Detect Pebble checks that nothing responds to when they fail.
-
-A check that fails does nothing by itself. Either the charm observes
-`<container>_pebble_check_failed` and reports or repairs the
-problem, or a service names the check under `on-check-failure` so
-that Pebble restarts it. With neither, the unit's status goes on
-saying the workload is fine. A check with a `level` also feeds the
-container's Kubernetes probes, which the charm does not hear about
-either.
-
-The rule looks at checks the charm writes out in its own source and
-reports once per charm, on the first of them. It stays quiet when:
-
-* The charm observes `<container>_pebble_check_failed`, or might do
-  so somewhere charmlint cannot see: an observe call that could not
-  be read statically, or a charm class built on a framework base
-  rather than directly on `ops.CharmBase`.
-* Any service in the charm's source sets `on-check-failure`.
-* The charm calls `get_check`, `get_checks`, `start_checks` or
-  `stop_checks` on a container, or passes a keyword argument naming
-  Pebble or readiness checks to a helper, such as
-  `block_if_pebble_checks_failing`.
-
-Reference: <https://canonical.com/juju/docs/ops/latest/reference/ops/#ops.PebbleCheckFailedEvent>
-
 ### FEATURES-004 no-assumes-juju-version
 
 **Info** — No `assumes:` entry declaring a minimum Juju version
@@ -1079,6 +1021,64 @@ workload whose author really does want Kubernetes to restart the
 container can suppress the rule on that line.
 
 Reference: <https://canonical.com/juju/docs/ops/latest/howto/manage-containers/manage-pebble-health-checks/>
+
+### PEBBLE-007 missing-pebble-checks
+
+**Info** — Pebble layer defines services but no health checks
+
+Detect a Pebble layer whose services have no health checks.
+
+Pebble only knows that a service's process is running. A health check
+tells it, and through it Juju and the charm, whether the workload is
+actually serving, so a Kubernetes charm that defines services should
+define a check for them too.
+
+The rule looks at layers the charm writes out in its own source, as a
+dict literal, as `LayerDict(...)` keyword arguments, or as a YAML
+string, and reports once per charm, on the first layer with services.
+It stays quiet wherever the charm might have checks that charmlint
+cannot see:
+
+* No layer with services is written out in the charm's source: the
+  plan comes from the rock, or from a library installed as a
+  dependency.
+* Any layer in the charm's source has a `checks` section, even one
+  whose contents are computed.
+* The charm calls `get_check`, `get_checks`, `start_checks` or
+  `stop_checks` on a container, observes
+  `<container>_pebble_check_failed`, or passes a keyword argument
+  naming Pebble or readiness checks to a helper.
+
+Reference: <https://ubuntu.com/docs/pebble/reference/health-checks/>
+
+### PEBBLE-008 unhandled-pebble-check-failure
+
+**Warning** — Pebble check is defined but its failure is never handled
+
+Detect Pebble checks that nothing responds to when they fail.
+
+A check that fails does nothing by itself. Either the charm observes
+`<container>_pebble_check_failed` and reports or repairs the
+problem, or a service names the check under `on-check-failure` so
+that Pebble restarts it. With neither, the unit's status goes on
+saying the workload is fine. A check with a `level` also feeds the
+container's Kubernetes probes, which the charm does not hear about
+either.
+
+The rule looks at checks the charm writes out in its own source and
+reports once per charm, on the first of them. It stays quiet when:
+
+* The charm observes `<container>_pebble_check_failed`, or might do
+  so somewhere charmlint cannot see: an observe call that could not
+  be read statically, or a charm class built on a framework base
+  rather than directly on `ops.CharmBase`.
+* Any service in the charm's source sets `on-check-failure`.
+* The charm calls `get_check`, `get_checks`, `start_checks` or
+  `stop_checks` on a container, or passes a keyword argument naming
+  Pebble or readiness checks to a helper, such as
+  `block_if_pebble_checks_failing`.
+
+Reference: <https://canonical.com/juju/docs/ops/latest/reference/ops/#ops.PebbleCheckFailedEvent>
 
 ## PERFORMANCE
 
