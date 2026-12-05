@@ -54,9 +54,10 @@ class _OpsDependency:
     #: (``"project.dependencies"``) or the file name for a flat
     #: requirements file. Names a place a charm author can go and look.
     section: str
-    #: 1-based line, or ``None`` for a ``pyproject.toml`` match —
-    #: ``tomllib`` discards positions, so a finding there anchors to
-    #: the file.
+    #: 1-based line, or ``None`` when it can't be found. ``tomllib``
+    #: discards positions, so for ``pyproject.toml`` the line is found
+    #: by looking for the entry in the text (see :func:`_toml_line`),
+    #: and a layout that lookup doesn't follow anchors to the file.
     line: int | None
 
     @property
@@ -87,10 +88,10 @@ class _OpsDependency:
 
         Empty for a flat requirements file, where the section *is* the
         file the diagnostic already points at, and naming it again
-        would only pad the message. For ``pyproject.toml``, where
-        there is no line to anchor to and a charm can declare ``ops``
-        in any of half a dozen places, it is the only thing telling
-        the author which one to go and edit.
+        would only pad the message. For ``pyproject.toml``, where a
+        charm can declare ``ops`` in any of half a dozen places and
+        the line can't always be found, it tells the author which one
+        to go and edit.
         """
         if self.section == self.source:
             return ""
@@ -116,7 +117,9 @@ def _parse_pep508(
     )
 
 
-def _parse_poetry(value: Any, source: str, section: str) -> _OpsDependency:
+def _parse_poetry(
+    value: Any, source: str, section: str, line: int | None = None
+) -> _OpsDependency:
     """Parse a Poetry dependency value (bare string, or table with ``version``)."""
     if isinstance(value, dict):
         specifier = str(value.get("version", ""))
@@ -130,7 +133,7 @@ def _parse_poetry(value: Any, source: str, section: str) -> _OpsDependency:
         extras=extras,
         source=source,
         section=section,
-        line=None,
+        line=line,
     )
 
 
@@ -142,23 +145,84 @@ def _split_extras(extras: str | None) -> tuple[str, ...]:
     return tuple(part for part in stripped if part)
 
 
-def _find_ops_in_pyproject(data: dict[str, Any]) -> _OpsDependency | None:
+def _find_ops_in_pyproject(data: dict[str, Any], text: str = "") -> _OpsDependency | None:
     """Look for an ``ops`` dependency across the common pyproject.toml layouts.
 
     *data* is the charm's parsed ``pyproject.toml``, read once by the
-    linter core. ``None`` means no ``ops`` dependency appears in any
-    known location.
+    linter core, and *text* the same file unparsed, which is only used
+    to find the line (:func:`_toml_line`). ``None`` means no ``ops``
+    dependency appears in any known location.
     """
     source = "pyproject.toml"
     for declaration in _dependencies.pyproject_declarations(data):
         if declaration.name != "ops":
             continue
+        line = _declaration_line(text, declaration)
         if declaration.requirement is not None:
-            dep = _parse_pep508(declaration.requirement, source, declaration.section)
+            dep = _parse_pep508(declaration.requirement, source, declaration.section, line)
         else:
-            dep = _parse_poetry(declaration.poetry_value, source, declaration.section)
+            dep = _parse_poetry(declaration.poetry_value, source, declaration.section, line)
         if dep is not None and not dep.is_test_only:
             return dep
+    return None
+
+
+#: The tables a PEP 621 or PEP 735 requirements list is a key of, longest
+#: first so that ``project.optional-dependencies.x`` isn't read as a key
+#: of ``[project]``.
+_PEP508_TABLES = ("project.optional-dependencies", "dependency-groups", "project")
+
+
+def _declaration_line(text: str, declaration: _dependencies.Declaration) -> int | None:
+    """Return the 1-based line *declaration* is on in the ``pyproject.toml`` *text*.
+
+    ``None`` when the line can't be found (see :func:`_toml_line`).
+    """
+    if declaration.requirement is None:
+        # A Poetry entry: the section is the table and the name is the key.
+        # The name is normalised, so a key spelled ``Ops`` is matched by
+        # ignoring case.
+        return _toml_line(text, declaration.section, declaration.name)
+    for table in _PEP508_TABLES:
+        if declaration.section.startswith(f"{table}."):
+            key = declaration.section[len(table) + 1 :]
+            return _toml_line(text, table, key, declaration.requirement)
+    return None
+
+
+_TOML_HEADER_RE = re.compile(r"^\[\[?(?P<name>[^\[\]]+)\]\]?\s*(?:#.*)?$")
+
+
+def _toml_line(text: str, table: str, key: str, entry: str | None = None) -> int | None:
+    """Return the 1-based line declaring *entry* under *key* in ``[table]``.
+
+    ``tomllib`` keeps no positions, but a dependency is almost always
+    written the plain way: a ``[table]`` header, a ``key =`` line, and
+    the requirement as a quoted string in the array that follows. That
+    is enough to find the line without a positions-preserving parser.
+    With no *entry*, the ``key =`` line itself is the answer (Poetry's
+    ``ops = "^2"``). Anything written another way, such as a dotted key
+    or an inline table, returns ``None`` and the finding anchors to the
+    file instead.
+    """
+    quoted = (f'"{entry}"', f"'{entry}'") if entry is not None else ()
+    key_re = re.compile(rf"""^\s*["']?{re.escape(key)}["']?\s*=""", re.IGNORECASE)
+    in_table = after_key = False
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        header = _TOML_HEADER_RE.match(line.strip())
+        if header is not None:
+            name = header.group("name").replace(" ", "").replace('"', "").replace("'", "")
+            in_table = name == table
+            after_key = False
+            continue
+        if not in_table:
+            continue
+        if not after_key and key_re.match(line):
+            if entry is None:
+                return lineno
+            after_key = True
+        if after_key and any(q in line for q in quoted):
+            return lineno
     return None
 
 
@@ -284,7 +348,12 @@ def _find_ops_dep(context: models.CharmContext) -> _OpsDependency | None:
     :func:`_requirements_files`.
     """
     if context.pyproject is not None:
-        dep = _find_ops_in_pyproject(context.pyproject)
+        try:
+            # TOML is always UTF-8, whatever the locale's encoding is.
+            text = (context.charm_dir / "pyproject.toml").read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        dep = _find_ops_in_pyproject(context.pyproject, text)
         if dep is not None:
             return dep
 
