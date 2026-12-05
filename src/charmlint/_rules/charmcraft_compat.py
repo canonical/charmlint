@@ -1243,15 +1243,11 @@ _KNOWN_CHARMCRAFT_FIELDS: frozenset[str] = frozenset({
     "charm-user",
     # Links block (Charmhub) — nested form, e.g. links.documentation.
     "links",
-    # Legacy top-level contact (now links.contact).
-    "contact",
     # Subordinate / assumes.
     "subordinate",
     "assumes",
     "terms",
     # Legacy (deprecated but still accepted).
-    "series",
-    "min-juju-version",
     "charmhub",
     # Analysis / linting config inside the file.
     "analysis",
@@ -1296,6 +1292,11 @@ _METADATA_ONLY_FIELDS: frozenset[str] = frozenset({
     # Legacy (deprecated but still accepted).
     "format",
     "version",
+    # Legacy keys charmcraft still accepts here, but rejects in
+    # charmcraft.yaml (contact is now links.contact there).
+    "series",
+    "min-juju-version",
+    "contact",
 })
 
 # Top-level keys valid in metadata.yaml (the separate legacy metadata file).

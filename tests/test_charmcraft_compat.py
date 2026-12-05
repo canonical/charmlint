@@ -511,19 +511,18 @@ class TestUnknownTopLevelField:
         assert len(diags) == 1
         assert diags[0].fix_hint is None
 
-    def test_legacy_fields_accepted(self, tmp_charm: pathlib.Path):
-        """Legacy fields like 'series' and 'min-juju-version' are not unknown fields."""
-        write_charmcraft_yaml(
-            tmp_charm,
-            {
-                "name": "test",
-                "series": ["focal"],
-                "min-juju-version": "2.9",
-            },
-        )
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [("series", ["focal"]), ("min-juju-version", "2.9"), ("contact", "me@example.com")],
+    )
+    def test_legacy_fields_belong_in_metadata_yaml(
+        self, tmp_charm: pathlib.Path, key: str, value: object
+    ):
+        """Charmcraft 4.5.1 accepts these in metadata.yaml but rejects them here."""
+        write_charmcraft_yaml(tmp_charm, {"name": "test", key: value})
         report = lint(tmp_charm)
-        # CHARMCRAFT-001 fires for deprecated series, but CHARMCRAFT-004 must not.
-        assert "CHARMCRAFT-004" not in {d.rule_id for d in list(report)}
+        [diag] = [d for d in list(report) if d.rule_id == "CHARMCRAFT-004"]
+        assert diag.message == f"Field '{key}' is valid in metadata.yaml but not charmcraft.yaml"
 
     def test_path_is_charmcraft_yaml(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test", "sumary": "oops"})
@@ -706,12 +705,10 @@ class TestUnknownTopLevelField:
             "Field 'platforms' is valid in charmcraft.yaml but not metadata.yaml"
         )
 
-    def test_series_and_min_juju_version_stay_valid_in_metadata_yaml(
-        self, tmp_charm: pathlib.Path
-    ):
+    def test_legacy_fields_stay_valid_in_metadata_yaml(self, tmp_charm: pathlib.Path):
         """The keys next to bases/platforms in the tables do belong in metadata.yaml."""
         (tmp_charm / "metadata.yaml").write_text(
-            "name: test\nseries:\n  - focal\nmin-juju-version: '2.9'\n"
+            "name: test\nseries:\n  - focal\nmin-juju-version: '2.9'\ncontact: me@example.com\n"
         )
         report = lint(tmp_charm)
         assert "CHARMCRAFT-004" not in {d.rule_id for d in list(report)}
