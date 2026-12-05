@@ -1186,6 +1186,21 @@ class TestCharmUser:
         assert "does not set 'charm-user'" in diags[0].message
         assert diags[0].path == "charmcraft.yaml"
 
+    def test_split_k8s_charm_without_charm_user_is_told_about_metadata_yaml(
+        self, tmp_charm: pathlib.Path
+    ):
+        # charmcraft packs a split charm's metadata.yaml as it is, so that is
+        # where the key has to go.
+        write_charmcraft_yaml(tmp_charm, {"type": "charm", "base": "ubuntu@24.04"})
+        (tmp_charm / "metadata.yaml").write_text(
+            "name: test\ncontainers:\n  workload:\n    resource: workload-image\n"
+        )
+        diags = _diags(lint(tmp_charm), "CHARMCRAFT-008")
+        assert len(diags) == 1
+        assert diags[0].path == "metadata.yaml"
+        assert diags[0].fix_hint is not None
+        assert "to metadata.yaml" in diags[0].fix_hint
+
     def test_machine_charm_without_charm_user_is_skipped(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test", "base": "ubuntu@24.04"})
         assert not _diags(lint(tmp_charm), "CHARMCRAFT-008")

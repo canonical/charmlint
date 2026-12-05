@@ -583,6 +583,9 @@ class CharmUser(Rule):
     key has no effect on a machine charm. An invalid *value* is reported
     wherever it appears: it is a malformed key rather than a question of
     privilege.
+
+    A charm that has a metadata.yaml is told to set the key there, even
+    alongside a charmcraft.yaml: charmcraft packs that file as it is.
     """
 
     category = "CHARMCRAFT"
@@ -611,12 +614,15 @@ class CharmUser(Rule):
         if not _is_kubernetes_charm(context):
             return []
         if not node.present:
+            # A charm with a metadata.yaml has to set the key there:
+            # charmcraft packs that file as it is.
+            metadata_file = _yaml.metadata_file(context)
             return [
                 self.diagnostic(
                     "Kubernetes charm does not set 'charm-user', so Juju runs its hooks as root",
-                    path=context.metadata.source,
+                    path=metadata_file,
                     fix_hint=(
-                        "Add `charm-user: non-root` (or `sudoer`) to charmcraft.yaml — "
+                        f"Add `charm-user: non-root` (or `sudoer`) to {metadata_file} — "
                         f"{_NON_ROOT_SKILL}"
                     ),
                 )
