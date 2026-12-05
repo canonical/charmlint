@@ -12,7 +12,8 @@ to decide what to do about one. :class:`models.Module` and
 :class:`models.Scope` live in ``_models`` alongside the other data models.
 
 Sections, in call order: parsing, then name resolution, then the matcher
-families built on it — imports, calls, observers, statements, literals.
+families built on it — imports, calls, observers, charm classes,
+statements, literals.
 
 A matcher belongs here once a second rule wants it; until then it stays
 with the rule that needs it.
@@ -229,6 +230,15 @@ def keyword(call: ast.Call, name: str) -> ast.expr | None:
     return None
 
 
+def called_name(func: ast.expr) -> str | None:
+    """The bare name a call expression invokes, ignoring any receiver."""
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    if isinstance(func, ast.Name):
+        return func.id
+    return None
+
+
 # --- Observers -------------------------------------------------------------
 
 # ``framework.observe`` is reached as ``self.framework.observe`` and as a bare
@@ -346,6 +356,170 @@ def _handler_name(expr: ast.expr) -> str | None:
     ):
         return expr.attr
     return None
+
+
+def has_opaque_observe(module: models.Module) -> bool:
+    """Whether *module* registers observers through something unreadable.
+
+    ``observe_events(self, all_events, self._reconcile)``, a helper that
+    loops over a list of events, registers ``config-changed`` without
+    ever naming it. Any observe-shaped call that :func:`observers`
+    could not decode is treated as possibly being one of those.
+    """
+    decoded = {id(observer.call) for observer in observers(module)}
+    for call in module.walk(ast.Call):
+        name = called_name(call.func)
+        if name is not None and name.startswith("observe") and id(call) not in decoded:
+            return True
+    return False
+
+
+# --- Charm classes -------------------------------------------------------
+
+
+@dataclasses.dataclass
+class CharmClasses:
+    """What one module's class definitions say about the charm."""
+
+    # Classes deriving straight from ``ops.CharmBase``: the ones whose
+    # observers are all in the charm's own source.
+    plain: int = 0
+    # A charm class built on a framework base, or on a mixin alongside
+    # ``ops.CharmBase``: it inherits observers charmlint cannot see.
+    framework: bool = False
+    # A charm class that reconciles unconditionally in ``__init__``, or
+    # hands a callback to a collaborator that will observe for it.
+    holistic: bool = False
+    # A charm class whose ``__init__`` hands ``self`` to a collaborator,
+    # which may observe the charm's events itself.
+    delegating: bool = False
+    # The line of the first plain charm class, if there is one.
+    first_line: int | None = None
+    # The names of the plain charm classes, and of everything handed to
+    # ``ops.main()``.
+    plain_names: set[str] = dataclasses.field(default_factory=set)
+    entry_points: set[str] = dataclasses.field(default_factory=set)
+
+
+def charm_classes(module: models.Module) -> CharmClasses:
+    """Classify the charm classes *module* defines.
+
+    Bases are resolved rather than pattern-matched, because a base named
+    like ``ops.CharmBase`` may still observe on the charm's behalf
+    (``single_kernel_kafka``'s ``ConnectCharmBase``, for one).
+    """
+    imports = Imports.of(module)
+    entry_points = _main_arguments(module, imports)
+    result = CharmClasses(entry_points=entry_points)
+    for node in module.walk(ast.ClassDef):
+        bases = {name for name in (imports.resolve(base) for base in node.bases) if name}
+        ops_bases = bases & CHARM_BASES
+        if ops_bases and not bases - ops_bases:
+            result.plain += 1
+            result.plain_names.add(node.name)
+            if result.first_line is None:
+                result.first_line = node.lineno
+            result.holistic = (
+                result.holistic or _reconciles_in_init(node) or _delegates_to_collaborator(node)
+            )
+            result.delegating = result.delegating or _passes_self(node)
+        elif ops_bases or node.name in entry_points:
+            # Either a mixin alongside ``ops.CharmBase``, or a charm class
+            # whose base is something charmlint cannot see into.
+            result.framework = True
+    return result
+
+
+def _main_arguments(module: models.Module, imports: Imports) -> set[str]:
+    """Return the names handed to ``ops.main(...)`` in *module*."""
+    names: set[str] = set()
+    for call in module.walk(ast.Call):
+        if call_target(call, imports) not in OPS_MAIN_TARGETS or not call.args:
+            continue
+        name = dotted_name(call.args[0])
+        if name is not None:
+            names.add(name)
+    return names
+
+
+def _reconciles_in_init(node: ast.ClassDef) -> bool:
+    """Whether *node*'s ``__init__`` does work rather than only wiring up.
+
+    A statement-level ``self._reconcile()`` in ``__init__`` runs on every
+    event the charm is dispatched for, ``config-changed`` included, so the
+    charm handles configuration changes without observing anything.
+
+    Only a bare call *statement* counts. Calls that build the charm's
+    collaborators are expressions inside an assignment, and reading a
+    property is not a call at all.
+    """
+    for function in node.body:
+        if not isinstance(function, ast.FunctionDef) or function.name != "__init__":
+            continue
+        for statement in function.body:
+            if not isinstance(statement, ast.Expr) or not isinstance(statement.value, ast.Call):
+                continue
+            if _is_self_attribute(statement.value.func):
+                return True
+    return False
+
+
+def _is_self_attribute(node: ast.expr) -> bool:
+    """Whether *node* is ``self.<name>``, a method or property of the charm."""
+    return (
+        isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "self"
+    )
+
+
+def _delegates_to_collaborator(node: ast.ClassDef) -> bool:
+    """Whether *node*'s ``__init__`` hands one of its own methods to a helper.
+
+    ``Reconciler(self, self.reconcile)``, the ``ops.manifests`` pattern
+    the charmed-kubernetes charms are built on, passes the charm and a
+    callback to an object that then observes the charm's events itself.
+    Plenty of charm libraries take a bare ``self`` too, so only a call
+    passing both the charm and a ``self.<name>`` reference counts.
+    """
+    for function in node.body:
+        if not isinstance(function, ast.FunctionDef) or function.name != "__init__":
+            continue
+        for call in ast.walk(function):
+            if not isinstance(call, ast.Call):
+                continue
+            arguments = [*call.args, *(kw.value for kw in call.keywords)]
+            passes_self = any(isinstance(a, ast.Name) and a.id == "self" for a in arguments)
+            if passes_self and any(_is_self_attribute(a) for a in arguments):
+                return True
+    return False
+
+
+def _passes_self(node: ast.ClassDef) -> bool:
+    """Whether *node*'s ``__init__`` passes ``self`` to anything but ``super()``.
+
+    ``TracingEndpointRequirer(self)`` and friends observe the charm's
+    events from inside the library, so the charm's own source can look
+    observer-free and still be wired up.
+    """
+    for function in node.body:
+        if not isinstance(function, ast.FunctionDef) or function.name != "__init__":
+            continue
+        for call in ast.walk(function):
+            if not isinstance(call, ast.Call):
+                continue
+            # Neither ``super().__init__(...)`` nor the ``super(C, self)``
+            # inside the two-argument form hands the charm to anyone.
+            if called_name(call.func) == "super" or (
+                isinstance(call.func, ast.Attribute)
+                and isinstance(call.func.value, ast.Call)
+                and called_name(call.func.value.func) == "super"
+            ):
+                continue
+            arguments = [*call.args, *(kw.value for kw in call.keywords)]
+            if any(isinstance(a, ast.Name) and a.id == "self" for a in arguments):
+                return True
+    return False
 
 
 # --- Statements ------------------------------------------------------------
