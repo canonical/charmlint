@@ -121,6 +121,15 @@ class _VersionAction(argparse.Action):
         parser.exit()
 
 
+def _tokens(value: str) -> list[str]:
+    """Split a comma-separated ``--select``/``--ignore`` value.
+
+    Empty tokens, from a trailing or doubled comma, name nothing and are
+    dropped rather than reported as an unknown rule.
+    """
+    return [token for token in (part.strip() for part in value.split(",")) if token]
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="charmlint",
@@ -228,8 +237,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.verbose and config.source_path is not None:
         print(f"Loaded config from {config.source_path}", file=sys.stderr)
 
-    cli_select = [s.strip() for s in args.select.split(",")] if args.select else []
-    cli_ignore = [s.strip() for s in args.ignore.split(",")] if args.ignore else []
+    cli_select = _tokens(args.select or "")
+    cli_ignore = _tokens(args.ignore or "")
+    # An empty select means no restriction, so a --select that names
+    # nothing would otherwise quietly run every rule.
+    if args.select is not None and not cli_select:
+        print(f"error: --select names no rules: {args.select!r}", file=sys.stderr)
+        return 2
     if cli_select:
         _config.apply_cli_select(config, cli_select)
     # Added after apply_cli_select, so --select doesn't drop it.
