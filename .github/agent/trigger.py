@@ -69,7 +69,8 @@ BOT = (os.environ.get("AGENT_BOT") or "prints-charming-bot").lower()
 MAX_OPEN = int(os.environ.get("AGENT_MAX_OPEN_PRS") or 2)
 
 
-class Skip(Exception):
+# A skipped run is an ordinary outcome rather than an error, like unittest.SkipTest.
+class Skip(Exception):  # ruff: ignore[error-suffix-on-exception-name]
     """Nothing to run; the message says why."""
 
     def __init__(self, reason: str, notice: dict | None = None) -> None:

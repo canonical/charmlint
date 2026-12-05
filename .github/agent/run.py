@@ -239,11 +239,11 @@ REVIEW_FOCUSES = {
 }
 
 
-class BudgetExceeded(Exception):
+class BudgetExceededError(Exception):
     pass
 
 
-class OutOfTime(BudgetExceeded):
+class OutOfTimeError(BudgetExceededError):
     """The run's deadline passed, or the unit it runs in is being stopped."""
 
 
@@ -261,12 +261,12 @@ def out_of_credit(errors: list[str]) -> str:
     return ""
 
 
-class OutOfCredit(BudgetExceeded):
+class OutOfCreditError(BudgetExceededError):
     """The models' calls were refused for money: the key's limit, or the proxy's."""
 
 
 def stopped(signum: int, _frame: object) -> None:
-    raise OutOfTime(f"stopped by signal {signum}")
+    raise OutOfTimeError(f"stopped by signal {signum}")
 
 
 class Pipeline:
@@ -349,11 +349,11 @@ class Pipeline:
         """Run one pi turn in REPO; return the final assistant text."""
         spent = max(self.cost, proxy_spent())
         if spent >= self.config.budget_usd:
-            raise BudgetExceeded(f"spent ${spent:.2f} before {stage}")
+            raise BudgetExceededError(f"spent ${spent:.2f} before {stage}")
         if self.config.deadline_minutes:
             left = self.config.deadline_minutes * 60 - (time.monotonic() - self.started)
             if left < 60:
-                raise OutOfTime(f"out of time before {stage}")
+                raise OutOfTimeError(f"out of time before {stage}")
             timeout = min(timeout, int(left))
         stage_dir = self.work / stage
         stage_dir.mkdir(parents=True, exist_ok=True)
@@ -445,7 +445,7 @@ class Pipeline:
         if reason := out_of_credit(errors):
             # Every later stage would fail the same way, and carrying on would
             # publish their silence as an empty review.
-            raise OutOfCredit(f"{reason}, during {stage}")
+            raise OutOfCreditError(f"{reason}, during {stage}")
         return text
 
     def prompt(self, name: str, **values: object) -> str:
@@ -459,15 +459,15 @@ class Pipeline:
         signal.signal(signal.SIGTERM, stopped)
         try:
             return self._run()
-        except OutOfTime as e:
+        except OutOfTimeError as e:
             log(f"out of time: {e}")
             self.write_meta(outcome="out-of-time")
             return 1
-        except OutOfCredit as e:
+        except OutOfCreditError as e:
             log(f"out of credit: {e}")
             self.write_meta(outcome="out-of-credit")
             return 1
-        except BudgetExceeded as e:
+        except BudgetExceededError as e:
             log(f"budget exceeded: {e}")
             self.write_meta(outcome="budget-exceeded")
             return 1
@@ -635,7 +635,7 @@ class Pipeline:
                 # The review's fixes changed the rule, so what it misses may have too.
                 self.misses = self.recall(plan_md, classified)
             stop = ""
-        except BudgetExceeded as e:
+        except BudgetExceededError as e:
             log(f"stopped {stop.replace('-', ' ')}: {e}; publishing the last change that passed")
             classified = self.roll_back(good)
             self.stopped = f"The run stopped {STOPPED[stop]} ({e})."
@@ -711,7 +711,7 @@ class Pipeline:
         # fallback, so running out of budget or time here doesn't discard it.
         try:
             if self.stopped:
-                raise BudgetExceeded("the run has already stopped")
+                raise BudgetExceededError("the run has already stopped")
             self.pi(
                 "07-pr",
                 self.config.pr_model,
@@ -729,7 +729,7 @@ class Pipeline:
                 ),
                 tools="read,write,grep,ls",
             )
-        except BudgetExceeded as e:
+        except BudgetExceededError as e:
             log(f"no PR stage: {e}")
         if not pr_md.exists():
             log("PR stage wrote no pr.md; using the counts alone")
