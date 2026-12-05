@@ -66,6 +66,42 @@ class LoggingInLoop(Rule):
     )
     default_severity = models.Severity.INFO
     reference_url = "https://canonical.com/juju/docs/juju-cli/latest/reference/hook-command/list-of-hook-commands/juju-log/"
+    example = {
+        "charmcraft.yaml": """
+            name: web-frontend
+        """,
+        "src/charm.py": """
+            import logging
+
+            import ops
+
+            logger = logging.getLogger(__name__)
+
+
+            class WebFrontendCharm(ops.CharmBase):
+                def _publish_url(self, url: str) -> None:
+                    for relation in self.model.relations["backend"]:
+                        logger.info("Publishing URL to backend relation %d", relation.id)
+                        relation.data[self.app]["url"] = url
+        """,
+    }
+    fix = {
+        "src/charm.py": """
+            import logging
+
+            import ops
+
+            logger = logging.getLogger(__name__)
+
+
+            class WebFrontendCharm(ops.CharmBase):
+                def _publish_url(self, url: str) -> None:
+                    relations = self.model.relations["backend"]
+                    for relation in relations:
+                        relation.data[self.app]["url"] = url
+                    logger.info("Published URL to %d backend relations", len(relations))
+        """,
+    }
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         diagnostics: list[models.Diagnostic] = []
