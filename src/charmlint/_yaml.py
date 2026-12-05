@@ -12,6 +12,7 @@ import pathlib
 from typing import Any
 
 import yaml
+import yaml.reader
 
 from . import _models as models
 
@@ -51,13 +52,22 @@ def load(path: pathlib.Path) -> models.Yaml:
     if not path.exists():
         return models.Yaml.absent(source)
     try:
-        with path.open() as f:
+        # Bytes rather than text: PyYAML works out the encoding itself (UTF-8
+        # or UTF-16, by any byte order mark), and raises a YAMLError for bytes
+        # that aren't valid in it.
+        with path.open("rb") as f:
             loader = _SafeLoader(f)
             try:
                 node = loader.get_single_node()
                 root = None if node is None else _build(node, loader, source, line=None)
             finally:
                 loader.dispose()
+    except yaml.reader.ReaderError as exc:
+        # Bytes that aren't valid UTF-8, or a character YAML doesn't allow.
+        # libyaml's own message names the character as ``#x-001``.
+        raise FileLoadError(
+            path, f"could not read: {exc.reason} at position {exc.position}"
+        ) from exc
     except yaml.YAMLError as exc:
         raise FileLoadError(path, str(exc)) from exc
     except OSError as exc:

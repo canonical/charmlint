@@ -174,7 +174,8 @@ def _find_ops_in_requirements(
     actually declared rather than at one it does not have.
     """
     try:
-        text = requirements.read_text()
+        # A stray byte (in a comment, say) shouldn't hide every requirement.
+        text = requirements.read_text(errors="replace")
     except OSError:
         return None
     for lineno, requirement in _dependencies.requirement_lines(text):

@@ -320,6 +320,13 @@ class TestOpsPinningRules:
         assert len(hits) == 1
         assert hits[0].line == 4
 
+    def test_requirements_that_are_not_utf8_are_still_read(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "requirements.txt").write_bytes(b"# caf\xe9\nops==3.7.1\n")
+        report = lint(tmp_charm)
+        hits = [d for d in report if d.rule_id == "SUPPLYCHAIN-006"]
+        assert [d.line for d in hits] == [2]
+
     def test_supplychain006_exact_pin_in_pyproject_flagged(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x"})
         (tmp_charm / "pyproject.toml").write_text('[project]\ndependencies = ["ops==3.7.1"]\n')
