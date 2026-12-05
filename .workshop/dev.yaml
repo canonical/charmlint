@@ -14,7 +14,7 @@ sdks:
 # The checks CONTRIBUTING.md asks for, through the Makefile targets.
 actions:
   format: make format
-  lint: make lint TY_ARGS="$*"
+  lint: make lint
   # A run with arguments is usually a filtered one, which can't reach the
   # coverage floor, so it doesn't enforce it.
   test: make test PYTEST_ARGS="${*:+$* --cov-fail-under=0}"

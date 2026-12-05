@@ -38,7 +38,7 @@ workshop launch dev
 workshop run dev lint
 ```
 
-The `format`, `lint`, `test`, `docs`, and `docs-check` actions run the `make` targets with the same names. `test` passes any extra arguments to `pytest` through the Makefile's `PYTEST_ARGS`, so `workshop run dev test -k test_cli` runs only the tests that match. A workshop run with extra arguments doesn't enforce the coverage floor, because a filtered run can't reach it. `lint` passes extra arguments to `ty` only, through `TY_ARGS`, and the other checks cover everything either way. An argument that contains whitespace won't survive, because the `make` recipes expand both variables unquoted. The workshop keeps its virtual environment outside the project directory, so it doesn't share or overwrite the `.venv` on your host.
+The `format`, `lint`, `test`, `docs`, and `docs-check` actions run the `make` targets with the same names. `test` passes any extra arguments to `pytest` through the Makefile's `PYTEST_ARGS`, so `workshop run dev test -k test_cli` runs only the tests that match. A workshop run with extra arguments doesn't enforce the coverage floor, because a filtered run can't reach it. An argument that contains whitespace won't survive, because the `make` recipe expands `PYTEST_ARGS` unquoted. The workshop keeps its virtual environment outside the project directory, so it doesn't share or overwrite the `.venv` on your host.
 
 The `pi` action runs Pi in the workshop. Pi's settings and credentials are kept in a mount at `/home/workshop/.pi`, so they survive `workshop refresh`.
 
