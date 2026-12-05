@@ -164,6 +164,19 @@ class TestCLI:
         bad_config.write_text("this is not toml = = =\n")
         assert main([str(tmp_charm), "--strict", "--config", str(bad_config)]) == 2
 
+    def test_misshapen_config_is_reported_on_stderr(
+        self, tmp_path: pathlib.Path, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        make_full_charm(tmp_charm)
+        bad_config = tmp_path / "bad.toml"
+        bad_config.write_text('select = "SECURITY"\n')
+        assert main([str(tmp_charm), "--config", str(bad_config)]) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == (
+            f"error: {bad_config}: select must be a list of strings, not 'SECURITY'\n"
+        )
+
     def test_version(self, capsys: pytest.CaptureFixture[str]):
         with pytest.raises(SystemExit) as exc_info:
             main(["--version"])
