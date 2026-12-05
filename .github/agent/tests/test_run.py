@@ -144,7 +144,7 @@ def test_source_that_does_not_parse_is_reported() -> None:
         ("src/charmlint/_rules/__pycache__/pebble.cpython-312.pyc", False),
         ("src/charmlint/_rules/__pycache__/pebble.py", False),
         ("src/charmlint/_rules/pebble.abi3.so", False),
-        ("docs/rules.md", True),
+        ("docs/reference/rules.md", True),
         ("docs/corpus.md", False),
         ("RULES_TRACKER.md", False),
         (".github/agent/publish.py", False),
@@ -437,9 +437,9 @@ def git_out(repo: pathlib.Path, *args: str) -> str:
 
 def stopping(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, stop_at: str) -> Stopping:
     repo, work = tmp_path / "repo", tmp_path / "work"
-    (repo / "docs").mkdir(parents=True)
+    (repo / "docs" / "reference").mkdir(parents=True)
     work.mkdir()
-    (repo / "docs" / "rules.md").write_text("# Rules\n")
+    (repo / "docs" / "reference" / "rules.md").write_text("# Rules\n")
     git_out(repo, "init", "-q")
     git_out(repo, "config", "user.name", "t")
     git_out(repo, "config", "user.email", "t@t")
