@@ -43,5 +43,8 @@ def load(path: pathlib.Path) -> dict[str, Any] | None:
             return tomllib.load(f)
     except tomllib.TOMLDecodeError as exc:
         raise FileLoadError(path, f"could not parse: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        # TOML is always UTF-8, and tomllib doesn't wrap the decode error.
+        raise FileLoadError(path, f"could not read: not UTF-8 (byte {exc.start})") from exc
     except OSError as exc:
         raise FileLoadError(path, f"could not read: {exc}") from exc
