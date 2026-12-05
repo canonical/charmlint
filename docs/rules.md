@@ -79,7 +79,7 @@ config file overrides it per rule.
 | [STRUCTURE-003](#structure-003-no-type-annotations) | `no-type-annotations` | Info | No type annotations found in charm source |
 | [SUPPLYCHAIN-001](#supplychain-001-oci-image-missing-upstream-source) | `oci-image-missing-upstream-source` | Info | oci-image resource declared without an 'upstream-source' |
 | [SUPPLYCHAIN-005](#supplychain-005-ops-dependency-unpinned) | `ops-dependency-unpinned` | Warning | ops dependency has no version specifier |
-| [SUPPLYCHAIN-006](#supplychain-006-ops-dependency-exactly-pinned) | `ops-dependency-exactly-pinned` | Info | ops dependency pinned with `==` |
+| [SUPPLYCHAIN-006](#supplychain-006-ops-dependency-exactly-pinned) | `ops-dependency-exactly-pinned` | Info | ops dependency is exactly pinned |
 | [TESTING-001](#testing-001-no-unit-tests) | `no-unit-tests` | Warning | No unit tests found in tests/unit/ or unit_tests/ |
 | [TESTING-003](#testing-003-uses-harness) | `uses-harness` | Warning | Unit tests use the deprecated ops.testing.Harness |
 | [TESTING-004](#testing-004-uses-ops-scenario) | `uses-ops-scenario` | Warning | Tests depend on ops-scenario instead of ops[testing] |
@@ -1158,13 +1158,13 @@ Flag an `oci-image` resource with no `upstream-source`.
 
 **Warning** — ops dependency has no version specifier
 
-Flag an `ops` dependency with no version specifier.
+Flag an `ops` dependency with no version specifier, or a direct reference that follows a branch.
 
 ### SUPPLYCHAIN-006 ops-dependency-exactly-pinned
 
-**Info** — ops dependency pinned with `==`
+**Info** — ops dependency is exactly pinned
 
-Flag an `ops` dependency pinned with `==`.
+Flag an `ops` dependency that is pinned to a single version.
 
 ## TESTING
 
