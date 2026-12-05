@@ -26,7 +26,9 @@ make format    # apply safe lint fixes, then format
 
 A new or changed rule needs measurements over the charm corpus before review - see [docs/corpus.md](docs/corpus.md).
 
-[docs/rules.md](docs/rules.md) is generated from the rule registry (CI fails if it's stale). After adding or changing a rule, regenerate it with `make docs`. Don't edit the page by hand; improve the rule docstrings instead.
+[docs/reference/rules.md](docs/reference/rules.md) is generated from the rule registry (CI fails if it's stale). After adding or changing a rule, regenerate it with `make rules-doc`. Don't edit the page by hand; improve the rule docstrings instead.
+
+The documentation site is built with [Sphinx Stack](https://github.com/canonical/sphinx-stack). To build it locally, run `make docs-site`. The other checks, such as `make spelling` and `make linkcheck`, run from the `docs` directory.
 
 # Develop in a workshop
 
@@ -38,7 +40,7 @@ workshop launch dev
 workshop run dev lint
 ```
 
-The `format`, `lint`, `test`, `docs`, and `docs-check` actions run the `make` targets with the same names. The workshop keeps its virtual environment outside the project directory, so it doesn't share or overwrite the `.venv` on your host.
+The `format`, `lint`, `test`, `rules-doc`, and `rules-doc-check` actions run the `make` targets with the same names. The workshop keeps its virtual environment outside the project directory, so it doesn't share or overwrite the `.venv` on your host.
 
 The `charmlint` action runs charmlint from your checkout against the charms in `~/charms` in the workshop. That directory is a read-only mount, and it starts out empty. To lint a charm on your host, stop the workshop and point the mount at the charm:
 
@@ -84,8 +86,8 @@ A rule that prescribes a feature rather than finding a defect, or that would fir
 For a rule PR:
 
 * One rule (or one group of rules that share a factory) per PR. Helpers that several rules share land in their own PR first.
-* Rule IDs are `CATEGORY-###`, as described in [docs/id-scheme.md](docs/id-scheme.md). A number in an older issue's title (`CORR008`, say) isn't reserved: the ID is assigned when the rule is written.
-* Include the rule's tests, the `_rules/__init__.py` import if it adds a module, and the regenerated `docs/rules.md`.
+* Rule IDs are `CATEGORY-###`, as described in [docs/reference/id-scheme.md](docs/reference/id-scheme.md). A number in an older issue's title (`CORR008`, say) isn't reserved: the ID is assigned when the rule is written.
+* Include the rule's tests, the `_rules/__init__.py` import if it adds a module, and the regenerated `docs/reference/rules.md`.
 * Put the corpus measurements in the PR description, counted as [docs/corpus.md](docs/corpus.md) describes. If the false-positive rate isn't close to zero, tighten the rule and measure again.
 
 # AI
@@ -132,7 +134,7 @@ Two workflows make a release, and you decide twice: once when you review the ver
 
 Run the ["Propose a release"](https://github.com/canonical/charmlint/actions/workflows/propose-release.yaml) workflow from `main`. A run from any other branch stops with an error. It takes two inputs:
 
-- `version`: leave this empty for an ordinary release. The workflow counts from the last `v*` tag and reads the conventional commits since then: a `feat` or a breaking change makes it a minor release, and anything else makes it a patch release. That's close to [docs/versioning.md](docs/versioning.md), but not the same: a `fix` that makes a rule report more is a minor release there, and a `feat` that only adds a CLI flag is a patch release. Fill this in when the commits won't give the right answer, or for a pre-release such as `0.3.0rc1`. What you type is used as it stands.
+- `version`: leave this empty for an ordinary release. The workflow counts from the last `v*` tag and reads the conventional commits since then: a `feat` or a breaking change makes it a minor release, and anything else makes it a patch release. That's close to [docs/explanation/versioning.md](docs/explanation/versioning.md), but not the same: a `fix` that makes a rule report more is a minor release there, and a `feat` that only adds a CLI flag is a patch release. Fill this in when the commits won't give the right answer, or for a pre-release such as `0.3.0rc1`. What you type is used as it stands.
 - `dry_run`: do everything except push the branch and open the PR. The proposed version, the changelog entry and the drafted notes go in the run summary.
 
 The workflow writes the [CHANGES.md](CHANGES.md) entry, updates the version in `pyproject.toml` and `uv.lock`, drafts the release title and notes, and opens a draft PR from a `release-prep-X.Y.Z` branch. The PR's description lists the next steps, with the PR's number ready for the next workflow.
