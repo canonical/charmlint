@@ -5,6 +5,7 @@ myst:
 ---
 
 (security)=
+
 # Security
 
 charmlint reads a charm's source files and reports what it finds. It runs on a developer machine or a CI runner, as the user who invokes it.
