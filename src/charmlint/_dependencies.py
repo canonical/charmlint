@@ -15,9 +15,11 @@ test dependency is never in the files the build reads.
 """
 
 import dataclasses
+import pathlib
+import posixpath
 import re
-from collections.abc import Iterator
-from typing import Any
+from collections.abc import Callable, Iterator
+from typing import Any, NamedTuple
 
 _NAME = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
@@ -112,13 +114,124 @@ def _poetry_table(table: Any, section: str) -> Iterator[Declaration]:
         )
 
 
-def requirement_lines(text: str) -> Iterator[tuple[int, str]]:
-    """Yield ``(line, requirement)`` for each requirement in a requirements file.
+# A ``-r``/``--requirement`` include line in a requirements file.
+_INCLUDE_RE = re.compile(r"^(?:-r\s*|--requirement(?:\s*=\s*|\s+))(?P<path>\S+)")
 
-    Comments, blank lines and option lines (``-r``, ``--hash``, ``-e``)
-    are skipped.
+
+class RequirementLine(NamedTuple):
+    """One requirement, and where it was read from."""
+
+    #: The file it was read from, relative to the charm directory.
+    source: str
+    line: int
+    requirement: str
+
+
+def walk_requirements(
+    path: pathlib.Path,
+    name: str,
+    *,
+    skip_file: Callable[[str], bool] | None = None,
+) -> Iterator[RequirementLine]:
+    """Yield each requirement in a requirements file, following ``-r`` includes.
+
+    *name* is the file's path relative to the charm directory, and each
+    included file is named the same way. pip reads an included file at
+    the point of the ``-r`` line, so its requirements are yielded there.
+    An include that leaves the charm directory, or is absolute, isn't
+    followed: the charm's build can't read it. A file is read at most
+    once along any chain of includes, so a cycle ends. *skip_file* is
+    given each file's text, and a file it returns true for is skipped,
+    along with anything it includes. Backslash continuations are joined,
+    and comments, blank lines and option lines (``--hash``, ``-c``) are
+    skipped. An editable (``-e``) requirement is read as the requirement
+    it installs, and a URL that names its distribution with ``#egg=`` is
+    yielded as ``<name> @ <url>``.
     """
+    yield from _walk_requirements(path, name, skip_file, frozenset())
+
+
+def _walk_requirements(
+    path: pathlib.Path,
+    name: str,
+    skip_file: Callable[[str], bool] | None,
+    seen: frozenset[pathlib.Path],
+) -> Iterator[RequirementLine]:
+    try:
+        resolved = path.resolve()
+        text = path.read_text()
+    except (OSError, UnicodeDecodeError):
+        return
+    if skip_file is not None and skip_file(text):
+        return
+    seen = seen | {resolved}
+    for lineno, line in _logical_lines(text):
+        include = _INCLUDE_RE.match(line)
+        if include is not None:
+            target_name = posixpath.normpath(
+                posixpath.join(posixpath.dirname(name), include.group("path"))
+            )
+            if target_name == ".." or target_name.startswith(("../", "/")):
+                continue
+            target = path.parent / include.group("path")
+            if target.resolve() in seen:
+                continue
+            yield from _walk_requirements(target, target_name, skip_file, seen)
+            continue
+        editable = _EDITABLE_RE.match(line)
+        if editable is not None:
+            line = editable.group("target")
+        elif line.startswith("-"):
+            continue
+        requirement = _named_url(line) if _URL_RE.match(line) else line
+        if requirement:
+            yield RequirementLine(name, lineno, requirement)
+
+
+# pip only reads a ``#`` as a comment at the start of a line or after
+# whitespace, so the ``#egg=`` fragment of a URL survives.
+_COMMENT_RE = re.compile(r"(^|\s+)#.*$")
+_EDITABLE_RE = re.compile(r"^(?:-e\s*|--editable(?:\s*=\s*|\s+))(?P<target>\S+)")
+# A requirement that is a URL rather than a name, such as a VCS URL.
+_URL_RE = re.compile(r"^(?:[a-z]+\+)?[a-z]+://", re.IGNORECASE)
+_EGG_RE = re.compile(r"[#&]egg=(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)")
+
+
+def _logical_lines(text: str) -> Iterator[tuple[int, str]]:
+    """Yield ``(line, text)`` for each logical line of a requirements file.
+
+    As pip does, a line ending in a backslash is joined to the next
+    before comments are stripped, unless the line is itself a comment.
+    The line number is the first physical line's. Blank lines are
+    skipped.
+    """
+    pending: list[str] = []
+    start = 0
     for lineno, raw in enumerate(text.splitlines(), start=1):
-        requirement = raw.split("#", 1)[0].strip()
-        if requirement and not requirement.startswith("-"):
-            yield lineno, requirement
+        if not pending:
+            start = lineno
+        stripped = raw.rstrip()
+        if stripped.endswith("\\") and not stripped.lstrip().startswith("#"):
+            pending.append(stripped[:-1])
+            continue
+        pending.append(raw)
+        line = _COMMENT_RE.sub("", " ".join(pending)).strip()
+        pending = []
+        if line:
+            yield start, line
+    if pending:
+        line = _COMMENT_RE.sub("", " ".join(pending)).strip()
+        if line:
+            yield start, line
+
+
+def _named_url(url: str) -> str | None:
+    """Turn a URL requirement with ``#egg=<name>`` into ``<name> @ <url>``.
+
+    ``None`` when the URL doesn't name its distribution, since there's
+    then no telling what it installs.
+    """
+    egg = _EGG_RE.search(url)
+    if egg is None:
+        return None
+    return f"{egg.group('name')} @ {url}"
