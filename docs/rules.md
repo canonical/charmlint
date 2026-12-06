@@ -80,7 +80,7 @@ config file overrides it per rule.
 | [SUPPLYCHAIN-001](#supplychain-001-oci-image-missing-upstream-source) | `oci-image-missing-upstream-source` | Info | oci-image resource declared without an 'upstream-source' |
 | [SUPPLYCHAIN-005](#supplychain-005-ops-dependency-unpinned) | `ops-dependency-unpinned` | Warning | ops dependency has no version specifier |
 | [SUPPLYCHAIN-006](#supplychain-006-ops-dependency-exactly-pinned) | `ops-dependency-exactly-pinned` | Info | ops dependency pinned with `==` |
-| [TESTING-001](#testing-001-no-unit-tests) | `no-unit-tests` | Warning | No unit tests found in tests/unit/ or unit_tests/ |
+| [TESTING-001](#testing-001-no-unit-tests) | `no-unit-tests` | Warning | No unit tests found |
 | [TESTING-003](#testing-003-uses-harness) | `uses-harness` | Warning | Unit tests use the deprecated ops.testing.Harness |
 | [TESTING-004](#testing-004-uses-ops-scenario) | `uses-ops-scenario` | Warning | Tests depend on ops-scenario instead of ops[testing] |
 
@@ -1172,9 +1172,19 @@ Testing quality.
 
 ### TESTING-001 no-unit-tests
 
-**Warning** — No unit tests found in tests/unit/ or unit_tests/
+**Warning** — No unit tests found
 
 Check for the presence of unit tests.
+
+Any file pytest collects by default (`test_*.py` or `*_test.py`)
+under `tests/`, `test/` or the reactive-charm `unit_tests/`
+counts, at any depth, except inside an `integration`,
+`functional`, `spread` or `e2e` directory, or one whose name
+starts `integration-`, `integration_`, `e2e-` or `e2e_`, that
+isn't itself under a `unit` directory. So `tests/unit/`, a flat
+`tests/test_charm.py`, `tests/scenario/` and `tests/v0/unit/`
+all count. Integration, functional, Spread and end-to-end suites
+drive a real deployment, so they are not unit tests.
 
 ### TESTING-003 uses-harness
 
