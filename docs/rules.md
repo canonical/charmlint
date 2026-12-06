@@ -1069,6 +1069,20 @@ Security.
 
 Detect config options that look like secrets but aren't using Juju secrets.
 
+A string (or untyped) option is flagged when the last hyphen- or
+underscore-separated part of its name is `password`, `passwd`,
+`passphrase`, `secret`, `token` or `credential(s)`, or a
+qualified key: `api-key`, `private-key`, `ssh-key`,
+`ssl-key`, `tls-key`, `secret-key`, `access-key`,
+`encryption-key` or `signing-key` (with a hyphen, an underscore
+or nothing between the two words). A bare `key` is not flagged.
+
+An option is left alone when its description says it holds a Juju
+secret ID or URI, since that is already the recommended pattern,
+unless the description is pointing at a different option to use
+instead. An `*-pull-secret` option names a Kubernetes Secret, so it
+is left alone too.
+
 Reference: <https://canonical.com/juju/docs/ops/latest/howto/manage-secrets/>
 
 ## STATUS
