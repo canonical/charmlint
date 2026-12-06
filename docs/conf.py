@@ -275,6 +275,10 @@ rst_prolog = """
 # are also read on GitHub, which generates the same slugs.
 myst_heading_anchors = 3
 
+# Curl quotes, but leave dashes alone. The CLI reference is built from the argument
+# parser's help text, where "--strict" has to stay two hyphens rather than become a dash.
+smartquotes_action = "qe"
+
 
 def _set_logo_path(
     app: object, pagename: str, templatename: str, context: dict, doctree: object
