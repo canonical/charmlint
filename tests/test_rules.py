@@ -13,7 +13,7 @@ import urllib.request
 
 import pytest
 
-from charmlint._linter import lint
+from charmlint._linter import build_context, lint
 from charmlint._models import Severity
 from charmlint._rules._base import get_all_rules
 from tests.conftest import make_full_charm, write_charm_source, write_charmcraft_yaml
@@ -175,22 +175,42 @@ class TestMetadataRules:
         ):
             assert rid not in ids, f"{rid} should not fire for modern charmcraft.yaml"
 
-    def test_bundle_skips_metadata_rules(self, tmp_charm: pathlib.Path):
+    def test_bundle_is_not_linted(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"type": "bundle", "name": "my-bundle"})
-        report = lint(tmp_charm)
-        meta_ids = {d.rule_id for d in list(report) if d.rule_id.startswith("METADATA")}
-        assert not meta_ids
-
-    def test_legacy_bundle_yaml_skips_metadata_rules(self, tmp_charm: pathlib.Path):
-        # A charmcraft.yaml that doesn't say ``type: bundle``: the bundle.yaml
-        # beside it is what marks the directory as a bundle.
-        write_charmcraft_yaml(tmp_charm, {"description": "A bundle."})
-        without = {d.rule_id for d in lint(tmp_charm)}
-        assert "METADATA-001" in without
-        (tmp_charm / "bundle.yaml").write_text("applications: {}\n")
         report = list(lint(tmp_charm))
-        assert "FATAL" not in {d.rule_id for d in report}
-        assert not {d.rule_id for d in report if d.rule_id.startswith("METADATA")}
+        assert [d.rule_id for d in report] == ["FATAL"]
+        assert "bundle" in report[0].message
+
+    def test_metadata_rules_skip_a_bundle_context(self, tmp_charm: pathlib.Path):
+        # Discovery never hands a bundle to the rules, so build the context
+        # directly, as a caller using the rules on their own would.
+        write_charmcraft_yaml(tmp_charm, {"type": "bundle"})
+        context = build_context(tmp_charm)
+        metadata_rules = [r for r in get_all_rules().values() if r.category == "METADATA"]
+        assert metadata_rules
+        assert not [d for r in metadata_rules for d in r.check(context)]
+
+    def test_type_bundle_only_in_metadata_yaml_is_not_a_bundle(self, tmp_path: pathlib.Path):
+        # metadata.yaml has no ``type`` key, so it doesn't make a bundle,
+        # matching discovery, which only reads charmcraft.yaml.
+        (tmp_path / "metadata.yaml").write_text("type: bundle\n")
+        context = build_context(tmp_path)
+        rule = get_all_rules()["METADATA-001"]
+        assert [d.rule_id for d in rule.check(context)] == ["METADATA-001"]
+
+    def test_bundle_yaml_without_type_bundle_is_linted(self, tmp_path: pathlib.Path):
+        # Only ``type: bundle`` makes a bundle. A bundle.yaml beside a
+        # charmcraft.yaml that doesn't say so is a charm's test bundle.
+        write_charmcraft_yaml(tmp_path, {"description": "A charm."})
+        (tmp_path / "bundle.yaml").write_text("applications: {}\n")
+        assert "METADATA-001" in {d.rule_id for d in lint(tmp_path)}
+
+    def test_charm_with_a_test_bundle_yaml_is_linted(self, tmp_charm: pathlib.Path):
+        # landscape-client-charm keeps a bundle.yaml at its root to deploy
+        # itself in tests; its src/ makes it a charm.
+        write_charmcraft_yaml(tmp_charm, {"description": "A charm."})
+        (tmp_charm / "bundle.yaml").write_text("applications: {}\n")
+        assert "METADATA-001" in {d.rule_id for d in lint(tmp_charm)}
 
 
 class TestDocumentationRules:
