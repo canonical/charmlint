@@ -84,6 +84,13 @@ class TestNoAssumesJujuVersion:
         )
         assert len(_hits(tmp_charm)) == 1
 
+    def test_mapping_form_in_group_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {"name": "x", "assumes": [{"any-of": [{"juju": ">= 3.6"}, "k8s-api"]}]},
+        )
+        assert len(_hits(tmp_charm)) == 1
+
     @pytest.mark.parametrize(
         "expression",
         [
