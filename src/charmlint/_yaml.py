@@ -124,6 +124,23 @@ def merge(primary: models.Yaml, fallback: models.Yaml) -> models.Yaml:
     )
 
 
+def metadata_file(context: models.CharmContext) -> str:
+    """Return the file that the charm's packed metadata is written in.
+
+    That is metadata.yaml whenever the charm has one, even alongside a
+    charmcraft.yaml: charmcraft packs a split charm's metadata.yaml as it
+    is, so a key written in charmcraft.yaml instead (``title``, ``links``,
+    ``charm-user``) never reaches the charm. ``context.metadata.source``
+    can't answer this, because the merged metadata takes its source from
+    charmcraft.yaml whenever that file exists, and neither can the merged
+    keys' own sources, because a metadata.yaml key that charmcraft.yaml
+    also sets is shadowed.
+    """
+    if (context.charm_dir / "metadata.yaml").is_file():
+        return "metadata.yaml"
+    return context.metadata.source
+
+
 def option_type(option: models.Yaml) -> str | None:
     """The type a config option declares, or ``None`` if it declares none.
 

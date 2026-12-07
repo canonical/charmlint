@@ -5,11 +5,15 @@ actually uses: modern charmcraft.yaml uses `title` and `links.*`; legacy
 metadata.yaml uses `display-name`, `docs`, `issues`, `source` at top
 level. Accepting the wrong spelling in the wrong file would silently
 paper over a real misplacement.
+
+A charm with both files uses metadata.yaml, which charmcraft packs as it
+is, so that is the file whose spelling counts.
 """
 
 import urllib.parse
 
 from .. import _models as models
+from .. import _yaml
 from ._base import Rule
 
 
@@ -39,7 +43,7 @@ def _is_own_charmhub_page(url: str, name: str) -> bool:
 
 
 def _is_charmcraft(context: models.CharmContext) -> bool:
-    return context.metadata.source == "charmcraft.yaml"
+    return _yaml.metadata_file(context) == "charmcraft.yaml"
 
 
 def _is_bundle(context: models.CharmContext) -> bool:
@@ -77,7 +81,7 @@ class MissingName(Rule):
             return []
         if _resolve(context.metadata, "name"):
             return []
-        return [self.diagnostic(self.description, path=context.metadata.source)]
+        return [self.diagnostic(self.description, path=_yaml.metadata_file(context))]
 
 
 class MissingDisplayName(Rule):
@@ -92,6 +96,10 @@ class MissingDisplayName(Rule):
     metadata.yaml, and only the spelling belonging to the file the
     charm uses counts: writing ``display-name`` in charmcraft.yaml is a
     misplacement rather than a title.
+
+    A charm with both files uses metadata.yaml's spelling, and is told
+    about metadata.yaml: charmcraft packs that file as it is, so a
+    ``title`` in charmcraft.yaml never reaches the charm.
     """
 
     category = "METADATA"
@@ -107,7 +115,9 @@ class MissingDisplayName(Rule):
         key = "title" if _is_charmcraft(context) else "display-name"
         if _resolve(context.metadata, key):
             return []
-        return [self.diagnostic(f"Empty or missing '{key}' field", path=context.metadata.source)]
+        return [
+            self.diagnostic(f"Empty or missing '{key}' field", path=_yaml.metadata_file(context))
+        ]
 
 
 class MissingSummary(Rule):
@@ -131,7 +141,7 @@ class MissingSummary(Rule):
             return []
         if _resolve(context.metadata, "summary"):
             return []
-        return [self.diagnostic(self.description, path=context.metadata.source)]
+        return [self.diagnostic(self.description, path=_yaml.metadata_file(context))]
 
 
 class MissingDescription(Rule):
@@ -158,7 +168,7 @@ class MissingDescription(Rule):
             return []
         if _resolve(context.metadata, "description"):
             return []
-        return [self.diagnostic(self.description, path=context.metadata.source)]
+        return [self.diagnostic(self.description, path=_yaml.metadata_file(context))]
 
 
 class MissingDocs(Rule):
@@ -170,7 +180,8 @@ class MissingDocs(Rule):
 
     The key is ``links.documentation`` in charmcraft.yaml and ``docs``
     at the top level in metadata.yaml, and only the spelling belonging
-    to the file the charm uses counts.
+    to the file the charm uses counts (metadata.yaml, for a charm that has
+    both).
     """
 
     category = "METADATA"
@@ -186,7 +197,9 @@ class MissingDocs(Rule):
         key = "links.documentation" if _is_charmcraft(context) else "docs"
         if _resolve(context.metadata, key):
             return []
-        return [self.diagnostic(f"Empty or missing '{key}' URL", path=context.metadata.source)]
+        return [
+            self.diagnostic(f"Empty or missing '{key}' URL", path=_yaml.metadata_file(context))
+        ]
 
 
 class MissingIssues(Rule):
@@ -198,7 +211,8 @@ class MissingIssues(Rule):
 
     The key is ``links.issues`` in charmcraft.yaml and ``issues`` at
     the top level in metadata.yaml, and only the spelling belonging to
-    the file the charm uses counts.
+    the file the charm uses counts (metadata.yaml, for a charm that has
+    both).
     """
 
     category = "METADATA"
@@ -214,7 +228,9 @@ class MissingIssues(Rule):
         key = "links.issues" if _is_charmcraft(context) else "issues"
         if _resolve(context.metadata, key):
             return []
-        return [self.diagnostic(f"Empty or missing '{key}' URL", path=context.metadata.source)]
+        return [
+            self.diagnostic(f"Empty or missing '{key}' URL", path=_yaml.metadata_file(context))
+        ]
 
 
 class MissingSource(Rule):
@@ -226,7 +242,8 @@ class MissingSource(Rule):
 
     The key is ``links.source`` in charmcraft.yaml and ``source`` at
     the top level in metadata.yaml, and only the spelling belonging to
-    the file the charm uses counts.
+    the file the charm uses counts (metadata.yaml, for a charm that has
+    both).
     """
 
     category = "METADATA"
@@ -242,7 +259,9 @@ class MissingSource(Rule):
         key = "links.source" if _is_charmcraft(context) else "source"
         if _resolve(context.metadata, key):
             return []
-        return [self.diagnostic(f"Empty or missing '{key}' URL", path=context.metadata.source)]
+        return [
+            self.diagnostic(f"Empty or missing '{key}' URL", path=_yaml.metadata_file(context))
+        ]
 
 
 def _missing_optional_diagnostics(
@@ -325,6 +344,7 @@ class CircularWebsiteLink(Rule):
         name = context.metadata.get("name").value
         if not isinstance(name, str) or not name:
             return []
+        packed = _yaml.metadata_file(context)
         diagnostics: list[models.Diagnostic] = []
         for top_level_key, key, spelt_in in (
             ("links", "links.website", "charmcraft.yaml"),
@@ -333,10 +353,10 @@ class CircularWebsiteLink(Rule):
             field = context.metadata.get(top_level_key)
             if not field.present:
                 continue
-            # A charm may split its metadata across both files, so each
-            # spelling is judged against the file its key came from: the same
-            # key in the other file is a misplaced field rather than a link.
-            if field.source != spelt_in:
+            # Each spelling counts only in its own file, and only when that is
+            # the file charmcraft packs: the same key anywhere else is a
+            # misplaced field rather than a link.
+            if field.source != spelt_in or spelt_in != packed:
                 continue
             node = _resolve(context.metadata, key)
             # Both files accept a single URL or a list of them. A listed URL
