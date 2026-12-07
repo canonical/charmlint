@@ -12,6 +12,13 @@ class ActionMissingObserver(Rule):
     Charms whose observe calls live in an external base class (installed
     as a pip dependency, not vendored under ``src/`` or ``lib/``) will
     hit false positives — disable ACTIONS-001 in that case.
+
+    A charm whose own sources never import ``ops`` is skipped: there is
+    no ops charm here to observe from, so its actions are handled
+    somewhere this rule doesn't look. That covers a hooks-based or
+    reactive charm, whose actions are executables in ``actions/``, a charm
+    whose ``dispatch`` is a hand-written script, and a charm that keeps
+    its source somewhere other than ``src/``.
     """
 
     category = "ACTIONS"
@@ -23,9 +30,14 @@ class ActionMissingObserver(Rule):
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         if not context.actions:
             return []
+        sources = list(context.charm_sources())
+        # With no ops charm in view, every declared action would be reported,
+        # and none of them could be fixed by adding an observer.
+        if not any(_ast.Imports.of(module).imports_module("ops") for module in sources):
+            return []
         observed = {
             observer.action
-            for module in context.charm_sources()
+            for module in sources
             for observer in _ast.observers(module)
             if observer.action is not None
         }
