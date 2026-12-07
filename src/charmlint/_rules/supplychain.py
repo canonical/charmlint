@@ -54,10 +54,10 @@ class _OpsDependency:
     #: (``"project.dependencies"``) or the file name for a flat
     #: requirements file. Names a place a charm author can go and look.
     section: str
-    #: 1-based line, or ``None`` when it can't be found. ``tomllib``
-    #: discards positions, so for ``pyproject.toml`` the line is found
-    #: by looking for the entry in the text (see :func:`_toml_line`),
-    #: and a layout that lookup doesn't follow anchors to the file.
+    # 1-based line, or ``None`` when it can't be found. ``tomllib``
+    # discards positions, so for ``pyproject.toml`` the line is found
+    # by looking for the entry in the text (see :func:`_toml_line`),
+    # and a layout that lookup doesn't follow anchors to the file.
     line: int | None
 
     @property
