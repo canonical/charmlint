@@ -14,6 +14,25 @@ ignore = ["METADATA-002"]
 
 In a standalone file, drop the `tool.charmlint` prefix: the keys sit at the top level, and the table is `[per-rule-severity]`.
 
+These are all the keys:
+
+| Key | Value | Means |
+|---|---|---|
+| `severity` | `"error"`, `"warning"` or `"info"` | the minimum severity to report |
+| `select` | a list of rule spellings | the rules to run (every rule, if empty or not set) |
+| `extend-select` | a list of rule spellings | more rules to run, added to `select` |
+| `ignore` | a list of rule spellings | the rules to skip |
+| `extend-ignore` | a list of rule spellings | more rules to skip, added to `ignore` |
+| `per-rule-severity` | a table of rule spelling to severity | the severity to report those rules at |
+
+Severity names can be in any case.
+
+charmlint refuses to run, with exit code 2, when the config has a key that isn't in this table, a value of the wrong type (such as `select = "SECURITY"`, which is a string rather than a list), a severity that isn't one of the three, or a rule spelling that names nothing. The message on stderr names the file and the problem:
+
+```text
+error: charmlint.toml: severity must be one of error, warning, info, not 'warn'
+```
+
 `select`, `ignore`, the keys of `per-rule-severity`, and `--select` / `--ignore` accept these rule spellings:
 
 | Spelling | Example | Means |
