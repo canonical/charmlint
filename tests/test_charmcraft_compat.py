@@ -10,7 +10,7 @@ import pytest
 
 from charmlint._linter import lint
 from charmlint._models import CharmContext, Diagnostic, LintReport, Severity
-from charmlint._rules.charmcraft_compat import Entrypoint
+from charmlint._rules.charmcraft_compat import Entrypoint, _shell_code
 from tests.conftest import write_charm_source, write_charmcraft_yaml
 
 _OPS_MAIN = "import ops\n\nops.main(ops.CharmBase)\n"
@@ -410,6 +410,157 @@ class TestEntrypoint:
     def test_dispatch_without_exec(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test"})
         (tmp_charm / "dispatch").write_text("#!/bin/sh\necho nothing to do\n")
+        report = lint(tmp_charm)
+        assert "CHARMCRAFT-003" not in {d.rule_id for d in list(report)}
+
+    def test_exec_in_a_comment_is_not_the_entrypoint(self, tmp_charm: pathlib.Path):
+        # A hand-written dispatch that explains itself in prose: the word
+        # "exec" in a comment is not a command, and the following line is
+        # not its argument.
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / "dispatch").write_text(
+            "#!/bin/sh\n"
+            "# the spec size is not bound by exec\n"
+            "# argument-size limits.\n"
+            "set -eu\n"
+            "echo nothing to do\n"
+        )
+        report = lint(tmp_charm)
+        assert "CHARMCRAFT-003" not in {d.rule_id for d in list(report)}
+
+    def test_trailing_comment_does_not_hide_the_entrypoint(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_dispatch(tmp_charm, "exec ./src/charm.py  # run the charm")
+        report = lint(tmp_charm)
+        diags = [d for d in list(report) if d.rule_id == "CHARMCRAFT-003"]
+        assert len(diags) == 1
+        assert "src/charm.py" in diags[0].message
+
+    def test_hash_inside_a_word_is_not_a_comment(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_dispatch(tmp_charm, 'echo "a # b"\nexec ./src/charm.py')
+        write_entrypoint(tmp_charm)
+        report = lint(tmp_charm)
+        assert "CHARMCRAFT-003" not in {d.rule_id for d in list(report)}
+
+    def test_exec_in_a_quoted_string_is_not_the_entrypoint(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_dispatch(tmp_charm, 'echo "exec ./old/charm.py is deprecated"\nexec ./src/charm.py')
+        write_entrypoint(tmp_charm)
+        report = lint(tmp_charm)
+        assert "CHARMCRAFT-003" not in {d.rule_id for d in list(report)}
+
+    def test_exec_in_a_multiline_string_is_not_the_entrypoint(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_dispatch(tmp_charm, "echo '\nexec ./old/charm.py\n'\nexec ./src/charm.py")
+        write_entrypoint(tmp_charm)
+        report = lint(tmp_charm)
+        assert "CHARMCRAFT-003" not in {d.rule_id for d in list(report)}
+
+    def test_quoted_entrypoint_keeps_its_name(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_dispatch(tmp_charm, 'exec "./src/charm.py"')
+        report = lint(tmp_charm)
+        diags = [d for d in list(report) if d.rule_id == "CHARMCRAFT-003"]
+        assert len(diags) == 1
+        assert "'src/charm.py'" in diags[0].message
+
+    def test_exec_inside_a_word_is_not_an_exec(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_dispatch(tmp_charm, "FOO=exec ./old/charm.py --check\nexec ./src/charm.py")
+        write_entrypoint(tmp_charm)
+        report = lint(tmp_charm)
+        assert "CHARMCRAFT-003" not in {d.rule_id for d in list(report)}
+
+    def test_exec_with_a_line_continuation(self, tmp_charm: pathlib.Path):
+        # The shell joins the lines, so the command is on the next one.
+        # Before, the backslash itself was taken for the entrypoint.
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_dispatch(tmp_charm, "exec \\\n    ./src/charm.py")
+        report = lint(tmp_charm)
+        diags = [d for d in list(report) if d.rule_id == "CHARMCRAFT-003"]
+        assert len(diags) == 1
+        assert "'src/charm.py'" in diags[0].message
+        write_entrypoint(tmp_charm)
+        report = lint(tmp_charm)
+        assert "CHARMCRAFT-003" not in {d.rule_id for d in list(report)}
+
+    def test_exec_in_a_here_document_is_not_the_entrypoint(self, tmp_charm: pathlib.Path):
+        # The apostrophe in the body doesn't open a quote either.
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_dispatch(
+            tmp_charm,
+            "cat <<EOF\nit's time to\nexec ./old/charm.py\nEOF\nexec ./src/charm.py",
+        )
+        write_entrypoint(tmp_charm)
+        report = lint(tmp_charm)
+        assert "CHARMCRAFT-003" not in {d.rule_id for d in list(report)}
+
+    def test_here_document_does_not_hide_the_entrypoint(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_dispatch(tmp_charm, "cat <<-'END'\n\tstarting\n\tEND\nexec ./src/charm.py")
+        report = lint(tmp_charm)
+        diags = [d for d in list(report) if d.rule_id == "CHARMCRAFT-003"]
+        assert len(diags) == 1
+        assert "'src/charm.py'" in diags[0].message
+
+    @pytest.mark.parametrize(
+        "redirect", ["exec 2>&1", "exec >>/var/log/dispatch.log 2>&1", "exec 3<&0"]
+    )
+    def test_exec_that_only_redirects_is_not_the_entrypoint(
+        self, tmp_charm: pathlib.Path, redirect: str
+    ):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_dispatch(tmp_charm, f"{redirect}\nexec ./src/charm.py")
+        report = lint(tmp_charm)
+        diags = [d for d in list(report) if d.rule_id == "CHARMCRAFT-003"]
+        assert len(diags) == 1
+        assert "'src/charm.py'" in diags[0].message
+        write_entrypoint(tmp_charm)
+        report = lint(tmp_charm)
+        assert "CHARMCRAFT-003" not in {d.rule_id for d in list(report)}
+
+    def test_exec_in_a_subshell(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_dispatch(tmp_charm, "(exec ./src/charm.py)")
+        report = lint(tmp_charm)
+        diags = [d for d in list(report) if d.rule_id == "CHARMCRAFT-003"]
+        assert len(diags) == 1
+        assert "'src/charm.py'" in diags[0].message
+
+    @pytest.mark.parametrize(
+        "last_line",
+        ['echo "see src/charm.py"', "bash -c 'exec ./src/charm.py'"],
+    )
+    def test_quoted_py_in_the_last_statement_is_not_the_entrypoint(
+        self, tmp_charm: pathlib.Path, last_line: str
+    ):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_dispatch(tmp_charm, last_line)
+        report = lint(tmp_charm)
+        assert "CHARMCRAFT-003" not in {d.rule_id for d in list(report)}
+
+    def test_unclosed_quote_is_skipped(self, tmp_charm: pathlib.Path):
+        # The quoting isn't what charmlint reads it as, so neither exec can
+        # be told from text.
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_dispatch(tmp_charm, "echo $'it\\'s'\nexec ./src/charm.py")
+        report = lint(tmp_charm)
+        assert "CHARMCRAFT-003" not in {d.rule_id for d in list(report)}
+
+    @pytest.mark.parametrize(
+        "script",
+        [
+            "#!/usr/bin/env python3\nimport os\nos.execv('./src/charm.py', ['charm'])\n",
+            "#!/usr/bin/python3\n# exec the charm\nimport runpy\nrunpy.run_path('src/charm.py')\n",
+            "#!/usr/bin/env -S python3 -u\nexec(open('src/charm.py').read())\n",
+        ],
+    )
+    def test_python_dispatch_is_not_read_as_shell(self, tmp_charm: pathlib.Path, script: str):
+        # A dispatch can be any executable. In one written in Python, the
+        # path of the charm is a string, not a command.
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / "dispatch").write_text(script)
         report = lint(tmp_charm)
         assert "CHARMCRAFT-003" not in {d.rule_id for d in list(report)}
 
@@ -1929,3 +2080,57 @@ class TestRedeclaredExtensionRelation:
         assert not self._lint(
             tmp_charm, "requires:\n  ingress:  # noqa: CHARMCRAFT-013\n    interface: other\n"
         )
+
+
+class TestShellCode:
+    """The comment and quote handling CHARMCRAFT-003 reads dispatch through."""
+
+    @pytest.mark.parametrize(
+        ("text", "code"),
+        [
+            ("exec ./x.py  # run it", "exec ./x.py  "),
+            ("# exec here\nexec ./x.py", "\nexec ./x.py"),
+            ("exec ./x.py --tag=a#b", "exec ./x.py --tag=a#b"),
+            ('echo "a # b"', 'echo "a # b"'),
+            ("echo 'a # b'", "echo 'a # b'"),
+            ("echo \\# not a comment", "echo \\# not a comment"),
+            ('echo "\n# still quoted\n"', 'echo "\n# still quoted\n"'),
+            ('echo "it\'s" # gone', 'echo "it\'s" '),
+            ("echo 'a\\' # gone", "echo 'a\\' "),
+            ("exec \\\n  ./x.py", "exec     ./x.py"),
+            ("# a comment \\\nexec ./x.py", "\nexec ./x.py"),
+        ],
+    )
+    def test_comments(self, text: str, code: str):
+        shell = _shell_code(text)
+        assert shell is not None
+        assert shell[0] == code
+
+    def test_quotes_blanked(self):
+        shell = _shell_code("echo \"exec x\" 'y' z  # c")
+        assert shell == ("echo \"exec x\" 'y' z  ", "echo              z  ")
+
+    @pytest.mark.parametrize(
+        ("text", "code"),
+        [
+            ("cat <<EOF\nexec a\nEOF\nexec b", "cat <<EOF\nexec b"),
+            ("cat <<'EOF' >f\n$x 'y\nEOF\nexec b", "cat <<'EOF' >f\nexec b"),
+            ('cat <<"E F"\nE\nE F\nexec b', 'cat <<"E F"\nexec b'),
+            ("cat <<\\EOF\nexec a\nEOF\nexec b", "cat <<\\EOF\nexec b"),
+            ("cat <<-EOF\n\texec a\n\tEOF\nexec b", "cat <<-EOF\nexec b"),
+            ("cat <<EOF\n\tEOF\n EOF\nEOF\nexec b", "cat <<EOF\nexec b"),
+            ("cat <<A <<B\na\nA\nb\nB\nexec b", "cat <<A <<B\nexec b"),
+            ("cat <<EOF\nexec a\n", "cat <<EOF\n"),
+            ("cat <<<EOF\nexec b\nEOF", "cat <<<EOF\nexec b\nEOF"),
+            ('echo "<<EOF"\nexec b\nEOF', 'echo "<<EOF"\nexec b\nEOF'),
+            ("# <<EOF\nexec b\nEOF", "\nexec b\nEOF"),
+        ],
+    )
+    def test_here_documents(self, text: str, code: str):
+        shell = _shell_code(text)
+        assert shell is not None
+        assert shell[0] == code
+
+    @pytest.mark.parametrize("text", ["echo 'never closed", 'echo "a\nb', "echo $'it\\'s'"])
+    def test_unclosed_quote(self, text: str):
+        assert _shell_code(text) is None
