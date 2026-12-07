@@ -32,7 +32,7 @@ On the command line, `--select` sets the rules to run, and the config's `select`
 
 ## Suppressing findings inline
 
-Individual findings can be silenced from within a charm's YAML and Python files, with ruff-style suppression comments. Codes inside a directive are the same three spellings as `select` and `ignore` accept — rule ID, rule name, or category.
+Individual findings can be silenced with ruff-style suppression comments in the file the finding is in: a charm's YAML, Python and TOML files, its pip requirements files (`.txt` or `.in`), and `tox.ini`. A finding in any other file can only be turned off with `ignore` in the configuration. Codes inside a directive are the same three spellings as `select` and `ignore` accept — rule ID, rule name, or category.
 
 `# charmlint: ignore[...]` suppresses the listed rules on one line. At the end of a line it covers that line; on a line of its own it covers the next line that is not blank or a comment:
 
@@ -48,13 +48,21 @@ config:
 
 On a line of its own, the directive must come first; put any explanation after it.
 
+In a requirements file, a requirement that continues over several lines (a pinned `ops` with `--hash` lines, say) is reported on its first line, and a comment can't follow the `\` that continues it. Put the directive on a line of its own above the requirement:
+
+```text
+# charmlint: ignore[SUPPLYCHAIN-006]
+ops==3.7.1 \
+    --hash=sha256:...
+```
+
 `# charmlint: file-ignore[...]`, wherever it appears, suppresses the listed rules across the whole file:
 
 ```python
 # charmlint: file-ignore[CORRECTNESS-001]
 ```
 
-Findings that anchor to a whole file rather than a line — a missing metadata field, say — can only be silenced by a file-level directive.
+Findings that anchor to a whole file rather than a line — a missing metadata field, say — can only be silenced by a file-level directive. In a TOML file that is every finding except those of the `ops` pinning rules (SUPPLYCHAIN-005 and SUPPLYCHAIN-006), which report the line of the requirement when it is written under a `[table]` header, and the file when it is written another way, such as with a dotted key or in an inline table.
 
 ### Suppressing everything
 
@@ -81,4 +89,4 @@ config:
       type: string
 ```
 
-In Python files, charmlint only considers `# charmlint:` directives; `# noqa` is for ruff.
+In Python files, charmlint only considers `# charmlint:` directives; `# noqa` is for ruff. TOML files, requirements files and `tox.ini` only have the `# charmlint:` forms too.
