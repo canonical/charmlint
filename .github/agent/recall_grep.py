@@ -23,7 +23,7 @@ import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from corpus_run import NOISE, charm_dirs  # ruff: ignore[E402]
+from corpus_run import NOISE, charm_dirs  # ruff: ignore[module-import-not-at-top-of-file]
 
 SUFFIXES = {".py", ".yaml", ".yml"}
 MAX_LINE = 1000

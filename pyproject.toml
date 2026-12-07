@@ -107,9 +107,15 @@ ignore = [
     "missing-return-type-private-function",  # ANN202
 ]
 # The CLI and the repository's scripts print as their output.
-"src/charmlint/_cli.py" = ["print"]  # T201
-"tools/**" = ["print"]  # T201
-".github/**" = ["print"]  # T201
+"src/charmlint/_cli.py" = [
+    "print",  # T201
+]
+"tools/**" = [
+    "print",  # T201
+]
+".github/**" = [
+    "print",  # T201
+]
 
 # The release scripts run git, gh and uvx, with argument lists rather than a shell.
 ".github/release/**" = [
