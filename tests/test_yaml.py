@@ -79,6 +79,21 @@ class TestLoad:
         assert node["name"].value == "second"
         assert node["name"].line == 2
 
+    def test_merge_keys_are_expanded(self, tmp_path: pathlib.Path):
+        # ``<<: *anchor`` is valid YAML that PyYAML's own constructor and
+        # charmcraft accept; the mapping's own keys win over merged ones.
+        node = _yaml.load(
+            _write(
+                tmp_path,
+                "charmcraft.yaml",
+                "base: &b\n  interface: a\n  limit: 1\nrequires:\n  db:\n    <<: *b\n    limit: 2\n",
+            )
+        )
+        db = node["requires"]["db"]
+        assert db.value == {"interface": "a", "limit": 2}
+        assert db["interface"].line == 2
+        assert db["limit"].line == 7
+
     def test_non_string_keys(self, tmp_path: pathlib.Path):
         # An unquoted ``on:`` is the boolean True under YAML 1.1. Rules have
         # to cope with that, so the loader must not assume string keys.
