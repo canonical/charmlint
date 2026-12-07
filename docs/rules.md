@@ -72,6 +72,7 @@ config file overrides it per rule.
 | [PEBBLE-005](#pebble-005-pebble-env-non-string) | `pebble-env-non-string` | Info | Pebble layer environment value is not a string |
 | [PEBBLE-006](#pebble-006-pebble-check-level-alive) | `pebble-check-level-alive` | Info | Pebble check uses level 'alive', which drives the Kubernetes liveness probe |
 | [PERFORMANCE-001](#performance-001-logging-in-loop) | `logging-in-loop` | Info | Logging inside a loop over relations or units runs juju-log at least once per iteration |
+| [RELATIONS-003](#relations-003-unordered-value-in-databag) | `unordered-value-in-databag` | Warning | Unordered collection written to a relation databag |
 | [SECURITY-001](#security-001-secret-in-plain-config) | `secret-in-plain-config` | Error | Secret-like config option found — use Juju secrets instead |
 | [STATUS-001](#status-001-blocked-status-in-non-repeating-handler) | `blocked-status-in-non-repeating-handler` | Warning | BlockedStatus set in an install/start/stop/remove handler |
 | [STRUCTURE-001](#structure-001-no-licence) | `no-licence` | Info | No LICENSE/LICENCE file found |
@@ -1058,6 +1059,47 @@ Move the logging out of the loop (log a summary afterwards), or limit it
 to the exceptional case.
 
 Reference: <https://canonical.com/juju/docs/juju-cli/latest/reference/hook-command/list-of-hook-commands/juju-log/>
+
+## RELATIONS
+
+Relation data.
+
+### RELATIONS-003 unordered-value-in-databag
+
+**Warning** — Unordered collection written to a relation databag
+
+Check for an unordered collection written into a relation databag.
+
+Juju stores a databag write only when the value differs from the one
+already there, and only then runs `relation-changed` on the related
+units. A set of strings iterates in a different order in each Python
+process, and every hook is a new process, so a value built from a set
+without sorting it is different text each time it is written. Every
+write is then a change: the related units are woken although nothing
+has happened, and if they answer with data that is unstable in the
+same way, the charms keep waking each other (the databag "flaps").
+
+The rule reports a set (a literal, a comprehension, `set()`,
+`frozenset()`, or a set method such as `union`), a `glob` result
+or a directory listing in a value written to
+`<relation>.data[<entity>]`, by key or with `update`, directly or
+through a local name bound to the databag. It follows the value
+through what carries its order along: `list`, `str`, `join`, an
+f-string, a comprehension, `json.dumps`, `yaml.safe_dump`.
+`sorted` settles the order, so nothing inside it is reported. A
+serialiser that sorts keys (`json.dumps` with `sort_keys=True`,
+and `yaml.dump` unless told otherwise) settles a mapping's keys but
+not a list made from a set, which is still reported.
+
+A collection that reaches the write through a variable, or through a
+function charmlint can't see into, is left alone, so a clean run
+doesn't show that a charm's databags are stable.
+
+The interface design guidance asks for collections in a databag to be
+written in a stable order:
+https://canonical.com/juju/docs/charmlibs/how-to/design-relation-interfaces/#collections
+
+Reference: <https://discourse.charmhub.io/t/your-charm-might-be-flapping-its-databags/20715>
 
 ## SECURITY
 
