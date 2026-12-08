@@ -175,7 +175,7 @@ def _find_ops_in_requirements(
     """
     try:
         # A stray byte (in a comment, say) shouldn't hide every requirement.
-        text = requirements.read_text(errors="replace")
+        text = requirements.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
     for lineno, requirement in _dependencies.requirement_lines(text):

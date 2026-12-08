@@ -439,6 +439,21 @@ class TestUsesOpsScenario:
         assert findings[0].path == "tox.ini"
         assert findings[0].line == 9
 
+    @pytest.mark.parametrize(
+        ("filename", "content", "line"),
+        [
+            ("requirements-unit.txt", b"# caf\xe9\nops-scenario\n", 2),
+            ("tox.ini", b"[testenv:unit]\n# caf\xe9\ndeps = ops-scenario\n", 3),
+        ],
+    )
+    def test_a_byte_that_isnt_utf8_does_not_hide_the_dependency(
+        self, tmp_charm: pathlib.Path, filename: str, content: bytes, line: int
+    ):
+        write_charmcraft_yaml(tmp_charm, {"name": "test-charm"})
+        (tmp_charm / filename).write_bytes(content)
+        findings = [d for d in lint(tmp_charm) if d.rule_id == "TESTING-004"]
+        assert [(d.path, d.line) for d in findings] == [(filename, line)]
+
     def test_tox_ini_single_line_deps_flagged(self, tmp_charm: pathlib.Path):
         findings = _ops_scenario_findings(
             tmp_charm,
