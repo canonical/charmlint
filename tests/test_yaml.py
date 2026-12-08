@@ -76,8 +76,11 @@ class TestLoad:
     @pytest.mark.parametrize(
         ("content", "reason"),
         [
-            (b"name: test\nsummary: caf\xe9\n", "UTF-8"),
-            (b"name: te\x07st\n", "not allowed"),
+            (b"name: test\nsummary: caf\xe9\n", "could not read: not UTF-8 (line 2)"),
+            (
+                "name: café\nsummary: te\x07st\n".encode(),
+                "could not read: character U+0007 isn't allowed in YAML (line 2)",
+            ),
         ],
         ids=["latin-1", "control-character"],
     )
@@ -88,9 +91,7 @@ class TestLoad:
         path.write_bytes(content)
         with pytest.raises(_yaml.FileLoadError) as excinfo:
             _yaml.load(path)
-        assert "could not read" in excinfo.value.reason
-        assert reason in excinfo.value.reason
-        assert "#x" not in excinfo.value.reason
+        assert excinfo.value.reason == reason
 
     @pytest.mark.parametrize(
         "content",

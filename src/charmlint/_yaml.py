@@ -72,9 +72,16 @@ def load(path: pathlib.Path) -> models.Yaml:
         finally:
             loader.dispose()
     except yaml.reader.ReaderError as exc:
-        # A character YAML doesn't allow, such as a control character.
+        # A character YAML doesn't allow, such as a control character. The
+        # loaders word this differently, and libyaml's position counts bytes
+        # where the pure-Python loader's counts characters, so the line comes
+        # from the first occurrence of the character instead: the reader stops
+        # at the first one.
+        character = chr(exc.character)
+        line = text[: text.index(character)].count("\n") + 1
         raise FileLoadError(
-            path, f"could not read: {exc.reason} at position {exc.position}"
+            path,
+            f"could not read: character U+{exc.character:04X} isn't allowed in YAML (line {line})",
         ) from exc
     except yaml.YAMLError as exc:
         raise FileLoadError(path, str(exc)) from exc
