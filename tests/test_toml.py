@@ -42,7 +42,7 @@ class TestLoad:
         path.write_bytes(b'[project]\nname = "caf\xe9"\n')
         with pytest.raises(FileLoadError) as excinfo:
             _toml.load(path)
-        assert excinfo.value.reason == "could not read: not UTF-8 (byte 21)"
+        assert excinfo.value.reason == "could not read: not UTF-8 (line 2)"
 
     def test_unreadable_raises(self, tmp_path: pathlib.Path):
         path = tmp_path / "pyproject.toml"
