@@ -40,7 +40,7 @@ workshop launch dev
 workshop run dev lint
 ```
 
-The `format`, `lint`, `test`, `rules-doc`, and `rules-doc-check` actions run the `make` targets with the same names. The workshop keeps its virtual environment outside the project directory, so it doesn't share or overwrite the `.venv` on your host.
+The `format`, `lint`, `test`, `rules-doc`, `rules-doc-check`, and `docs` actions run the `make` targets with the same names. The workshop keeps its virtual environments outside the project directory, so it doesn't share or overwrite the `.venv` or `docs/.venv` on your host. The `docs` action writes the built site to `docs/_build` in the project, so you can open it on your host.
 
 The `charmlint` action runs charmlint from your checkout against the charms in `~/charms` in the workshop. That directory is a read-only mount, and it starts out empty. To lint a charm on your host, stop the workshop and point the mount at the charm:
 
