@@ -513,7 +513,7 @@ class TestUnknownTopLevelField:
 
     @pytest.mark.parametrize(
         ("key", "value"),
-        [("series", ["focal"]), ("min-juju-version", "2.9"), ("contact", "me@example.com")],
+        [("series", ["focal"]), ("min-juju-version", "2.9")],
     )
     def test_legacy_fields_belong_in_metadata_yaml(
         self, tmp_charm: pathlib.Path, key: str, value: object
@@ -708,10 +708,19 @@ class TestUnknownTopLevelField:
     def test_legacy_fields_stay_valid_in_metadata_yaml(self, tmp_charm: pathlib.Path):
         """The keys next to bases/platforms in the tables do belong in metadata.yaml."""
         (tmp_charm / "metadata.yaml").write_text(
-            "name: test\nseries:\n  - focal\nmin-juju-version: '2.9'\ncontact: me@example.com\n"
+            "name: test\nseries:\n  - focal\nmin-juju-version: '2.9'\n"
         )
         report = lint(tmp_charm)
         assert "CHARMCRAFT-004" not in {d.rule_id for d in list(report)}
+
+    @pytest.mark.parametrize("filename", ["charmcraft.yaml", "metadata.yaml"])
+    def test_contact_is_flagged_in_either_file(self, tmp_charm: pathlib.Path, filename: str):
+        """'contact' is now 'links.contact', and nothing reads it in metadata.yaml."""
+        (tmp_charm / filename).write_text("name: test\ncontact: me@example.com\n")
+        report = lint(tmp_charm)
+        [diag] = [d for d in list(report) if d.rule_id == "CHARMCRAFT-004"]
+        assert diag.path == filename
+        assert "'contact'" in diag.message
 
 
 class TestUnknownResourceField:

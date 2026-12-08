@@ -1293,10 +1293,9 @@ _METADATA_ONLY_FIELDS: frozenset[str] = frozenset({
     "format",
     "version",
     # Legacy keys charmcraft still accepts here, but rejects in
-    # charmcraft.yaml (contact is now links.contact there).
+    # charmcraft.yaml.
     "series",
     "min-juju-version",
-    "contact",
 })
 
 # Top-level keys valid in metadata.yaml (the separate legacy metadata file).
