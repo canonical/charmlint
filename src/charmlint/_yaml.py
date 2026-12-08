@@ -36,6 +36,11 @@ class FileLoadError(Exception):
         self.reason = reason
 
 
+def not_utf8(data: bytes, exc: UnicodeDecodeError) -> str:
+    """Say where in *data* the bytes that aren't UTF-8 start, as a line number."""
+    return f"not UTF-8 (line {data[: exc.start].count(b'\n') + 1})"
+
+
 def load(path: pathlib.Path) -> models.Yaml:
     """Load a YAML file into a :class:`~charmlint._models.Yaml` tree.
 
@@ -52,19 +57,22 @@ def load(path: pathlib.Path) -> models.Yaml:
     if not path.exists():
         return models.Yaml.absent(source)
     try:
-        # Bytes rather than text: PyYAML works out the encoding itself (UTF-8
-        # or UTF-16, by any byte order mark), and raises a YAMLError for bytes
-        # that aren't valid in it.
-        with path.open("rb") as f:
-            loader = _SafeLoader(f)
-            try:
-                node = loader.get_single_node()
-                root = None if node is None else _build(node, loader, source, line=None)
-            finally:
-                loader.dispose()
+        data = path.read_bytes()
+        # Decoded as UTF-8 here rather than by PyYAML, which would also accept
+        # UTF-16: charmcraft reads these files as text, so a file that isn't
+        # UTF-8 doesn't build. PyYAML drops a leading byte order mark itself.
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise FileLoadError(path, f"could not read: {not_utf8(data, exc)}") from exc
+        loader = _SafeLoader(text)
+        try:
+            node = loader.get_single_node()
+            root = None if node is None else _build(node, loader, source, line=None)
+        finally:
+            loader.dispose()
     except yaml.reader.ReaderError as exc:
-        # Bytes that aren't valid UTF-8, or a character YAML doesn't allow.
-        # libyaml's own message names the character as ``#x-001``.
+        # A character YAML doesn't allow, such as a control character.
         raise FileLoadError(
             path, f"could not read: {exc.reason} at position {exc.position}"
         ) from exc
