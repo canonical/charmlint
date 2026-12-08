@@ -8,7 +8,7 @@ help:  ## Show this help
 # Extra arguments for pytest, for example: make test PYTEST_ARGS="--maxfail=1 -q"
 PYTEST_ARGS ?=
 
-lint: ruff-check ruff-format-check typecheck rules-doc-check lock-check  ## Everything CI's lint job runs: ruff, ty, and the docs and lock checks
+lint: ruff-check ruff-format-check typecheck rules-doc-check lock-check  ## Everything CI's lint job runs: ruff, ty, and the rule reference and lock checks
 
 ruff-check:  ## Check for lint errors with ruff
 	uv run --group dev ruff check
