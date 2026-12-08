@@ -9,6 +9,7 @@ craftctl
 [Dd]eduplicated
 hardcoded
 hyrum
+iterable
 Kimi
 liveness
 maintainer's
@@ -20,5 +21,6 @@ pyright
 reimplementation
 ruleset
 snapcraftctl
+subprocess
 systemd
 vendored
