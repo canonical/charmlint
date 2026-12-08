@@ -35,8 +35,6 @@ rules-doc:  ## Regenerate docs/reference/rules.md from the rule registry
 rules-doc-check:  ## Fail if docs/reference/rules.md is out of date
 	uv run python tools/generate_rules_doc.py --check
 
-# The Sphinx targets (html, spelling, linkcheck, ...) are in docs/Makefile;
-# `make docs` builds the site from here.
 docs: rules-doc  ## Regenerate docs/reference/rules.md, then build the documentation site
 	$(MAKE) -C docs html
 
