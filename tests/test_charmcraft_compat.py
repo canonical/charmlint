@@ -718,6 +718,13 @@ class TestUnknownTopLevelField:
         report = lint(tmp_charm)
         assert "CHARMCRAFT-004" not in {d.rule_id for d in list(report)}
 
+    @pytest.mark.parametrize("filename", ["charmcraft.yaml", "metadata.yaml"])
+    def test_version_is_valid_in_either_file(self, tmp_charm: pathlib.Path, filename: str):
+        """Charmcraft accepts 'version' in charmcraft.yaml, though it does nothing with it."""
+        (tmp_charm / filename).write_text("name: test\nversion: '1.0'\n")
+        report = lint(tmp_charm)
+        assert "CHARMCRAFT-004" not in {d.rule_id for d in list(report)}
+
     def test_contact_in_metadata_yaml_points_at_maintainers(self, tmp_charm: pathlib.Path):
         """Nothing reads a metadata.yaml 'contact'; its equivalent there is 'maintainers'."""
         (tmp_charm / "metadata.yaml").write_text("name: test\ncontact: me@example.com\n")

@@ -1260,6 +1260,8 @@ _KNOWN_CHARMCRAFT_FIELDS: frozenset[str] = frozenset({
     "terms",
     # Legacy (deprecated but still accepted).
     "charmhub",
+    # Accepted, though charmcraft does nothing with it.
+    "version",
     # Analysis / linting config inside the file.
     "analysis",
 })
@@ -1302,7 +1304,6 @@ _METADATA_ONLY_FIELDS: frozenset[str] = frozenset({
     "deployment",
     # Legacy (deprecated but still accepted).
     "format",
-    "version",
     # Legacy keys charmcraft still accepts here, but rejects in
     # charmcraft.yaml.
     "series",
