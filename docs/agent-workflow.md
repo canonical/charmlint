@@ -65,7 +65,17 @@ The agent measures every rule over the same charm corpus that [corpus.md](corpus
    - `AGENT_ALLOWLIST`: GitHub logins whose labels and reviews count, separated by commas.
    - `AGENT_BOT`: the bot's login (`prints-charming-bot`).
    - `AGENT_BOT_NAME` and `AGENT_BOT_EMAIL`: the commit author for the bot's commits. Use the bot's `noreply` address.
-   - `AGENT_MAX_OPEN_PRS` (optional, default 2) and `AGENT_BUDGET_USD` (optional, default 8; a hard issue costs $6-9, so give it more if its runs stop before the review fixes). The models each stage uses are set in `.github/agent/run.py`, and the key proxy forwards exactly those.
+   - `AGENT_MAX_OPEN_PRS` (optional, default 2) and `AGENT_BUDGET_USD` (optional, default 8; a hard issue costs $6-9, so give it more if its runs stop before the review fixes). The models each stage uses are set in `.github/agent/run.py`, and their providers in `.github/agent/key_proxy.py`; the key proxy forwards exactly those.
+   - `AGENT_MODELS` (optional), to change a stage's model or a model's provider without a change to the code, for instance when a provider stops serving a model. It's JSON, and either part can be left out:
+
+     ```json
+     {
+       "stages": {"plan": "moonshotai/kimi-k3"},
+       "routing": {"moonshotai/kimi-k3": {"only": ["fireworks"], "quantizations": ["fp8"]}}
+     }
+     ```
+
+     `stages` gives any of `plan`, `impl`, `classify`, `review`, `pr`, `trim` and `critique` a model, by its OpenRouter slug. `routing` pins a model to exactly one provider, by OpenRouter's provider slug, and optionally to the quantizations it may serve the model at; a model a stage uses needs a pin, here or in the code. The proxy adds zero data retention and no fallbacks to every pin, and refuses to start, so the run fails before any model call, if the value isn't valid. Pick providers from [OpenRouter's zero-data-retention endpoints](https://openrouter.ai/docs/guides/features/zdr): no others are allowed. The run notes the value it used.
    - `AGENT_MIN_CHARMS` (optional, default 600): the fewest charms a weekly corpus snapshot may have before it's saved; a snapshot with fewer means clones failed.
 5. Create the labels `agent`, `agent:plan-only`, `agent:running`, `agent:failed` and `needs design`.
 6. Check that the branch rules for the default branch require a review that the bot can't give, so its PRs can't be merged without a maintainer, and add a ruleset for `agent/issue-*` that blocks force-pushes, so the bot can't rewrite a maintainer's commits on its own branches. (A revision already stops if its branch moved while the agent worked, so this is a second line of defence.) Canonical manages this repository's branch rules centrally rather than in its settings, so both are a change there.

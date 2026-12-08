@@ -66,6 +66,7 @@ def test_cost_of_tokens_without_a_cost() -> None:
 @pytest.fixture
 def models(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(key_proxy.State, "models", frozenset({"z-ai/glm-5.3"}))
+    monkeypatch.setattr(key_proxy.State, "routing", key_proxy.pins())
 
 
 def request(**extra: object) -> dict:
@@ -76,7 +77,7 @@ def request(**extra: object) -> dict:
 def test_prepare_pins_the_provider_and_caps_the_output() -> None:
     data, reserve = key_proxy.prepare(request(provider={"only": ["cheap"]}, max_tokens=True))
     sent = json.loads(data)
-    assert sent["provider"] == key_proxy.ROUTING["z-ai/glm-5.3"]
+    assert sent["provider"] == {**key_proxy.ROUTING["z-ai/glm-5.3"], **key_proxy.REQUIRED_ROUTING}
     assert sent["max_tokens"] == key_proxy.MAX_OUTPUT_TOKENS
     assert reserve > key_proxy.MAX_OUTPUT_TOKENS * key_proxy.RESERVE_USD_PER_OUTPUT_TOKEN
 
@@ -208,3 +209,55 @@ def test_a_request_once_the_budget_is_spent_is_refused(monkeypatch: pytest.Monke
         client.close()
         server.shutdown()
     assert key_proxy.State.reserved == 0.5
+
+
+def test_every_pin_keeps_no_data_and_has_no_fallbacks() -> None:
+    overrides = json.dumps({"routing": {"a/b": {"only": ["p"]}}})
+    for pin in key_proxy.pins(overrides).values():
+        assert pin["zdr"] is True
+        assert pin["allow_fallbacks"] is False
+
+
+def test_an_override_replaces_a_pin_and_adds_one() -> None:
+    overrides = {
+        "stages": {"plan": "a/b"},
+        "routing": {
+            "z-ai/glm-5.3": {"only": ["other"]},
+            "a/b": {"only": ["p"], "quantizations": ["fp8", "bf16"]},
+        },
+    }
+    routing = key_proxy.pins(json.dumps(overrides))
+    assert routing["z-ai/glm-5.3"] == {"only": ["other"], **key_proxy.REQUIRED_ROUTING}
+    assert routing["a/b"]["quantizations"] == ["fp8", "bf16"]
+    assert routing["moonshotai/kimi-k2.7-code"]["only"] == ["coreweave"]
+
+
+@pytest.mark.parametrize("overrides", ["", "  ", "{}", '{"routing": {}}'])
+def test_no_override_leaves_the_pins(overrides: str) -> None:
+    assert key_proxy.pins(overrides).keys() == key_proxy.ROUTING.keys()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        "not json",
+        "[]",
+        {"models": {}},
+        {"routing": []},
+        {"routing": {"a/b": ["p"]}},
+        {"routing": {"a/b": {}}},
+        {"routing": {"a/b": {"only": "p"}}},
+        {"routing": {"a/b": {"only": []}}},
+        {"routing": {"a/b": {"only": ["p", "q"]}}},
+        {"routing": {"a/b": {"only": [""]}}},
+        {"routing": {"a/b": {"only": ["p"], "quantizations": "fp8"}}},
+        {"routing": {"a/b": {"only": ["p"], "quantizations": []}}},
+        {"routing": {"a/b": {"only": ["p"], "zdr": False}}},
+        {"routing": {"a/b": {"only": ["p"], "allow_fallbacks": True}}},
+        {"routing": {"a/b": {"only": ["p"], "order": ["q"]}}},
+    ],
+)
+def test_an_override_that_isnt_valid_is_refused(overrides: object) -> None:
+    text = overrides if isinstance(overrides, str) else json.dumps(overrides)
+    with pytest.raises(ValueError):
+        key_proxy.pins(text)

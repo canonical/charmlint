@@ -26,7 +26,8 @@ rounds) → trim → review (two focused reviewers + deterministic checks, fix
 rounds checked by re-review) → PR text. Each model call is a fresh pi process;
 the implementer's own fix rounds continue its session.
 
-Configuration is by environment variable (see ``Config``). The OpenRouter key
+Configuration is by environment variable (see ``Config``); ``CLA_MODELS`` takes
+the AGENT_MODELS repository variable (see ``stage_models`` and ``key_proxy.pins``). The OpenRouter key
 comes from ``OPENROUTER_API_KEY``; locally it falls back to pi's own
 ``~/.pi/agent/auth.json`` key.
 """
@@ -54,7 +55,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-from key_proxy import ROUTING
+from key_proxy import pins
 from trigger import parse_verdict
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -188,16 +189,50 @@ RECALL_LABELS = {"MISSED", "DEFERRED", "OK", "UNK"}  # and recall a grep hit
 RULE_CODE = ("src/charmlint/_rules/", "src/charmlint/_ast.py", "src/charmlint/_yaml.py")
 
 
+# The model each stage uses. The plan is checked by the other family, so its
+# blind spots differ.
+MODELS = {
+    "plan": "moonshotai/kimi-k2.7-code",
+    "impl": "z-ai/glm-5.3",
+    "classify": "moonshotai/kimi-k2.7-code",
+    "review": "moonshotai/kimi-k2.7-code",
+    "pr": "z-ai/glm-5.3",
+    "trim": "moonshotai/kimi-k2.7-code",
+    "critique": "z-ai/glm-5.3",
+}
+
+
+def stage_models(overrides: str = "") -> dict[str, str]:
+    """MODELS, with the `stages` of an AGENT_MODELS value on top.
+
+    ValueError, with the reason, for a value that isn't valid; `pins` checks the rest.
+    """
+    data = json.loads(overrides) if overrides.strip() else {}
+    stages = data.get("stages", {}) if isinstance(data, dict) else None
+    if not isinstance(stages, dict):
+        raise ValueError("AGENT_MODELS `stages` maps stages to models")
+    if unknown := sorted(set(stages) - MODELS.keys()):
+        raise ValueError(f"no stage {', '.join(unknown)}; the stages are {', '.join(MODELS)}")
+    if any(not isinstance(m, str) or not m for m in stages.values()):
+        raise ValueError("AGENT_MODELS `stages` gives each stage a model's OpenRouter slug")
+    return {**MODELS, **stages}
+
+
+_MODELS = stage_models(os.environ.get("CLA_MODELS", ""))
+
+
 @dataclasses.dataclass
 class Config:
-    plan_model: str = os.environ.get("CLA_PLAN_MODEL", "moonshotai/kimi-k2.7-code")
-    impl_model: str = os.environ.get("CLA_IMPL_MODEL", "z-ai/glm-5.3")
-    classify_model: str = os.environ.get("CLA_CLASSIFY_MODEL", "moonshotai/kimi-k2.7-code")
-    review_model: str = os.environ.get("CLA_REVIEW_MODEL", "moonshotai/kimi-k2.7-code")
-    pr_model: str = os.environ.get("CLA_PR_MODEL", "z-ai/glm-5.3")
-    trim_model: str = os.environ.get("CLA_TRIM_MODEL", "moonshotai/kimi-k2.7-code")
-    # The plan is checked by the other family, so its blind spots differ.
-    critique_model: str = os.environ.get("CLA_CRITIQUE_MODEL", "z-ai/glm-5.3")
+    plan_model: str = os.environ.get("CLA_PLAN_MODEL", _MODELS["plan"])
+    impl_model: str = os.environ.get("CLA_IMPL_MODEL", _MODELS["impl"])
+    classify_model: str = os.environ.get("CLA_CLASSIFY_MODEL", _MODELS["classify"])
+    review_model: str = os.environ.get("CLA_REVIEW_MODEL", _MODELS["review"])
+    pr_model: str = os.environ.get("CLA_PR_MODEL", _MODELS["pr"])
+    trim_model: str = os.environ.get("CLA_TRIM_MODEL", _MODELS["trim"])
+    critique_model: str = os.environ.get("CLA_CRITIQUE_MODEL", _MODELS["critique"])
+    routing: dict[str, dict] = dataclasses.field(
+        default_factory=lambda: pins(os.environ.get("CLA_MODELS", ""))
+    )
     # Off by default: in its first runs on real issues it never raised a
     # point, at about $1 each, which a run's budget needs for review fixes.
     critique: bool = os.environ.get("CLA_CRITIQUE", "0") != "0"
@@ -314,9 +349,9 @@ class Pipeline:
     def _setup_pi(self) -> None:
         self.agent_dir.mkdir(parents=True, exist_ok=True)
         overrides = {
-            model: {"compat": {"openRouterRouting": ROUTING[model]}}
+            model: {"compat": {"openRouterRouting": self.config.routing[model]}}
             for model in models(self.config)
-            if model in ROUTING
+            if model in self.config.routing
         }
         openrouter: dict = {"modelOverrides": overrides}
         # In CI the key stays with a proxy outside the agent's reach (key_proxy.py),

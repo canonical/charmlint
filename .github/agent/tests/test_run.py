@@ -4,6 +4,7 @@ title, recall patterns, and restoring the repository and stopping a stage."""
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 import subprocess
@@ -570,4 +571,25 @@ def test_out_of_credit(errors: list[str], reason: str) -> None:
 
 def test_every_default_model_is_pinned_to_a_provider() -> None:
     # The key proxy refuses to start with a model it can't pin.
-    assert set(run.models()) <= run.ROUTING.keys()
+    assert set(run.MODELS.values()) <= run.pins().keys()
+
+
+def test_stage_models_overrides_only_the_stages_it_names() -> None:
+    models = run.stage_models(json.dumps({"stages": {"plan": "a/b"}, "routing": {}}))
+    assert models == {**run.MODELS, "plan": "a/b"}
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        "not json",
+        {"stages": []},
+        {"stages": {"planning": "a/b"}},
+        {"stages": {"plan": ""}},
+        {"stages": {"plan": 1}},
+    ],
+)
+def test_stage_models_refuses_what_isnt_valid(overrides: object) -> None:
+    text = overrides if isinstance(overrides, str) else json.dumps(overrides)
+    with pytest.raises(ValueError):
+        run.stage_models(text)
