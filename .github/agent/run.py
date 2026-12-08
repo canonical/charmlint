@@ -313,11 +313,11 @@ class Pipeline:
 
     def _setup_pi(self) -> None:
         self.agent_dir.mkdir(parents=True, exist_ok=True)
-        overrides = {}
-        for model in models(self.config):
-            for prefix, routing in ROUTING.items():
-                if model.startswith(prefix):
-                    overrides[model] = {"compat": {"openRouterRouting": routing}}
+        overrides = {
+            model: {"compat": {"openRouterRouting": ROUTING[model]}}
+            for model in models(self.config)
+            if model in ROUTING
+        }
         openrouter: dict = {"modelOverrides": overrides}
         # In CI the key stays with a proxy outside the agent's reach (key_proxy.py),
         # and pi gets a placeholder key and the proxy's address.

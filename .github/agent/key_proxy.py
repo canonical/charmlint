@@ -6,7 +6,7 @@ another user, and pi is pointed here with a placeholder key. Everything the
 runner enforces lives here, because the agent can rewrite or stop anything
 running as its own user:
 
-- only the listed models, each pinned to its first-party provider;
+- only the listed models, each pinned to one zero-data-retention provider;
 - no fallback models, plugins (such as web search), routing overrides,
   server-side tools or files and images for OpenRouter to fetch: they reach
   other models or the network, or are billed in ways the reservation
@@ -50,14 +50,29 @@ HOP_BY_HOP = {
     "content-length",
     "accept-encoding",
 }
-# Pin each model to its first-party provider: the cheap OpenRouter providers
-# serve these models at fp4, and routing between providers is the largest
-# source of run-to-run variation. `order` is not honoured reliably once other
+# Pin each model to one provider that keeps no data (OpenRouter's ZDR): the
+# organisation's OpenRouter guardrail refuses every other endpoint, the
+# first-party ones included. The provider is one that serves the model at its
+# released precision, since the cheap ones serve these models at fp4, and
+# routing between providers is the largest source of run-to-run variation.
+# `zdr` and `quantizations` make a provider that changes either fail the request
+# rather than serve it differently. `order` is not honoured reliably once other
 # filters apply; `only` is. The pipeline asks for the same routing (run.py
 # imports this), and the proxy sets it whatever was asked.
 ROUTING = {
-    "z-ai/": {"only": ["z-ai"], "allow_fallbacks": False},
-    "moonshotai/": {"only": ["moonshotai"], "allow_fallbacks": False},
+    "z-ai/glm-5.3": {
+        "only": ["sail-research"],
+        "zdr": True,
+        "quantizations": ["fp8"],
+        "allow_fallbacks": False,
+    },
+    # Kimi K2 models are released at int4.
+    "moonshotai/kimi-k2.7-code": {
+        "only": ["coreweave"],
+        "zdr": True,
+        "quantizations": ["int4"],
+        "allow_fallbacks": False,
+    },
 }
 # When a response carries token counts but no cost, assume a price above any
 # allowed model's, so the cap errs towards stopping early.
@@ -109,8 +124,7 @@ def prepare(body: object) -> tuple[bytes, float]:
             url = str((part.get("image_url") or {}).get("url", "")) if kind == "image_url" else ""
             if kind != "text" and not (kind == "image_url" and url.startswith("data:")):
                 raise PermissionError(f"content of type {kind} isn't allowed")
-    routing = next((r for prefix, r in ROUTING.items() if model.startswith(prefix)), None)
-    if routing:
+    if routing := ROUTING.get(model):
         body["provider"] = routing
     # Always report the cost, so the cap can count it.
     body["usage"] = {"include": True}
@@ -290,8 +304,8 @@ def main() -> None:
         raise SystemExit("no key on standard input")
     State.budget = args.budget
     State.models = frozenset(m.strip() for m in args.models.split(",") if m.strip())
-    # Every model is pinned to its own provider: refuse one that can't be.
-    if unpinned := sorted(m for m in State.models if not any(m.startswith(p) for p in ROUTING)):
+    # Every model is pinned to a provider: refuse one that isn't.
+    if unpinned := sorted(State.models - ROUTING.keys()):
         raise SystemExit(f"no provider pin for {', '.join(unpinned)}")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     server.serve_forever()

@@ -566,3 +566,8 @@ def test_other_recall_labels_stand(row: dict, flagged: list[dict]) -> None:
 )
 def test_out_of_credit(errors: list[str], reason: str) -> None:
     assert run.out_of_credit(errors) == reason
+
+
+def test_every_default_model_is_pinned_to_a_provider() -> None:
+    # The key proxy refuses to start with a model it can't pin.
+    assert set(run.models()) <= run.ROUTING.keys()

@@ -76,7 +76,7 @@ def request(**extra: object) -> dict:
 def test_prepare_pins_the_provider_and_caps_the_output() -> None:
     data, reserve = key_proxy.prepare(request(provider={"only": ["cheap"]}, max_tokens=True))
     sent = json.loads(data)
-    assert sent["provider"] == key_proxy.ROUTING["z-ai/"]
+    assert sent["provider"] == key_proxy.ROUTING["z-ai/glm-5.3"]
     assert sent["max_tokens"] == key_proxy.MAX_OUTPUT_TOKENS
     assert reserve > key_proxy.MAX_OUTPUT_TOKENS * key_proxy.RESERVE_USD_PER_OUTPUT_TOKEN
 
