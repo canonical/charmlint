@@ -1,7 +1,7 @@
 name: Agent
 
 # Turns approved issues into PRs, and revises those PRs after review. See
-# docs/agent-workflow.md. Three jobs: triage (no model, decides what to run),
+# .github/agent/README.md. Three jobs: triage (no model, decides what to run),
 # agent (the models, with no GitHub write access and no readable key), and
 # publish (the bot's token, no model, and every check that matters).
 
