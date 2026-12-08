@@ -512,17 +512,22 @@ class TestUnknownTopLevelField:
         assert diags[0].fix_hint is None
 
     @pytest.mark.parametrize(
-        ("key", "value"),
-        [("series", ["focal"]), ("min-juju-version", "2.9")],
+        ("key", "value", "hint"),
+        [
+            ("series", ["focal"], "Remove it; 'base' or 'platforms' sets where the charm runs"),
+            ("min-juju-version", "2.9", "Use an 'assumes' entry of 'juju >= <version>' instead"),
+            ("contact", "me@example.com", "Use 'links.contact' instead"),
+        ],
     )
-    def test_legacy_fields_belong_in_metadata_yaml(
-        self, tmp_charm: pathlib.Path, key: str, value: object
+    def test_replaced_fields_get_their_replacement(
+        self, tmp_charm: pathlib.Path, key: str, value: object, hint: str
     ):
-        """Charmcraft 4.5.1 accepts these in metadata.yaml but rejects them here."""
+        """Charmcraft rejects these here, and moving them to metadata.yaml isn't the fix."""
         write_charmcraft_yaml(tmp_charm, {"name": "test", key: value})
         report = lint(tmp_charm)
         [diag] = [d for d in list(report) if d.rule_id == "CHARMCRAFT-004"]
-        assert diag.message == f"Field '{key}' is valid in metadata.yaml but not charmcraft.yaml"
+        assert diag.message == f"Field '{key}' isn't valid in charmcraft.yaml"
+        assert diag.fix_hint == hint
 
     def test_path_is_charmcraft_yaml(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test", "sumary": "oops"})
@@ -713,14 +718,14 @@ class TestUnknownTopLevelField:
         report = lint(tmp_charm)
         assert "CHARMCRAFT-004" not in {d.rule_id for d in list(report)}
 
-    @pytest.mark.parametrize("filename", ["charmcraft.yaml", "metadata.yaml"])
-    def test_contact_is_flagged_in_either_file(self, tmp_charm: pathlib.Path, filename: str):
-        """'contact' is now 'links.contact', and nothing reads it in metadata.yaml."""
-        (tmp_charm / filename).write_text("name: test\ncontact: me@example.com\n")
+    def test_contact_in_metadata_yaml_points_at_maintainers(self, tmp_charm: pathlib.Path):
+        """Nothing reads a metadata.yaml 'contact'; its equivalent there is 'maintainers'."""
+        (tmp_charm / "metadata.yaml").write_text("name: test\ncontact: me@example.com\n")
         report = lint(tmp_charm)
         [diag] = [d for d in list(report) if d.rule_id == "CHARMCRAFT-004"]
-        assert diag.path == filename
-        assert "'contact'" in diag.message
+        assert diag.path == "metadata.yaml"
+        assert diag.message == "Field 'contact' isn't valid in metadata.yaml"
+        assert diag.fix_hint == "Use 'maintainers' instead"
 
 
 class TestUnknownResourceField:

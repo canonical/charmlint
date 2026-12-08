@@ -336,6 +336,17 @@ class UnknownTopLevelField(Rule):
             )
             if key in known:
                 continue
+            replacement = _REPLACED_FIELDS.get((source, key))
+            if replacement is not None:
+                diagnostics.append(
+                    self.diagnostic(
+                        f"Field '{key}' isn't valid in {source}",
+                        path=source,
+                        line=field.line,
+                        fix_hint=replacement,
+                    )
+                )
+                continue
             # A key that is valid in the *other* file is a misplaced field
             # rather than a typo, and saying so is more useful than a
             # "did you mean" hint that has nothing close to suggest.
@@ -1305,6 +1316,19 @@ _METADATA_ONLY_FIELDS: frozenset[str] = frozenset({
 _KNOWN_METADATA_FIELDS: frozenset[str] = _METADATA_ONLY_FIELDS | (
     _KNOWN_CHARMCRAFT_FIELDS - _BUILD_ONLY_FIELDS
 )
+
+# Keys that a newer key replaces, by the file they're found in, with what to
+# use instead. Each is reported with that fix rather than as misplaced, since
+# moving it to the other file isn't the fix: a charm with `platforms` usually
+# has no metadata.yaml, and nothing reads a metadata.yaml `contact`.
+_REPLACED_FIELDS: dict[tuple[str, str], str] = {
+    ("charmcraft.yaml", "series"): "Remove it; 'base' or 'platforms' sets where the charm runs",
+    ("charmcraft.yaml", "min-juju-version"): (
+        "Use an 'assumes' entry of 'juju >= <version>' instead"
+    ),
+    ("charmcraft.yaml", "contact"): "Use 'links.contact' instead",
+    ("metadata.yaml", "contact"): "Use 'maintainers' instead",
+}
 
 # Keys recognised inside a ``resources.<name>`` block.
 _KNOWN_RESOURCE_FIELDS: frozenset[str] = frozenset({
