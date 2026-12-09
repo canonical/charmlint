@@ -1,7 +1,4 @@
 # Leave a blank line at the end of this file to support concatenation
-allowlisted
-bot's
-cgroup
 charmlint
 configurators
 Cookiecutter
@@ -10,16 +7,12 @@ craftctl
 hardcoded
 hyrum
 iterable
-Kimi
 liveness
-maintainer's
 misconfigured
 mixin
 [Mm]onorepo
-PR's
 pyright
 reimplementation
-ruleset
 snapcraftctl
 subprocess
 systemd

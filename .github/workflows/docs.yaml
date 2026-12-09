@@ -5,6 +5,8 @@ on:
     branches:
       - main
   pull_request:
+    # Keep this list in step with the paths that the post_checkout job in
+    # .readthedocs.yaml checks before building a pull request.
     paths:
       - "docs/**"
       - ".readthedocs.yaml"
@@ -35,9 +37,6 @@ jobs:
       fail-fast: false
       matrix:
         check:
-          # Read the Docs builds with warnings as errors, so check that here too.
-          - name: Build check
-            target: html
           - name: Spelling check
             target: spelling
           - name: Link check

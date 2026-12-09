@@ -113,13 +113,10 @@ html_static_path = ["_static"]
 # Redirects #
 #############
 
-# Add redirects to the 'redirects.txt' file
-# https://sphinxext-rediraffe.readthedocs.io/en/latest/
-
-# To set up redirects in the Read the Docs project dashboard:
+# Redirects are set up in the Read the Docs project dashboard:
 # https://docs.readthedocs.io/en/stable/guides/redirects.html
 
-rediraffe_redirects = "redirects.txt"
+rediraffe_redirects = {}  # Set to "redirects.txt" to enable client-side redirects.
 
 # Strips '/index.html' from destination URLs when building with 'dirhtml'
 rediraffe_dir_only = True
