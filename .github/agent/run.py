@@ -59,7 +59,13 @@ from trigger import parse_verdict
 
 HERE = pathlib.Path(__file__).resolve().parent
 PROMPTS = HERE / "prompts"
-CORPUS_RUN = HERE / "corpus_run.py"
+# The workflow copies tools/corpus_run.py in beside the pipeline; in a
+# checkout it's still under tools/.
+CORPUS_RUN = (
+    HERE / "corpus_run.py"
+    if (HERE / "corpus_run.py").exists()
+    else HERE.parents[1] / "tools" / "corpus_run.py"
+)
 RECALL_GREP = HERE / "recall_grep.py"
 LOOSE_PREFIX = "(?i)^(?=.*\\b"  # how a loosened pattern starts
 # For every ``make test``, the implementer's and the checks': the pipeline's

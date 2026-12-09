@@ -33,21 +33,18 @@ uvx charmlint /path/to/charm
 {doc}`Tutorial <tutorial/getting-started>`
 ```
 
-```{slice} Command line
-{doc}`Reference <reference/cli>` slice
+```{slice} CLI
+{doc}`Command reference <reference/cli>`
+{doc}`Configuration <reference/configuration>`
 ```
 
 ```{slice} Rules
-{doc}`All rules <reference/rules>`
-{doc}`ID scheme <reference/id-scheme>`
+{doc}`Full list <reference/rules>`
+{doc}`Categories <reference/id-scheme>`
 ```
 
-```{slice} Configuration
-{doc}`Reference <reference/configuration>` slice
-```
-
-```{slice} Releases
-{doc}`Versioning <explanation/versioning>`
+```{slice} Versioning scheme
+{doc}`Overview <explanation/versioning>`
 ```
 ````
 
