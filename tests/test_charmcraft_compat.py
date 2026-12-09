@@ -421,6 +421,18 @@ class TestEntrypoint:
         (tmp_charm / "src" / "charm.py").chmod(0o644)
         assert self._ids(tmp_charm) == []
 
+    def test_git_mode_from_the_index_git_index_file_names(
+        self, tmp_charm: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # In a commit hook, the index being committed isn't .git/index.
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        shutil.copy(tmp_charm / ".git" / "index", tmp_charm / ".git" / "next-index")
+        self._git(tmp_charm, "update-index", "--chmod=+x", "src/charm.py")
+        monkeypatch.chdir(tmp_charm)
+        monkeypatch.setenv("GIT_INDEX_FILE", ".git/next-index")
+        [diag] = self._ids(tmp_charm)
+        assert "not executable" in diag.message
+
     def test_git_mode_for_a_charm_below_the_repository_root(self, tmp_charm: pathlib.Path):
         self._commit_entrypoint(tmp_charm.parent, tmp_charm)
         [diag] = self._ids(tmp_charm)

@@ -1131,7 +1131,13 @@ def _indexed_mode(charm_dir: pathlib.Path, relative: str) -> int | None:
     git_dir = _git_dir(root / ".git")
     if git_dir is None:
         return None
-    data = _read_regular_file(git_dir / "index")
+    # Inside a commit hook git points GIT_INDEX_FILE at the index being
+    # committed, which is what the rule should see. It comes from whoever runs
+    # charmlint rather than from the repository, so it's safe to follow, and
+    # a relative path is relative to the current directory, as it is for git.
+    index_file = os.environ.get("GIT_INDEX_FILE")
+    index = pathlib.Path(index_file).absolute() if index_file else git_dir / "index"
+    data = _read_regular_file(index)
     if data is None:
         return None
     hash_size = _hash_size(git_dir)
