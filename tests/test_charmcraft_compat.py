@@ -11,7 +11,7 @@ import pytest
 
 from charmlint._linter import lint
 from charmlint._models import CharmContext, Diagnostic, LintReport, Severity
-from charmlint._rules.charmcraft_compat import Entrypoint
+from charmlint._rules.charmcraft_compat import Entrypoint, _varint
 from tests.conftest import write_charm_source, write_charmcraft_yaml
 
 _OPS_MAIN = "import ops\n\nops.main(ops.CharmBase)\n"
@@ -464,8 +464,10 @@ class TestEntrypoint:
             b"DIRC",
             b"DIRC\x00\x00\x00\x02\x00\x00\x00\x05",
             b"DIRC\x00\x00\x00\x09" + bytes(8),
+            # Version 4, one entry, then a path-prefix length that never ends.
+            b"DIRC\x00\x00\x00\x04\x00\x00\x00\x01" + bytes(62) + b"\x80" * 200_000,
         ],
-        ids=["empty", "no-header", "truncated", "unknown-version"],
+        ids=["empty", "no-header", "truncated", "unknown-version", "v4-endless-varint"],
     )
     def test_unreadable_index_falls_back_to_the_filesystem(
         self, tmp_charm: pathlib.Path, index: bytes
@@ -475,6 +477,11 @@ class TestEntrypoint:
         (tmp_charm / ".git").mkdir()
         (tmp_charm / ".git" / "index").write_bytes(index)
         assert self._ids(tmp_charm) == []
+
+    def test_index_varint_stops_once_past_the_limit(self):
+        value, offset = _varint(b"\x80" * 1000 + b"\x00", 0, limit=300)
+        assert value is None
+        assert offset <= 3
 
     @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
     def test_index_that_is_a_fifo_is_not_read(self, tmp_charm: pathlib.Path):

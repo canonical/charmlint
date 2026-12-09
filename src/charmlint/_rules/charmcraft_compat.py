@@ -1227,9 +1227,9 @@ def _index_mode(data: bytes, path: bytes, *, hash_size: int) -> int | None:
         if version == 4:
             # The path drops a number of bytes from the end of the previous
             # entry's, then adds the NUL-terminated rest; no padding.
-            strip, offset = _varint(data, offset)
+            strip, offset = _varint(data, offset, limit=len(previous))
             end = data.find(b"\0", offset)
-            if strip is None or end < 0 or strip > len(previous):
+            if strip is None or end < 0:
                 return None
             name = previous[: len(previous) - strip] + data[offset:end]
             offset = end + 1
@@ -1252,16 +1252,21 @@ def _index_mode(data: bytes, path: bytes, *, hash_size: int) -> int | None:
     return found
 
 
-def _varint(data: bytes, offset: int) -> tuple[int | None, int]:
+def _varint(data: bytes, offset: int, *, limit: int) -> tuple[int | None, int]:
     """Decode the variable-length integer git's index version 4 uses.
 
-    Returns the value (None if the data ends first) and the offset after it.
+    Returns the value (None if the data ends first, or the value passes
+    ``limit``) and the offset after it. The value only grows with each byte,
+    so stopping at the limit keeps a long run of continuation bytes from
+    building an ever larger number.
     """
     value = -1
     while offset < len(data):
         byte = data[offset]
         offset += 1
         value = ((value + 1) << 7) | (byte & 0x7F)
+        if value > limit:
+            return None, offset
         if not byte & 0x80:
             return value, offset
     return None, offset
