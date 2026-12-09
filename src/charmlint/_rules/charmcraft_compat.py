@@ -1165,10 +1165,12 @@ def _read_regular_file(path: pathlib.Path) -> bytes | None:
     """Return the contents of ``path`` if it is a regular file, else None.
 
     Everything under ``.git`` is the charm author's to arrange, and a FIFO
-    or a device there would never finish reading.
+    or a device there would never finish reading. Nor would a symlink to
+    something like ``/proc/kmsg``, which counts as a regular file, so a
+    symlink isn't followed; git doesn't write these files as symlinks.
     """
     try:
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             return None
         return path.read_bytes()
     except OSError:

@@ -531,6 +531,13 @@ class TestEntrypoint:
         assert value is None
         assert offset <= 3
 
+    def test_index_that_is_a_symlink_is_not_read(self, tmp_charm: pathlib.Path):
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        index = tmp_charm / ".git" / "index"
+        index.rename(tmp_charm / ".git" / "real-index")
+        index.symlink_to("real-index")
+        assert self._ids(tmp_charm) == []
+
     @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
     def test_index_that_is_a_fifo_is_not_read(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test"})
