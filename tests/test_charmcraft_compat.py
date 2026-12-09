@@ -1,10 +1,12 @@
 """Tests for charmcraft-compatible rules."""
 
+import contextlib
 import os
 import pathlib
 import re
 import shutil
 import subprocess
+import threading
 from collections.abc import Callable
 
 import pytest
@@ -540,11 +542,28 @@ class TestEntrypoint:
 
     @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
     def test_index_that_is_a_fifo_is_not_read(self, tmp_charm: pathlib.Path):
-        write_charmcraft_yaml(tmp_charm, {"name": "test"})
-        write_charm_source(tmp_charm, "import ops\n")
-        (tmp_charm / ".git").mkdir()
-        os.mkfifo(tmp_charm / ".git" / "index")
-        assert self._ids(tmp_charm) == []
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        index = tmp_charm / ".git" / "index"
+        recorded = index.read_bytes()
+        index.unlink()
+        os.mkfifo(index)
+
+        # If the FIFO is ever read, this gives the reader an index that says
+        # the entrypoint isn't executable, then ends it, so the test fails
+        # rather than hangs.
+        def feed():
+            # Unread, the FIFO is closed under it: that's the passing case.
+            with contextlib.suppress(BrokenPipeError), index.open("wb") as fifo:
+                fifo.write(recorded)
+
+        feeder = threading.Thread(target=feed, daemon=True)
+        feeder.start()
+        try:
+            assert self._ids(tmp_charm) == []
+        finally:
+            # Opening the read end lets an unused feeder finish.
+            os.close(os.open(index, os.O_RDONLY | os.O_NONBLOCK))
+            feeder.join(timeout=5)
 
     def test_repository_config_never_runs_a_program(self, tmp_charm: pathlib.Path):
         # git runs core.fsmonitor for commands such as ls-files, so a charm
