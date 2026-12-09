@@ -31,18 +31,18 @@ make format    # apply safe lint fixes, then format
 
 ## Rule reference
 
-`docs/rules.md` is generated from the rule registry — its ID, name, default severity, description, reference URL and class docstring. Run `make docs` after adding or changing a rule; CI fails if the page is stale. Never hand-edit the page: a rule's docstring is the text that appears on it, so improve it there.
+`docs/reference/rules.md` is generated from the rule registry — its ID, name, default severity, description, reference URL and class docstring. Run `make rules-doc` after adding or changing a rule; CI fails if the page is stale. Never hand-edit the page: a rule's docstring is the text that appears on it, so improve it there.
 
 ## Corpus measurements
 
-A new or changed rule needs a TP/FP table over the hyrum cache (`~/.cache/hyrum/charms`) before review. Enumerate charms and report results as described in [docs/corpus.md](docs/corpus.md) — the cache contains build trees and mirrored repos, so an ad-hoc `rglob` gives a different denominator every time (~1970 directories vs 655 charms).
+A new or changed rule needs a TP/FP table over the hyrum cache (`~/.cache/hyrum/charms`) before review. Enumerate charms and report results as described in [CONTRIBUTING.md](CONTRIBUTING.md#measure-a-rule-over-the-corpus) — the cache contains build trees and mirrored repos, so an ad-hoc `rglob` gives a different denominator every time (~1970 directories vs 655 charms).
 
 Label a finding by whether the reason for the rule holds in that charm, not by whether the code matches what the rule was written to find: a finding can match the pattern exactly and still be a false positive. For example, STATUS-001 exists because a handler observed only for a non-repeating event such as `install` never runs again, so `BlockedStatus` set there can't clear. The rule skips a handler that is also observed for `config-changed`, but it only sees the observe calls in the module that defines the handler. If `src/base.py` observes `install` for `_on_setup` and `charm.py` also observes `config_changed` for it, STATUS-001 reports `_on_setup`, and the code in `src/base.py` does match what the rule looks for. Label it a false positive anyway: `config-changed` runs the handler again, so the reason for the rule doesn't hold. The rule isn't wrong to report it; the label is what records that this finding doesn't matter.
 
 ## Conventions
 
 - Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/); PR-title types enforced by `.github/workflows/validate-pr-title.yaml` (see [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests) for the list).
-- Rule IDs follow `CATEGORY-###` (`SECURITY-001`, `METADATA-003`) — see [docs/id-scheme.md](docs/id-scheme.md) for the category catalogue.
+- Rule IDs follow `CATEGORY-###` (`SECURITY-001`, `METADATA-003`) — see [docs/reference/id-scheme.md](docs/reference/id-scheme.md) for the category catalogue.
 - Runtime dependencies are kept minimal (PyYAML only); the `_pypi_attest.py` helper is stdlib-only by design.
 
 ## Writing a rule
