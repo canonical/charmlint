@@ -39,7 +39,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/agent
+          sparse-checkout: |
+            .github/agent
+            tools
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
           enable-cache: false
@@ -65,7 +67,7 @@ jobs:
           # the newest snapshot, so a partial one isn't saved.
           charms=$(uv run --no-project --python 3.12 --with pyyaml python -I -c '
           import pathlib, sys
-          sys.path.insert(0, ".github/agent")
+          sys.path.insert(0, "tools")
           from corpus_run import charm_dirs
           print(sum(1 for _ in charm_dirs(pathlib.Path(sys.argv[1]))))
           ' "$RUNNER_TEMP/corpus")

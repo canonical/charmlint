@@ -29,17 +29,14 @@ uvx charmlint /path/to/charm
 ## In this documentation
 
 ````{domain}
-```{slice} Command line
-{doc}`Reference <reference/cli>` slice
+```{slice} CLI
+{doc}`Command reference <reference/cli>`
+{doc}`Configuration <reference/configuration>`
 ```
 
 ```{slice} Rules
-{doc}`All rules <reference/rules>`
-{doc}`ID scheme <reference/id-scheme>`
-```
-
-```{slice} Configuration
-{doc}`Reference <reference/configuration>` slice
+{doc}`Full list <reference/rules>`
+{doc}`Categories <reference/id-scheme>`
 ```
 
 ```{slice} Releases and security
