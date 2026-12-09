@@ -15,7 +15,8 @@ build:
     post_checkout:
     - git fetch --unshallow || true
     # Cancel building pull requests that don't change the docs, or the modules the CLI
-    # page's help text comes from.
+    # page's help text comes from. Keep this list in step with the pull_request paths
+    # in .github/workflows/docs.yaml.
     # If there are no changes (git diff exits with 0) we force the command to return with 183.
     # This is a special exit code on Read the Docs that will cancel the build immediately.
     # https://docs.readthedocs.io/en/stable/build-customization.html#cancel-build-based-on-a-condition

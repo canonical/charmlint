@@ -24,11 +24,11 @@ make format    # apply safe lint fixes, then format
 
 `pre-commit` runs the same checks (config in `.pre-commit-config.yaml`).
 
-A new or changed rule needs measurements over the charm corpus before review - see [docs/corpus.md](docs/corpus.md).
+A new or changed rule needs measurements over the charm corpus before review - see [Measure a rule over the corpus](#measure-a-rule-over-the-corpus).
 
 [docs/reference/rules.md](docs/reference/rules.md) is generated from the rule registry (CI fails if it's stale). After adding or changing a rule, regenerate it with `make rules-doc`. Don't edit the page by hand; improve the rule docstrings instead.
 
-The documentation site is built with [Sphinx Stack](https://github.com/canonical/sphinx-stack). To build it locally, run `make docs-site`. The other checks, such as `make spelling` and `make linkcheck`, run from the `docs` directory.
+The documentation site is built with [Sphinx Stack](https://github.com/canonical/sphinx-stack). To build it locally, run `make docs`, which also regenerates the rules page. The other checks, such as `make spelling` and `make linkcheck`, run from the `docs` directory.
 
 # Develop in a workshop
 
@@ -40,7 +40,7 @@ workshop launch dev
 workshop run dev lint
 ```
 
-The `format`, `lint`, `test`, `rules-doc`, and `rules-doc-check` actions run the `make` targets with the same names. The workshop keeps its virtual environment outside the project directory, so it doesn't share or overwrite the `.venv` on your host.
+The `format`, `lint`, `test`, `rules-doc`, `rules-doc-check`, and `docs` actions run the `make` targets with the same names. The workshop keeps its virtual environments outside the project directory, so it doesn't share or overwrite the `.venv` or `docs/.venv` on your host. The `docs` action writes the built site to `docs/_build` in the project, so you can open it on your host.
 
 The `charmlint` action runs charmlint from your checkout against the charms in `~/charms` in the workshop. That directory is a read-only mount, and it starts out empty. To lint a charm on your host, stop the workshop and point the mount at the charm:
 
@@ -88,13 +88,35 @@ For a rule PR:
 * One rule (or one group of rules that share a factory) per PR. Helpers that several rules share land in their own PR first.
 * Rule IDs are `CATEGORY-###`, as described in [docs/reference/id-scheme.md](docs/reference/id-scheme.md). A number in an older issue's title (`CORR008`, say) isn't reserved: the ID is assigned when the rule is written.
 * Include the rule's tests, the `_rules/__init__.py` import if it adds a module, and the regenerated `docs/reference/rules.md`.
-* Put the corpus measurements in the PR description, counted as [docs/corpus.md](docs/corpus.md) describes. If the false-positive rate isn't close to zero, tighten the rule and measure again.
+* Put the corpus measurements in the PR description, counted as [Measure a rule over the corpus](#measure-a-rule-over-the-corpus) describes. If the false-positive rate isn't close to zero, tighten the rule and measure again.
+
+## Measure a rule over the corpus
+
+A new or changed rule is reviewed on its true-positive / false-positive rate over the charms in the [hyrum](https://github.com/canonical/hyrum) cache (`~/.cache/hyrum/charms` by default), not just on its unit tests. The cache isn't a curated corpus: it holds build trees, vendored copies, and the same charm mirrored under more than one owner. The numbers only mean something if everyone counts the same way, so use `make corpus`, which runs every rule in your working tree over the cache:
+
+```bash
+make corpus                                   # writes corpus-findings.jsonl
+make corpus CORPUS_ARGS="--limit 20"          # a quick smoke test
+```
+
+A charm is the outermost directory holding a `charmcraft.yaml`, ignoring build and vendor noise (`.tox`, `tests/`, Cookiecutter templates, and so on), and deduplicated by the `name` it declares. That gives around 650 charms; counting every `charmcraft.yaml` in the cache gives around 1970. The enumeration is `charm_dirs()` in `tools/corpus_run.py`.
+
+Each line of the output is one finding: `charm`, `name`, `rule_id`, `severity`, `path`, `line` and `message`. Filter it to the rule you're measuring (`jq 'select(.rule_id == "MY-001")'`) and check each finding against the charm's source. A `FATAL` finding is a file charmlint couldn't read: count those separately, as they're neither true nor false positives, and they're usually not caused by your change.
+
+`make corpus` runs on the newest Python release, because `ast` parses with the grammar of the interpreter running it. A charm that uses newer syntax (3.14's unparenthesised `except A, B:`, say) is a `FATAL` on an older Python. Those are still real for anyone running charmlint on the oldest supported Python, but they aren't what the measurement is for.
+
+Report two things in the PR description:
+
+- **The absolute table**: TP / FP / UNK per rule, and the FP rate. Verify each finding against the source with a check written separately from the rule, so that a bug in the rule can't validate itself. Beware the obvious trap: `ops.interface_aws` normalises to `ops-interface-aws`, so a verifier matching on `startswith("ops")` will disagree with a correct rule.
+- **The delta against main**, for a changed rule: run `make corpus` again against main (`git worktree add ../charmlint-main upstream/main`, then `make corpus CORPUS_CHECKOUT=../charmlint-main CORPUS_OUT=main-findings.jsonl`), and compare the two by `(charm, rule_id)`. That shows whether a guard removed exactly the false positives it was meant to, and nothing else.
+
+A new rule has no findings on main, so report only the table.
 
 # AI
 
 You're welcome to submit pull requests that are partly or entirely generated using generative AI tools. However, you must review the code yourself before moving the PR out of draft -- by submitting the PR, you are claiming personal responsibility for its quality and suitability. If you are not capable of reviewing the PR, please do not submit it (maybe you'd like to open an issue instead). PRs that are clearly (co-)authored by tools will be closed without review unless there is a human author that claims responsibility for the PR.
 
-The project's own agent opens draft PRs as `prints-charming-bot` for issues a maintainer has approved, as [docs/agent-workflow.md](docs/agent-workflow.md) describes. The maintainer who reviews one and takes it out of draft is the human author who claims responsibility for it.
+The project's own agent opens draft PRs as `prints-charming-bot` for issues a maintainer has approved, as [.github/agent/README.md](.github/agent/README.md) describes. The maintainer who reviews one and takes it out of draft is the human author who claims responsibility for it.
 
 Please do not use tools (such as GitHub Copilot) to provide PR reviews. The Charm Tech team also has access to these tools, and will use them when appropriate.
 

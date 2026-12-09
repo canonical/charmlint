@@ -35,7 +35,7 @@ make format    # apply safe lint fixes, then format
 
 ## Corpus measurements
 
-A new or changed rule needs a TP/FP table over the hyrum cache (`~/.cache/hyrum/charms`) before review. Enumerate charms and report results as described in [docs/corpus.md](docs/corpus.md) — the cache contains build trees and mirrored repos, so an ad-hoc `rglob` gives a different denominator every time (~1970 directories vs 655 charms).
+A new or changed rule needs a TP/FP table over the hyrum cache (`~/.cache/hyrum/charms`) before review. Enumerate charms and report results as described in [CONTRIBUTING.md](CONTRIBUTING.md#measure-a-rule-over-the-corpus) — the cache contains build trees and mirrored repos, so an ad-hoc `rglob` gives a different denominator every time (~1970 directories vs 655 charms).
 
 Label a finding by whether the reason for the rule holds in that charm, not by whether the code matches what the rule was written to find: a finding can match the pattern exactly and still be a false positive. For example, STATUS-001 exists because a handler observed only for a non-repeating event such as `install` never runs again, so `BlockedStatus` set there can't clear. The rule skips a handler that is also observed for `config-changed`, but it only sees the observe calls in the module that defines the handler. If `src/base.py` observes `install` for `_on_setup` and `charm.py` also observes `config_changed` for it, STATUS-001 reports `_on_setup`, and the code in `src/base.py` does match what the rule looks for. Label it a false positive anyway: `config-changed` runs the handler again, so the reason for the rule doesn't hold. The rule isn't wrong to report it; the label is what records that this finding doesn't matter.
 
