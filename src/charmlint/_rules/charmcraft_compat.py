@@ -1126,6 +1126,8 @@ def _indexed_mode(charm_dir: pathlib.Path, relative: str) -> int | None:
     else:
         return None
     path = posixpath.normpath((charm_dir.relative_to(root) / relative).as_posix())
+    # The caller already rejects ``..``; this keeps any other caller from
+    # looking up a path outside the repository.
     if path.startswith("../"):
         return None
     git_dir = _git_dir(root / ".git")
