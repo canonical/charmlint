@@ -11,9 +11,10 @@ from collections.abc import Callable
 
 import pytest
 
+from charmlint._git import _varint
 from charmlint._linter import lint
 from charmlint._models import CharmContext, Diagnostic, LintReport, Severity
-from charmlint._rules.charmcraft_compat import Entrypoint, _varint
+from charmlint._rules.charmcraft_compat import Entrypoint
 from tests.conftest import write_charm_source, write_charmcraft_yaml
 
 _OPS_MAIN = "import ops\n\nops.main(ops.CharmBase)\n"
