@@ -408,9 +408,10 @@ class TestEntrypoint:
     def test_git_mode_beats_working_tree(self, tmp_charm: pathlib.Path, version: int):
         self._commit_entrypoint(tmp_charm, tmp_charm)
         if version > 2:
-            # An intent-to-add entry carries the extended flags.
-            write_charm_source(tmp_charm, "", filename="new.py")
-            self._git(tmp_charm, "add", "--intent-to-add", "src/new.py")
+            # An intent-to-add entry carries the extended flags. It sorts
+            # before the entrypoint, so the parser has to get past it.
+            write_charm_source(tmp_charm, "", filename="b.py")
+            self._git(tmp_charm, "add", "--intent-to-add", "src/b.py")
         self._git(tmp_charm, "update-index", f"--index-version={version}")
         [diag] = self._ids(tmp_charm)
         assert "not executable" in diag.message
@@ -456,6 +457,53 @@ class TestEntrypoint:
         self._commit_entrypoint(tmp_charm, tmp_charm)
         self._git(tmp_charm, "update-index", "--split-index")
         assert self._ids(tmp_charm) == []
+
+    def test_split_index_with_the_entrypoint_in_the_main_file(self, tmp_charm: pathlib.Path):
+        # An entry added after the split is in the main file, which can also
+        # mark shared entries as deleted, so it isn't read on its own.
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        self._git(tmp_charm, "update-index", "--force-remove", "src/charm.py")
+        self._git(tmp_charm, "update-index", "--split-index")
+        # Without this, git folds a change to so small an index straight
+        # back into the shared file.
+        keep_split = ("-c", "splitIndex.maxPercentChange=100")
+        self._git(tmp_charm, *keep_split, "add", "src/charm.py")
+        self._git(tmp_charm, *keep_split, "update-index", "--chmod=-x", "src/charm.py")
+        assert b"src/charm.py" in (tmp_charm / ".git" / "index").read_bytes()
+        assert self._ids(tmp_charm) == []
+
+    def test_git_mode_in_a_sha256_worktree(self, tmp_charm: pathlib.Path):
+        # The object format is in the main repository's config.
+        self._commit_entrypoint(tmp_charm, tmp_charm, "--object-format=sha256")
+        self._git(tmp_charm, "commit", "-q", "-m", "charm")
+        worktree = tmp_charm.parent / "worktree"
+        self._git(tmp_charm, "worktree", "add", "-q", str(worktree))
+        (worktree / "src" / "charm.py").chmod(0o755)
+        [diag] = self._ids(worktree)
+        assert "not executable" in diag.message
+
+    def test_git_mode_in_a_submodule(self, tmp_charm: pathlib.Path):
+        # A submodule's .git file names its git directory relative to itself.
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        self._git(tmp_charm, "commit", "-q", "-m", "charm")
+        superproject = tmp_charm.parent / "superproject"
+        superproject.mkdir()
+        self._git(superproject, "init", "-q")
+        self._git(
+            superproject,
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            str(tmp_charm),
+            "charm",
+        )
+        submodule = superproject / "charm"
+        assert (submodule / ".git").read_text().startswith("gitdir: ../")
+        (submodule / "src" / "charm.py").chmod(0o755)
+        [diag] = self._ids(submodule)
+        assert "not executable" in diag.message
 
     @pytest.mark.parametrize(
         "index",
