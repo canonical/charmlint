@@ -157,7 +157,7 @@ class TestCLI:
     def test_select_naming_nothing_is_an_error(
         self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str], value: str
     ):
-        # Dropping every token would leave select empty, which runs every rule.
+        # It could mean select nothing, everything, or the config's select.
         write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
         exit_code = main([str(tmp_charm), "--select", value])
         assert exit_code == 2

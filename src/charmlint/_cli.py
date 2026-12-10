@@ -239,8 +239,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cli_select = _tokens(args.select or "")
     cli_ignore = _tokens(args.ignore or "")
-    # An empty select means no restriction, so a --select that names
-    # nothing would otherwise quietly run every rule.
+    # An empty --select is ambiguous: select nothing, everything, or the config's select?
     if args.select is not None and not cli_select:
         print(f"error: --select names no rules: {args.select!r}", file=sys.stderr)
         return 2
