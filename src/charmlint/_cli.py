@@ -122,11 +122,7 @@ class _VersionAction(argparse.Action):
 
 
 def _tokens(value: str) -> list[str]:
-    """Split a comma-separated ``--select``/``--ignore`` value.
-
-    Empty tokens, from a trailing or doubled comma, name nothing and are
-    dropped rather than reported as an unknown rule.
-    """
+    """Split a comma-separated ``--select``/``--ignore`` value, dropping empty tokens."""
     return [token for token in (part.strip() for part in value.split(",")) if token]
 
 
