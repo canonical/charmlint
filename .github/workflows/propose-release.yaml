@@ -66,7 +66,7 @@ jobs:
           fetch-depth: 0  # The whole history and its tags: the release is counted from the tag.
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d  # v10.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
         with:
           enable-cache: false
 
@@ -151,7 +151,7 @@ jobs:
                   f'{version} was worked out from the conventional commits: a `feat` (or'
                   ' a `!`) makes it a minor bump, and anything else a patch bump. That'
                   ' does not always match'
-                  f' [docs/versioning.md]({repo_url}/blob/main/docs/versioning.md) (a'
+                  f' [docs/explanation/versioning.md]({repo_url}/blob/main/docs/explanation/versioning.md) (a'
                   ' `fix` that makes a rule report more is a minor bump there), so check'
                   ' it. If it is wrong, close this, delete the branch, and run the'
                   ' workflow again with an explicit version.'

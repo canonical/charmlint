@@ -1,7 +1,7 @@
 name: Agent
 
 # Turns approved issues into PRs, and revises those PRs after review. See
-# docs/agent-workflow.md. Three jobs: triage (no model, decides what to run),
+# .github/agent/README.md. Three jobs: triage (no model, decides what to run),
 # agent (the models, with no GitHub write access and no readable key), and
 # publish (the bot's token, no model, and every check that matters).
 
@@ -148,7 +148,9 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-          sparse-checkout: .github/agent
+          sparse-checkout: |
+            .github/agent
+            tools
           path: pipeline
       # Exactly the commit triage recorded; the publish job builds on it too.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -167,10 +169,10 @@ jobs:
           key: agent-corpus-none
           restore-keys: agent-corpus-
           fail-on-cache-miss: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: "22"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
         with:
           enable-cache: false
       # Three users: `runner` (this job's steps and tokens), `keyproxy` (holds
@@ -198,6 +200,8 @@ jobs:
           sudo chown -R root:root /srv/agent/corpus
           sudo chmod -R a-w,a+rX /srv/agent/corpus
           sudo cp -r pipeline/.github/agent /opt/agent/pipeline
+          # The corpus runner lives in tools/ so contributors can run it too.
+          sudo cp pipeline/tools/corpus_run.py /opt/agent/pipeline/
           sudo env PATH="$PATH" npm ci --prefix /opt/agent/pipeline/pi --no-fund --no-audit --ignore-scripts
           sudo ln -s /opt/agent/pipeline/pi/node_modules/.bin/pi /usr/local/bin/pi
           sudo install -m 755 "$(command -v uv)" /usr/local/bin/uv
