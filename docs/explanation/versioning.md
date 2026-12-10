@@ -32,7 +32,7 @@ A new minor version is released when charmlint makes a change that is likely to 
 ### Linter
 
 - Adding a new rule. Every new rule is enabled by default, so every new rule is a breaking change. Once there's a [preview mode](#versioning-preview-mode), this applies only to promoting a rule from preview to stable.
-- Changing the behaviour of a rule so that it reports diagnostics it didn't before, or stops reporting ones it did. For example, broadening what a rule considers a violation.
+- Changing the behaviour of a rule so that it starts or stops reporting diagnostics. For example, broadening what a rule considers a violation.
 - Removing a rule from the set of rules enabled by default.
 - Removing a rule, or deprecating a rule and removing it in the same release.
 - Changing a rule's default severity.
