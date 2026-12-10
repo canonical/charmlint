@@ -80,7 +80,7 @@ Under that model, new rules would not go straight into the default rule set. Ins
 2. A preview rule stays in preview until we're confident in it, typically **at least a month**, so that there is time to gather feedback and shake out false positives.
 3. When a rule is promoted to **stable**, it may become part of the default rule set. Because this can produce new diagnostics on a previously green run, promotion happens in a **minor** release.
 
-While a rule, or any other behaviour, is gated behind preview mode, **we reserve the right to change any of its behaviour** in a patch release. That includes its diagnostics, its message and its severity, and removing it entirely. Preview exists precisely so that new checks can be refined without waiting on the stable-version cadence. If you enable preview mode, expect churn.
+While a rule, or any other behaviour, is gated behind preview mode, **we reserve the right to change any of its behaviour** in a patch release. That includes its diagnostics, its message and severity, and removing it entirely. Preview exists precisely so that new checks can be refined without waiting on the stable-version cadence. If you enable preview mode, expect churn.
 
 Preview mode also affects how a rule can be named. `select`, `ignore` and `per-rule-severity` reject a token that names nothing charmlint knows about, and a preview rule is something charmlint knows about even when it is not running. Naming a preview rule while preview is off should therefore be an error that says so, and names `--preview`, rather than the generic "not a known rule ID" or a silent no-op.
 
