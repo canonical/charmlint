@@ -70,7 +70,7 @@ A new patch version is released for changes that should not break a passing run.
 - Adding support for a new Python version.
 
 (versioning-preview-mode)=
-## Preview mode
+## Preview mode (not implemented)
 
 charmlint doesn't have a preview mode yet. Every rule that ships is enabled by default, which is why adding a rule is a minor (breaking) release. We expect to add one, following ruff's model. This section describes how versioning is intended to work once it exists.
 
