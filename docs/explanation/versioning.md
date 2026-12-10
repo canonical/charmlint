@@ -93,7 +93,7 @@ When a rule, configuration option, or CLI flag is to be removed, it's first **de
 ## Pinning charmlint
 
 - **In CI**, pin to an exact version (for example `charmlint==0.4.7`) and bump deliberately. This is the only way to guarantee that a new rule or a sharpened rule never turns a green build red without you choosing it.
-- If you pin loosely, pin to the **patch** range (for example `~=0.4.0`, which is `>=0.4.0, <0.5.0`) so that you receive bug fixes but not breaking changes.
+- If you pin loosely, pin to the **patch** range (for example `~=0.4.0`, which means `>=0.4.0, <0.5.0`) so that you receive bug fixes but not breaking changes.
 
 ## Pre-1.0
 
