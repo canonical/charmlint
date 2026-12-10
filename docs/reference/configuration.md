@@ -32,7 +32,7 @@ A config can mix rule IDs and rule names.
 
 Case is significant. Rule IDs and categories are upper-case, and rule names are lower-case, so `security-001` isn't valid.
 
-When `select` and `ignore` in the config disagree, the more specific spelling wins, whichever list it is in. For example, `select = ["secret-in-plain-config"]` with `ignore = ["SECURITY"]` runs that one rule and no other security rule, and `select = ["SECURITY"]` with `ignore = ["SECURITY-001"]` runs every security rule except SECURITY-001.
+When `select` and `ignore` in the config disagree, the more specific spelling wins, whichever list it's in. For example, `select = ["secret-in-plain-config"]` with `ignore = ["SECURITY"]` runs that one rule and no other security rule, and `select = ["SECURITY"]` with `ignore = ["SECURITY-001"]` runs every security rule except SECURITY-001.
 
 On the command line, `--select` sets the rules to run, and the configuration's `select` and `ignore` no longer apply. For example, with `ignore = ["SECURITY-001"]` in the config, `charmlint --select SECURITY-001 .` runs SECURITY-001.
 
