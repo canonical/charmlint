@@ -13,8 +13,8 @@ This is *not* [SemVer](https://semver.org). The version is `major.minor.patch`, 
 | Part | Bumped for |
 |---|---|
 | major | A large, deliberate overhaul of charmlint. Major versions don't come on a regular cadence. |
-| minor | A [breaking change](#what-triggers-a-minor-bump-breaking-changes). |
-| patch | A [bug fix or other backwards-compatible change](#what-triggers-a-patch-bump-backwards-compatible-changes). |
+| minor | A [breaking change](#versioning-minor-bump). |
+| patch | A [bug fix or other backwards-compatible change](#versioning-patch-bump). |
 
 Because the minor version carries breaking changes, a bump from, say, `0.4.7` to `0.5.0` may require action on your part, while `0.4.7` to `0.4.8` should always be safe.
 
@@ -22,15 +22,16 @@ Because the minor version carries breaking changes, a bump from, say, `0.4.7` to
 
 A linter is unusual: almost every improvement is, strictly speaking, a breaking change. Adding a rule, or teaching an existing rule to catch a new case, can surface diagnostics that were not reported before, which can fail a CI run that was previously green. Under strict SemVer, charmlint could barely publish anything without a major version bump, which would make the major version meaningless.
 
-Instead, as ruff does, we reserve the *minor* version for changes that are likely to break you, and the *patch* version for everything else. Ruff softens this further with a preview mode that lets new rules land in patch releases. charmlint doesn't have a [preview mode](#preview-mode) yet.
+Instead, as ruff does, we reserve the *minor* version for changes that are likely to break you, and the *patch* version for everything else. Ruff softens this further with a preview mode that lets new rules land in patch releases. charmlint doesn't have a [preview mode](#versioning-preview-mode) yet.
 
+(versioning-minor-bump)=
 ## What triggers a minor bump (breaking changes)
 
 A new minor version is released when charmlint makes a change that is likely to require action from you. This includes:
 
 ### Linter
 
-- Adding a new rule. Every new rule is enabled by default, so every new rule is a breaking change. Once there's a [preview mode](#preview-mode), this applies only to promoting a rule from preview to stable.
+- Adding a new rule. Every new rule is enabled by default, so every new rule is a breaking change. Once there's a [preview mode](#versioning-preview-mode), this applies only to promoting a rule from preview to stable.
 - Changing the behaviour of a rule so that it reports diagnostics it didn't before, or stops reporting ones it did. For example, broadening what a rule considers a violation.
 - Removing a rule from the set of rules enabled by default.
 - Removing a rule, or deprecating a rule and removing it in the same release.
@@ -48,6 +49,7 @@ A new minor version is released when charmlint makes a change that is likely to 
 
 - Dropping support for an end-of-life Python version.
 
+(versioning-patch-bump)=
 ## What triggers a patch bump (backwards-compatible changes)
 
 A new patch version is released for changes that should not break a passing run. This includes:
@@ -56,7 +58,7 @@ A new patch version is released for changes that should not break a passing run.
 
 - Bug fixes to a rule, including cases where a rule was reporting a false positive. A fix that *removes* diagnostics is backwards-compatible, because a run that passed still passes.
 - Improving diagnostic messages, help text, or documentation.
-- Once [preview mode](#preview-mode) exists: adding a new rule in preview, and changing the behaviour of a preview rule in any way.
+- Once [preview mode](#versioning-preview-mode) exists: adding a new rule in preview, and changing the behaviour of a preview rule in any way.
 
 ### Configuration and CLI
 
@@ -67,6 +69,7 @@ A new patch version is released for changes that should not break a passing run.
 
 - Adding support for a new Python version.
 
+(versioning-preview-mode)=
 ## Preview mode
 
 charmlint doesn't have a preview mode yet. Every rule that ships is enabled by default, which is why adding a rule is a minor (breaking) release. We expect to add one, following ruff's model. This section describes how versioning is intended to work once it exists.
