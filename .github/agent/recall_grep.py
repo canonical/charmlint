@@ -22,8 +22,11 @@ import pathlib
 import re
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from corpus_run import NOISE, charm_dirs  # ruff: ignore[E402]
+# corpus_run.py is copied in beside this file when the workflow runs it, and
+# is under tools/ in a checkout.
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parents[1] / "tools")]
+from corpus_run import NOISE, charm_dirs  # ruff: ignore[E402]  # ty: ignore[import-not-found] - beside this file when deployed
 
 SUFFIXES = {".py", ".yaml", ".yml"}
 MAX_LINE = 1000

@@ -13,7 +13,7 @@ Requirements:
 
 - Only edit Python files under `src/charmlint/_rules/` and `tests/`, plus
   `src/charmlint/_ast.py` and `src/charmlint/_yaml.py`, and regenerate
-  `docs/rules.md` with `make docs`. Test data goes in the test module, not in
+  `docs/reference/rules.md` with `make rules-doc`. Test data goes in the test module, not in
   files of its own. Do not touch `pyproject.toml`, `uv.lock`, `.github/`, or any
   other file, and don't delete any. Do not add dependencies.
 - Rule code only parses charm files. Never import, execute or fetch anything
@@ -26,7 +26,7 @@ Requirements:
   several rules share land in a PR of their own first, so don't add to or
   change `_ast.py` / `_yaml.py` unless the plan says to.
 - The rule's docstring is user documentation: it renders into
-  `docs/rules.md`. Say what the rule flags, why it matters for a charm, and
+  `docs/reference/rules.md`. Say what the rule flags, why it matters for a charm, and
   what it deliberately passes over. No design rationale, no reST roles.
 - `reference_url` points at a real, stable docs page (`/stable/` or
   `/latest/` for ops docs, as the neighbouring rules do).
@@ -40,7 +40,7 @@ Requirements:
   rule's main condition.
 - No comments that restate the code.
 
-When you're done, run `make lint`, `make test` and `make docs-check` (where
+When you're done, run `make lint`, `make test` and `make rules-doc-check` (where
 the Makefile has them) and fix anything that fails. Finish with a short
 summary of what you did.
 
