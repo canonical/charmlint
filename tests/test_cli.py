@@ -18,9 +18,21 @@ from tests.conftest import make_full_charm, write_charmcraft_yaml
 class TestCLI:
     """Tests for the charmlint CLI entry point."""
 
-    def test_nonexistent_path(self):
+    def test_nonexistent_path(self, capsys: pytest.CaptureFixture[str]):
         exit_code = main(["/nonexistent/path"])
         assert exit_code == 2
+        assert 'cannot lint "/nonexistent/path": not a directory' in capsys.readouterr().err
+
+    def test_path_defaults_to_the_current_directory(
+        self,
+        tmp_charm: pathlib.Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
+        monkeypatch.chdir(tmp_charm)
+        main(["--format", "json"])
+        assert json.loads(capsys.readouterr().out)["charm_dir"] == str(tmp_charm.resolve())
 
     def test_no_metadata(self, tmp_path: pathlib.Path):
         exit_code = main([str(tmp_path)])
@@ -132,13 +144,28 @@ class TestCLI:
         meta_diags = [d for d in data["diagnostics"] if d["rule_id"] == "METADATA-001"]
         assert not meta_diags
 
+    @pytest.mark.parametrize("flag", ["--select", "--ignore"])
+    def test_spaces_around_the_commas_are_ignored(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str], flag: str
+    ):
+        write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
+        main([str(tmp_charm), "--format", "json", flag, " METADATA-001 , METADATA-002 "])
+        rule_ids = {d["rule_id"] for d in json.loads(capsys.readouterr().out)["diagnostics"]}
+        if flag == "--select":
+            assert rule_ids == {"METADATA-001", "METADATA-002"}
+        else:
+            assert rule_ids
+            assert not rule_ids & {"METADATA-001", "METADATA-002"}
+
     def test_severity_filter(self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]):
         write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
         main([str(tmp_charm), "--format", "json", "--min-severity", "error"])
         captured = capsys.readouterr()
         data = json.loads(captured.out)
-        for d in data["diagnostics"]:
-            assert d["severity"] == "error"
+        assert data["diagnostics"]
+        assert {d["severity"] for d in data["diagnostics"]} == {"error"}
+        # ...and there was something for the filter to remove.
+        assert lint(tmp_charm).warning_count
 
     def test_strict_mode(self, tmp_charm: pathlib.Path):
         make_full_charm(tmp_charm)
@@ -169,6 +196,210 @@ class TestCLI:
             main(["--version"])
         assert exc_info.value.code == 0
         assert capsys.readouterr().out.startswith("charmlint ")
+
+
+class TestCLIOptions:
+    """The flags that shape output and config, each of which a test should notice breaking."""
+
+    @pytest.fixture
+    def charm(self, tmp_charm: pathlib.Path) -> pathlib.Path:
+        # METADATA-001 is an error, and has a reference URL.
+        write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
+        return tmp_charm
+
+    @staticmethod
+    def _as_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+        # capsys replaces stdout with something that isn't a terminal, so
+        # colour is off unless we say otherwise. It only does that once the
+        # test body starts, so this can't be a fixture.
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+
+    def test_text_output(self, charm: pathlib.Path, capsys: pytest.CaptureFixture[str]):
+        # One finding of each severity: with a path, with a path and a line,
+        # and with neither.
+        argv = [str(charm), "--select", "METADATA-001,CHARMCRAFT-004,STRUCTURE-002"]
+        main([*argv, "--format", "json"])
+        name, field, icon = json.loads(capsys.readouterr().out)["diagnostics"]
+        assert (name["path"], field["path"], field["line"]) == (
+            "charmcraft.yaml",
+            "charmcraft.yaml",
+            1,
+        )
+        assert "path" not in icon
+        main(argv)
+        assert capsys.readouterr().out.splitlines() == [
+            f"charmcraft.yaml METADATA-001 {name['message']}",
+            f"charmcraft.yaml:1 CHARMCRAFT-004 {field['message']}",
+            f"STRUCTURE-002 {icon['message']}",
+            "",
+            "Found 3 issues (1 error, 1 warning, 1 info)",
+        ]
+
+    def test_text_summary_for_one_finding(
+        self, charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        main([str(charm), "--select", "METADATA-001"])
+        assert capsys.readouterr().out.splitlines()[-1] == "Found 1 issue (1 error)"
+
+    def test_colour_on_a_terminal(
+        self,
+        charm: pathlib.Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        self._as_terminal(monkeypatch)
+        main([str(charm)])
+        assert "\033[" in capsys.readouterr().out
+
+    def test_no_colour_when_not_a_terminal(
+        self,
+        charm: pathlib.Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        main([str(charm)])
+        assert "\033[" not in capsys.readouterr().out
+
+    @pytest.mark.parametrize("flag", ["--no-colour", "--no-color"])
+    def test_no_colour_flag(
+        self,
+        charm: pathlib.Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+        flag: str,
+    ):
+        self._as_terminal(monkeypatch)
+        main([str(charm), flag])
+        assert "\033[" not in capsys.readouterr().out
+
+    def test_no_color_environment_variable(
+        self,
+        charm: pathlib.Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        self._as_terminal(monkeypatch)
+        monkeypatch.setenv("NO_COLOR", "1")
+        main([str(charm)])
+        assert "\033[" not in capsys.readouterr().out
+
+    def test_empty_no_color_environment_variable_is_ignored(
+        self,
+        charm: pathlib.Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # https://no-color.org: only a value that isn't the empty string counts.
+        self._as_terminal(monkeypatch)
+        monkeypatch.setenv("NO_COLOR", "")
+        main([str(charm)])
+        assert "\033[" in capsys.readouterr().out
+
+    def test_json_is_never_coloured(
+        self,
+        charm: pathlib.Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        self._as_terminal(monkeypatch)
+        main([str(charm), "--format", "json"])
+        captured = capsys.readouterr()
+        assert "\033[" not in captured.out
+        json.loads(captured.out)
+
+    def test_json_has_no_summary(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        make_full_charm(tmp_charm)
+        main([str(tmp_charm), "--format", "json", "--select", "METADATA-001"])
+        captured = capsys.readouterr()
+        assert json.loads(captured.out)["total"] == 0
+        assert captured.err == ""
+
+    def test_json_carries_hint_and_reference_url(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        # CHARMCRAFT-003 on a dispatch whose entrypoint is missing reports all
+        # three, and the hint is the field the JSON only includes when set.
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "dispatch").write_text("#!/bin/sh\nexec ./src/charm.py\n")
+        main([str(tmp_charm), "--format", "json", "--select", "CHARMCRAFT-003"])
+        [diagnostic] = json.loads(capsys.readouterr().out)["diagnostics"]
+        assert diagnostic["fix_hint"]
+        assert diagnostic["reference_url"].startswith("https://")
+        assert diagnostic["path"] == "dispatch"
+
+    def test_explicit_config_is_used(
+        self, charm: pathlib.Path, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        config = tmp_path / "elsewhere.toml"
+        config.write_text('ignore = ["METADATA-001"]\n')
+        main([str(charm), "--format", "json", "--config", str(config)])
+        rule_ids = {d["rule_id"] for d in json.loads(capsys.readouterr().out)["diagnostics"]}
+        assert rule_ids
+        assert "METADATA-001" not in rule_ids
+
+    def test_missing_explicit_config_is_an_error(
+        self, charm: pathlib.Path, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        assert main([str(charm), "--config", str(tmp_path / "nope.toml")]) == 2
+        assert "nope.toml" in capsys.readouterr().err
+
+    def test_quiet_drops_the_summary_but_not_the_findings(
+        self, charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        main([str(charm)])
+        loud = capsys.readouterr().out
+        main([str(charm), "--quiet"])
+        quiet = capsys.readouterr().out
+        assert "Found " in loud
+        assert "Found " not in quiet
+        assert "METADATA-001" in quiet
+
+    def test_quiet_drops_the_empty_state_message(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        make_full_charm(tmp_charm)
+        main([str(tmp_charm), "--select", "METADATA-001"])
+        assert "No issues found" in capsys.readouterr().err
+        main([str(tmp_charm), "--select", "METADATA-001", "--quiet"])
+        assert capsys.readouterr().err == ""
+
+    def test_verbose_names_the_config_file(
+        self, charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        (charm / "charmlint.toml").write_text('ignore = ["STRUCTURE"]\n')
+        main([str(charm)])
+        assert "Loaded config from" not in capsys.readouterr().err
+        main([str(charm), "--verbose"])
+        assert f"Loaded config from {charm / 'charmlint.toml'}" in capsys.readouterr().err
+
+    def test_verbose_counts_the_charms_in_a_repository(
+        self, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        for name in ("one", "two"):
+            (tmp_path / "charms" / name).mkdir(parents=True)
+            write_charmcraft_yaml(tmp_path / "charms" / name, {"name": name})
+        main([str(tmp_path)])
+        assert "charms under" not in capsys.readouterr().err
+        main([str(tmp_path), "--verbose"])
+        assert f"Found 2 charms under {tmp_path.resolve()}" in capsys.readouterr().err
+
+    def test_verbose_does_not_count_a_single_charm(
+        self, charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        main([str(charm), "--verbose"])
+        assert "charms under" not in capsys.readouterr().err
+
+    def test_python_dash_m(self, charm: pathlib.Path):
+        # The exit code has to survive cli_entry's sys.exit, not just main().
+        result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+            [sys.executable, "-m", "charmlint", str(charm)], capture_output=True, text=True
+        )
+        assert result.returncode == 1, result.stderr
+        assert "METADATA-001" in result.stdout
 
 
 class TestVersionIsLazy:
