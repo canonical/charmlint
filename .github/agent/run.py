@@ -60,7 +60,13 @@ from trigger import parse_verdict
 
 HERE = pathlib.Path(__file__).resolve().parent
 PROMPTS = HERE / "prompts"
-CORPUS_RUN = HERE / "corpus_run.py"
+# The workflow copies tools/corpus_run.py in beside the pipeline; in a
+# checkout it's still under tools/.
+CORPUS_RUN = (
+    HERE / "corpus_run.py"
+    if (HERE / "corpus_run.py").exists()
+    else HERE.parents[1] / "tools" / "corpus_run.py"
+)
 RECALL_GREP = HERE / "recall_grep.py"
 LOOSE_PREFIX = "(?i)^(?=.*\\b"  # how a loosened pattern starts
 # For every ``make test``, the implementer's and the checks': the pipeline's
@@ -92,7 +98,7 @@ ALLOWED_PREFIXES = (
     "src/charmlint/_ast.py",
     "src/charmlint/_yaml.py",
     "tests/",
-    "docs/rules.md",
+    "docs/reference/rules.md",
 )
 # Rule code only parses charm files, so it may only import these (and
 # charmlint itself). Tests get a list of modules they may not newly import
@@ -775,7 +781,8 @@ class Pipeline:
         self.restore(before, "the PR stage")
         existing = set(
             re.findall(
-                r"\b[A-Z]+-\d{3}\b", git(self.repo, "show", f"{self.base_sha}:docs/rules.md")
+                r"\b[A-Z]+-\d{3}\b",
+                git(self.repo, "show", f"{self.base_sha}:docs/reference/rules.md"),
             )
         )
         title = make_title(plan_md.read_text(), existing)
@@ -995,11 +1002,11 @@ class Pipeline:
         targets = make_targets(self.repo)
         if "format" in targets:
             run_bounded(["make", "format"], self.repo, timeout=10 * 60)
-        if "docs" in targets:
-            run_bounded(["make", "docs"], self.repo, timeout=10 * 60)
+        if "rules-doc" in targets:
+            run_bounded(["make", "rules-doc"], self.repo, timeout=10 * 60)
         failures = {}
         env = {**os.environ, **TEST_ENV}
-        for target in ("lint", "test", "docs-check"):
+        for target in ("lint", "test", "rules-doc-check"):
             if target not in targets:
                 continue
             rc, output = run_bounded(["make", target], self.repo, timeout=20 * 60, env=env)
