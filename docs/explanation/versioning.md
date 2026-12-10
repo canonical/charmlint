@@ -84,7 +84,7 @@ While a rule, or any other behaviour, is gated behind preview mode, **we reserve
 
 Preview mode also affects how a rule can be named. `select`, `ignore` and `per-rule-severity` reject a token that names nothing charmlint knows about, and a preview rule is something charmlint knows about even when it is not running. Naming a preview rule while preview is off should therefore be an error that says so, and names `--preview`, rather than the generic "not a known rule ID" or a silent no-op.
 
-Introducing preview mode is itself a minor release, since it changes how new rules reach the default rule set, and this page changes with it.
+Introducing preview mode is itself a minor release, since it changes how new rules reach the default rule set.
 
 ## Deprecation
 
