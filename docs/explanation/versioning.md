@@ -8,7 +8,7 @@ myst:
 
 charmlint uses a versioning scheme modelled on [ruff's](https://docs.astral.sh/ruff/versioning/). If you are familiar with ruff, charmlint's version numbers should behave the way you expect: the **minor** version number is used for breaking changes and the **patch** version number is used for bug fixes.
 
-This is *not* [SemVer](https://semver.org). The version is `major.minor.patch`, and each part means:
+This is *not* [SemVer](https://semver.org). The version is `major.minor.patch`, where the parts mean:
 
 | Part | Bumped for |
 |---|---|
