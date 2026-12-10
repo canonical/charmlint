@@ -22,7 +22,7 @@ Because the minor version carries breaking changes, a bump from, say, `0.4.7` to
 
 A linter is unusual: almost every improvement is, strictly speaking, a breaking change. Adding a rule, or teaching an existing rule to catch a new case, can surface diagnostics that were not reported before, which can fail a CI run that was previously green. Under strict SemVer, charmlint could barely publish anything without a major version bump, which would make the major version meaningless.
 
-Instead, as ruff does, we reserve the *minor* version for changes that are likely to break you, and the *patch* version for everything else. Ruff softens this further with a preview mode that lets new rules land in patch releases. charmlint doesn't have a [preview mode](#versioning-preview-mode) yet.
+Instead, as ruff does, we reserve the *minor* version for changes that are likely to break you, and the *patch* version for everything else. Ruff softens this further with a preview mode that lets new rules land in patch releases. A [preview mode](#versioning-preview-mode) for charmlint is planned.
 
 (versioning-minor-bump)=
 ## What triggers a minor bump (breaking changes)
