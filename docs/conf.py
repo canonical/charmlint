@@ -38,8 +38,6 @@ copyright = f"{datetime.date.today().year}"
 html_title = project
 
 # Documentation website URL
-# [BEYOND SPHINX STACK] The final URL isn't confirmed yet. This follows the pattern of the
-# other Charm Tech docs, such as https://canonical.com/juju/docs/jubilant/.
 ogp_site_url = "https://canonical.com/juju/docs/charmlint/"
 
 # Preview name of the documentation website
