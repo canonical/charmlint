@@ -1100,13 +1100,24 @@ class TestNoAssumesK8sApi:
         assert len(hits) == 1
         assert hits[0].line == 5
 
-    def test_group_without_k8s_api_flagged(self, tmp_charm: pathlib.Path):
+    def test_any_of_group_without_k8s_api_flagged(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(
             tmp_charm,
             {
                 "name": "x",
                 "containers": _CONTAINERS,
                 "assumes": [{"any-of": ["juju >= 3.2", "shared-fs"]}],
+            },
+        )
+        assert len(self._hits(tmp_charm)) == 1
+
+    def test_all_of_group_without_k8s_api_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {
+                "name": "x",
+                "containers": _CONTAINERS,
+                "assumes": [{"all-of": ["juju >= 3.2", "shared-fs"]}],
             },
         )
         assert len(self._hits(tmp_charm)) == 1
@@ -1149,12 +1160,27 @@ class TestNoAssumesK8sApi:
         )
         assert not self._hits(tmp_charm)
 
-    def test_split_metadata_charm_not_flagged(self, tmp_charm: pathlib.Path):
-        (tmp_charm / "charmcraft.yaml").write_text(
-            "type: charm\ncontainers:\n  workload:\n    resource: workload-image\n"
+    def test_split_metadata_charm_flagged_in_the_file_with_containers(
+        self, tmp_charm: pathlib.Path
+    ):
+        (tmp_charm / "charmcraft.yaml").write_text("type: charm\n")
+        (tmp_charm / "metadata.yaml").write_text(
+            "name: x\ncontainers:\n  workload:\n    resource: workload-image\n"
         )
-        (tmp_charm / "metadata.yaml").write_text("name: x\n")
-        assert not self._hits(tmp_charm)
+        hits = self._hits(tmp_charm)
+        assert len(hits) == 1
+        assert hits[0].path == "metadata.yaml"
+        assert hits[0].line == 2
+
+    def test_split_metadata_charm_flagged_at_the_assumes_key(self, tmp_charm: pathlib.Path):
+        (tmp_charm / "charmcraft.yaml").write_text("type: charm\nassumes:\n  - juju >= 3.6\n")
+        (tmp_charm / "metadata.yaml").write_text(
+            "name: x\ncontainers:\n  workload:\n    resource: workload-image\n"
+        )
+        hits = self._hits(tmp_charm)
+        assert len(hits) == 1
+        assert hits[0].path == "charmcraft.yaml"
+        assert hits[0].line == 2
 
     def test_malformed_containers_not_flagged(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x", "containers": ["workload"]})
@@ -1166,5 +1192,16 @@ class TestNoAssumesK8sApi:
             "containers:  # noqa: FEATURES-009\n"
             "  workload:\n"
             "    resource: workload-image\n"
+        )
+        assert not self._hits(tmp_charm)
+
+    def test_noqa_on_the_assumes_line_suppresses(self, tmp_charm: pathlib.Path):
+        (tmp_charm / "charmcraft.yaml").write_text(
+            "name: x\n"
+            "containers:\n"
+            "  workload:\n"
+            "    resource: workload-image\n"
+            "assumes:  # noqa: FEATURES-009\n"
+            "  - juju >= 3.6\n"
         )
         assert not self._hits(tmp_charm)

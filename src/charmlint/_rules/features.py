@@ -553,10 +553,8 @@ class NoAssumesK8sApi(Rule):
     ignoring case and surrounding whitespace. An empty
     ``containers: {}`` counts as a declaration too.
 
-    Only charms whose metadata lives in ``charmcraft.yaml`` are checked;
-    one still declaring ``name`` in ``metadata.yaml`` predates the
-    unified file. Bundles are skipped, and so is a ``containers:`` value
-    that is not a mapping.
+    Bundles are skipped, and so is a ``containers:`` value that is not
+    a mapping.
     """
 
     category = "FEATURES"
@@ -569,9 +567,6 @@ class NoAssumesK8sApi(Rule):
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         if context.metadata.get("type").value == "bundle":
             return []
-        name = context.metadata.get("name")
-        if not name.present or name.source != "charmcraft.yaml":
-            return []
         containers = context.metadata.get("containers")
         if not isinstance(containers.value, dict):
             return []
@@ -582,7 +577,7 @@ class NoAssumesK8sApi(Rule):
         return [
             self.diagnostic(
                 "`containers:` needs a Kubernetes model, but no `assumes:` entry "
-                "declares `k8s-api` — the charm deploys onto a machine model "
+                "declares `k8s-api`. The charm deploys onto a machine model "
                 "and fails at hook time",
                 path=anchor.source,
                 line=anchor.line,

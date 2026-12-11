@@ -835,10 +835,8 @@ The feature counts wherever it appears, including nested inside
 ignoring case and surrounding whitespace. An empty
 `containers: {}` counts as a declaration too.
 
-Only charms whose metadata lives in `charmcraft.yaml` are checked;
-one still declaring `name` in `metadata.yaml` predates the
-unified file. Bundles are skipped, and so is a `containers:` value
-that is not a mapping.
+Bundles are skipped, and so is a `containers:` value that is not
+a mapping.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-assumes>
 
