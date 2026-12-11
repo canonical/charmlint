@@ -147,6 +147,68 @@ class UsesOpsScenario(Rule):
         )
 
 
+class IntegrationTestsOnlyDeploy(Rule):
+    """Detect integration suites that never exercise a day-two operation.
+
+    A suite that builds the charm, deploys it and waits for ``active``
+    proves only that the charm installs. Everything an operator does
+    afterwards — scaling units up or down, removing and redeploying the
+    application, refreshing to a new revision, running its actions — is
+    untested, and those are the operations whose breakage an
+    integration suite exists to catch.
+
+    Reported when ``tests/integration/`` exists but none of its modules
+    — helper modules under it included — calls any of the
+    model-changing APIs that drive those operations:
+
+    * scale: ``add_unit``, ``remove_unit``, ``destroy_units``;
+    * removal: ``remove_application``;
+    * refresh: ``refresh``;
+    * actions: ``run_action``, and Jubilant's ``juju.run(...)``.
+
+    A method counts whatever it is called on, because the application
+    is usually reached through a subscript such as
+    ``ops_test.model.applications[APP].add_unit``, and one call anywhere
+    in the suite clears the finding. The finding is one for the whole
+    suite, anchored at its first module.
+
+    Deliberately passed over: a charm with no integration tests at all;
+    model changes driven through the Juju CLI (``ops_test.juju(...)``,
+    ``juju.cli(...)``) rather than the library calls above; and model
+    changes made only inside a helper defined outside
+    ``tests/integration/`` — the rule does not follow calls across
+    modules, so such a suite reads as deploy-only.
+    """
+
+    category = "TESTING"
+    number = 5
+    name = "integration-tests-only-deploy"
+    description = "Integration tests only deploy the charm"
+    default_severity = models.Severity.WARNING
+    reference_url = "https://canonical.com/juju/docs/jubilant/latest/"
+
+    def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        if not context.has_tests_integration:
+            return []
+        first: models.Module | None = None
+        for module in context.modules(models.Scope.TESTS_INTEGRATION):
+            if first is None:
+                first = module
+            if _exercises_day_two(module):
+                return []
+        if first is None:
+            return []
+        return [
+            self.diagnostic(
+                "Integration tests only deploy the charm — nothing in "
+                "tests/integration/ scales, removes, refreshes or runs an action",
+                path=first.path,
+                fix_hint="Exercise a day-two operation: add_unit or remove_unit, "
+                "remove_application, refresh, or an action via run_action or juju.run",
+            )
+        ]
+
+
 # The deprecated class, spelled canonically. Every spelling a charm might
 # use — ``ops.testing.Harness``, ``from ops.testing import Harness``,
 # ``from ops import testing`` then ``testing.Harness`` — resolves to this
@@ -345,3 +407,38 @@ def _scenario_import_line(module: models.Module) -> int | None:
         if any(name.partition(".")[0] == "scenario" for name in names):
             lines.append(node.lineno)
     return min(lines) if lines else None
+
+
+# The model-changing methods that count as a day-two operation. Matched on
+# the method name alone, whatever the receiver: the application object is
+# usually reached through a subscript, which no dotted name can resolve.
+_DAY_TWO_METHODS = frozenset({
+    "add_unit",
+    "remove_unit",
+    "destroy_units",
+    "remove_application",
+    "refresh",
+    "run_action",
+})
+
+
+def _exercises_day_two(module: models.Module) -> bool:
+    """Whether any call in *module* drives a day-two model change.
+
+    Jubilant's action entry point is ``run``, too common a name to match
+    on its own, so it counts only as ``juju.run(...)`` in a module that
+    imports ``jubilant``.
+    """
+    imports = _ast.Imports.of(module)
+    for call in module.walk(ast.Call):
+        if not isinstance(call.func, ast.Attribute):
+            continue
+        if call.func.attr in _DAY_TWO_METHODS:
+            return True
+        if (
+            call.func.attr == "run"
+            and _ast.dotted_name(call.func.value) == "juju"
+            and imports.imports_module("jubilant")
+        ):
+            return True
+    return False

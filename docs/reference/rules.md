@@ -89,6 +89,7 @@ config file overrides it per rule.
 | [TESTING-001](#testing-001-no-unit-tests) | `no-unit-tests` | Warning | No unit tests found in tests/unit/ or unit_tests/ |
 | [TESTING-003](#testing-003-uses-harness) | `uses-harness` | Warning | Unit tests use the deprecated ops.testing.Harness |
 | [TESTING-004](#testing-004-uses-ops-scenario) | `uses-ops-scenario` | Warning | Tests depend on ops-scenario instead of ops[testing] |
+| [TESTING-005](#testing-005-integration-tests-only-deploy) | `integration-tests-only-deploy` | Warning | Integration tests only deploy the charm |
 
 ## ACTIONS
 
@@ -1229,3 +1230,40 @@ it lists `ops-scenario` because `ops[testing]` pulls it in, and
 the declaration to change is in the file it was compiled from.
 
 Reference: <https://canonical.com/juju/docs/ops/latest/explanation/state-transition-testing/>
+
+### TESTING-005 integration-tests-only-deploy
+
+**Warning** — Integration tests only deploy the charm
+
+Detect integration suites that never exercise a day-two operation.
+
+A suite that builds the charm, deploys it and waits for `active`
+proves only that the charm installs. Everything an operator does
+afterwards — scaling units up or down, removing and redeploying the
+application, refreshing to a new revision, running its actions — is
+untested, and those are the operations whose breakage an
+integration suite exists to catch.
+
+Reported when `tests/integration/` exists but none of its modules
+— helper modules under it included — calls any of the
+model-changing APIs that drive those operations:
+
+* scale: `add_unit`, `remove_unit`, `destroy_units`;
+* removal: `remove_application`;
+* refresh: `refresh`;
+* actions: `run_action`, and Jubilant's `juju.run(...)`.
+
+A method counts whatever it is called on, because the application
+is usually reached through a subscript such as
+`ops_test.model.applications[APP].add_unit`, and one call anywhere
+in the suite clears the finding. The finding is one for the whole
+suite, anchored at its first module.
+
+Deliberately passed over: a charm with no integration tests at all;
+model changes driven through the Juju CLI (`ops_test.juju(...)`,
+`juju.cli(...)`) rather than the library calls above; and model
+changes made only inside a helper defined outside
+`tests/integration/` — the rule does not follow calls across
+modules, so such a suite reads as deploy-only.
+
+Reference: <https://canonical.com/juju/docs/jubilant/latest/>
