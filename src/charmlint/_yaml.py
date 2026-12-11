@@ -36,9 +36,9 @@ class FileLoadError(Exception):
         self.reason = reason
 
 
-def not_utf8(data: bytes, exc: UnicodeDecodeError) -> str:
-    """Say where in *data* the bytes that aren't UTF-8 start, as a line number."""
-    return f"not UTF-8 (line {data[: exc.start].count(b'\n') + 1})"
+def not_utf8(exc: UnicodeDecodeError) -> str:
+    """Say where the bytes that aren't UTF-8 start, as a line number."""
+    return f"not UTF-8 (line {exc.object[: exc.start].count(b'\n') + 1})"
 
 
 def load(path: pathlib.Path) -> models.Yaml:
@@ -64,7 +64,7 @@ def load(path: pathlib.Path) -> models.Yaml:
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise FileLoadError(path, f"could not read: {not_utf8(data, exc)}") from exc
+            raise FileLoadError(path, f"could not read: {not_utf8(exc)}") from exc
         loader = _SafeLoader(text)
         try:
             node = loader.get_single_node()

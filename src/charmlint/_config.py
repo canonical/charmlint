@@ -168,7 +168,7 @@ def _read_toml(path: pathlib.Path) -> dict[str, Any] | None:
         raise ConfigError(path, str(exc)) from exc
     except UnicodeDecodeError as exc:
         # TOML is always UTF-8, and tomllib doesn't wrap the decode error.
-        raise ConfigError(path, not_utf8(exc.object, exc)) from exc
+        raise ConfigError(path, not_utf8(exc)) from exc
     if not isinstance(data, dict):
         raise ConfigError(path, "top-level TOML value is not a table")
     return data
