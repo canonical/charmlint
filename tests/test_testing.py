@@ -37,6 +37,14 @@ _HARNESS_TEST = """\
 """
 
 
+def _deploy_only_findings(charm_dir: pathlib.Path, files: dict[str, str]):
+    """Lint a charm made of *files*, returning its TESTING-005 findings."""
+    write_charmcraft_yaml(charm_dir, {"name": "test-charm"})
+    for relative, source in files.items():
+        _write(charm_dir, relative, source)
+    return [d for d in lint(charm_dir) if d.rule_id == "TESTING-005"]
+
+
 class TestUsesHarness:
     """TESTING-003 — unit tests must not use the deprecated Harness."""
 
@@ -536,3 +544,201 @@ class TestUsesOpsScenario:
             },
         )
         assert {d.path for d in findings} == {"requirements-dev.txt", "tests/unit/test_charm.py"}
+
+
+_JUBILANT_DEPLOY_ONLY = """\
+import jubilant
+
+
+def test_deploy(juju: jubilant.Juju, charm_path):
+    juju.deploy(charm_path, app="test-charm")
+    juju.wait(jubilant.all_active)
+"""
+
+_LIBJUJU_DEPLOY_ONLY = """\
+import pytest
+
+
+@pytest.mark.abort_on_fail
+async def test_build_and_deploy(ops_test):
+    charm = await ops_test.build_charm(".")
+    await ops_test.model.deploy(charm, application_name="test-charm")
+    await ops_test.model.wait_for_idle(apps=["test-charm"], status="active")
+"""
+
+
+class TestIntegrationTestsOnlyDeploy:
+    """TESTING-005 — integration suites must exercise a day-two operation."""
+
+    def test_jubilant_deploy_only_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm, {"tests/integration/test_charm.py": _JUBILANT_DEPLOY_ONLY}
+        )
+        assert len(findings) == 1
+        assert findings[0].severity == Severity.WARNING
+        assert findings[0].path == "tests/integration/test_charm.py"
+        assert "day-two" in " ".join([findings[0].message, findings[0].fix_hint or ""])
+
+    def test_libjuju_deploy_only_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm, {"tests/integration/test_charm.py": _LIBJUJU_DEPLOY_ONLY}
+        )
+        assert len(findings) == 1
+
+    def test_helper_outside_integration_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_charm.py": """\
+                from tests.integration.helpers import scale_up
+
+
+                def test_deploy_and_scale():
+                    scale_up()
+                """,
+                "src/helpers.py": """\
+                async def scale_up(ops_test):
+                    await ops_test.model.applications["test-charm"].add_unit()
+                """,
+            },
+        )
+        assert len(findings) == 1
+
+    def test_no_integration_tests_no_diagnostic(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm, {"tests/unit/test_charm.py": "def test_x(): pass\n"}
+        )
+        assert not findings
+
+    def test_scale_up_not_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_charm.py": _JUBILANT_DEPLOY_ONLY,
+                "tests/integration/test_scale.py": """\
+                def test_scale(juju):
+                    juju.add_unit("test-charm")
+                """,
+            },
+        )
+        assert not findings
+
+    def test_destroy_units_not_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_ha.py": """\
+                async def test_ha(ops_test):
+                    await ops_test.model.applications[APP].destroy_units("test-charm/1")
+                """,
+            },
+        )
+        assert not findings
+
+    def test_remove_application_not_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_teardown.py": """\
+                async def test_remove(ops_test):
+                    await ops_test.model.remove_application("test-charm")
+                """,
+            },
+        )
+        assert not findings
+
+    def test_refresh_not_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_upgrade.py": """\
+                async def test_upgrade(ops_test):
+                    await ops_test.model.applications[APP].refresh(charm_path)
+                """,
+            },
+        )
+        assert not findings
+
+    def test_run_action_not_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_action.py": """\
+                async def test_action(ops_test):
+                    unit = ops_test.model.units["test-charm/0"]
+                    action = await unit.run_action("snapshot")
+                    await action.wait()
+                """,
+            },
+        )
+        assert not findings
+
+    def test_jubilant_run_action_not_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_action.py": """\
+                import jubilant
+
+
+                def test_action(juju: jubilant.Juju):
+                    juju.run("test-charm/0", "snapshot")
+                """,
+            },
+        )
+        assert not findings
+
+    def test_helper_module_under_integration_not_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_charm.py": """\
+                import jubilant
+
+                from integration.helpers import refresh
+
+
+                def test_refresh(juju: jubilant.Juju, charm_path):
+                    refresh(juju, charm_path)
+                """,
+                "tests/integration/helpers/helpers.py": """\
+                def refresh(juju, charm_path):
+                    juju.refresh("test-charm", path=charm_path)
+                """,
+            },
+        )
+        assert not findings
+
+    def test_bare_run_without_jubilant_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_charm.py": """\
+                def test_run(client):
+                    client.run("test-charm/0", "snapshot")
+                """,
+            },
+        )
+        assert len(findings) == 1
+
+    def test_cli_invocation_still_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_charm.py": """\
+                async def test_scale(ops_test):
+                    await ops_test.juju("scale-application", "test-charm", 2)
+                """,
+            },
+        )
+        assert len(findings) == 1
+
+    def test_one_finding_per_suite_at_first_module(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/conftest.py": "import pytest\n",
+                "tests/integration/test_charm.py": _JUBILANT_DEPLOY_ONLY,
+            },
+        )
+        assert [d.path for d in findings] == ["tests/integration/conftest.py"]
