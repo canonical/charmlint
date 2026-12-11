@@ -64,6 +64,7 @@ config file overrides it per rule.
 | [FEATURES-006](#features-006-hardcoded-workload-version) | `hardcoded-workload-version` | Warning | Workload version is a hardcoded constant, not read from the workload |
 | [FEATURES-007](#features-007-no-config-changed-observer) | `no-config-changed-observer` | Warning | Charm declares config options but does not observe config-changed |
 | [FEATURES-008](#features-008-charm-observes-no-events) | `charm-observes-no-events` | Warning | Charm class never observes any event |
+| [FEATURES-009](#features-009-no-assumes-k8s-api) | `no-assumes-k8s-api` | Warning | Charm declares `containers:` but no `assumes: k8s-api` entry |
 | [LIBRARY-001](#library-001-fetch-libs-has-pypi) | `fetch-libs-has-pypi` | Warning | Deprecated Charmhub library has PyPI replacement |
 | [METADATA-001](#metadata-001-missing-name) | `missing-name` | Error | Empty or missing `name` field in charm metadata |
 | [METADATA-002](#metadata-002-missing-display-name) | `missing-display-name` | Warning | Empty or missing `display-name`/`title` field |
@@ -817,6 +818,29 @@ observing on the charm's behalf:
   or reconciles unconditionally in `__init__`.
 
 Reference: <https://canonical.com/juju/docs/ops/latest/reference/ops/#ops.Framework.observe>
+
+### FEATURES-009 no-assumes-k8s-api
+
+**Warning** — Charm declares `containers:` but no `assumes: k8s-api` entry
+
+Flag a Kubernetes charm that does not declare `assumes: k8s-api`.
+
+`containers:` declares a Pebble workload, which only runs on a
+Kubernetes model. `assumes: [k8s-api]` is how the charm tells
+Juju to refuse a deploy onto a machine model; without it, the charm
+deploys and fails at hook time.
+
+The feature counts wherever it appears, including nested inside
+`any-of` / `all-of` groups, and is matched as a plain string
+ignoring case and surrounding whitespace. An empty
+`containers: {}` counts as a declaration too.
+
+Only charms whose metadata lives in `charmcraft.yaml` are checked;
+one still declaring `name` in `metadata.yaml` predates the
+unified file. Bundles are skipped, and so is a `containers:` value
+that is not a mapping.
+
+Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-assumes>
 
 ## LIBRARY
 

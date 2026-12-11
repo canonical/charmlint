@@ -1068,3 +1068,103 @@ class TestCharmObservesNoEvents:
 
     def test_no_charm_class_not_flagged(self, tmp_charm: pathlib.Path):
         assert not self._hits(tmp_charm, "x = 1\n")
+
+
+class TestNoAssumesK8sApi:
+    """Tests for FEATURES-009 — `containers:` without `assumes: k8s-api`."""
+
+    @staticmethod
+    def _hits(charm_dir: pathlib.Path) -> list[Diagnostic]:
+        return [d for d in lint(charm_dir) if d.rule_id == "FEATURES-009"]
+
+    def test_no_assumes_flagged_at_the_containers_key(self, tmp_charm: pathlib.Path):
+        (tmp_charm / "charmcraft.yaml").write_text(
+            "name: x\ncontainers:\n  workload:\n    resource: workload-image\n"
+        )
+        hits = self._hits(tmp_charm)
+        assert len(hits) == 1
+        assert hits[0].severity == Severity.WARNING
+        assert hits[0].path == "charmcraft.yaml"
+        assert hits[0].line == 2
+
+    def test_assumes_without_k8s_api_flagged_at_the_assumes_key(self, tmp_charm: pathlib.Path):
+        (tmp_charm / "charmcraft.yaml").write_text(
+            "name: x\n"
+            "containers:\n"
+            "  workload:\n"
+            "    resource: workload-image\n"
+            "assumes:\n"
+            "  - juju >= 3.6\n"
+        )
+        hits = self._hits(tmp_charm)
+        assert len(hits) == 1
+        assert hits[0].line == 5
+
+    def test_group_without_k8s_api_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {
+                "name": "x",
+                "containers": _CONTAINERS,
+                "assumes": [{"any-of": ["juju >= 3.2", "shared-fs"]}],
+            },
+        )
+        assert len(self._hits(tmp_charm)) == 1
+
+    def test_empty_containers_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "containers": {}})
+        assert len(self._hits(tmp_charm)) == 1
+
+    def test_k8s_api_suppresses(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm, {"name": "x", "containers": _CONTAINERS, "assumes": ["k8s-api"]}
+        )
+        assert not self._hits(tmp_charm)
+
+    def test_k8s_api_in_a_group_suppresses(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {
+                "name": "x",
+                "containers": _CONTAINERS,
+                "assumes": [{"all-of": ["juju >= 3.1", "k8s-api"]}],
+            },
+        )
+        assert not self._hits(tmp_charm)
+
+    def test_padded_uppercase_k8s_api_suppresses(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {"name": "x", "containers": _CONTAINERS, "assumes": ["  K8S-API  "]},
+        )
+        assert not self._hits(tmp_charm)
+
+    def test_no_containers_not_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju >= 3.6"]})
+        assert not self._hits(tmp_charm)
+
+    def test_bundle_not_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm, {"type": "bundle", "name": "x", "containers": _CONTAINERS}
+        )
+        assert not self._hits(tmp_charm)
+
+    def test_split_metadata_charm_not_flagged(self, tmp_charm: pathlib.Path):
+        (tmp_charm / "charmcraft.yaml").write_text(
+            "type: charm\ncontainers:\n  workload:\n    resource: workload-image\n"
+        )
+        (tmp_charm / "metadata.yaml").write_text("name: x\n")
+        assert not self._hits(tmp_charm)
+
+    def test_malformed_containers_not_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "containers": ["workload"]})
+        assert not self._hits(tmp_charm)
+
+    def test_noqa_on_the_containers_line_suppresses(self, tmp_charm: pathlib.Path):
+        (tmp_charm / "charmcraft.yaml").write_text(
+            "name: x\n"
+            "containers:  # noqa: FEATURES-009\n"
+            "  workload:\n"
+            "    resource: workload-image\n"
+        )
+        assert not self._hits(tmp_charm)
