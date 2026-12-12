@@ -593,3 +593,43 @@ def test_stage_models_refuses_what_isnt_valid(overrides: object) -> None:
     text = overrides if isinstance(overrides, str) else json.dumps(overrides)
     with pytest.raises(ValueError):
         run.stage_models(text)
+
+
+def test_a_listed_or_known_reference_url_is_confirmed() -> None:
+    current = {
+        "A-001": "https://docs.example/a/page/#section",
+        "A-002": "https://docs.example/a/other",
+        "A-003": "https://docs.example/from-the-issue/",
+    }
+    known = [
+        "https://docs.example/a/page/",
+        "https://docs.example/a/other/",
+        "https://docs.example/from-the-issue",
+    ]
+    assert run.unconfirmed_urls(current, known, known[:2], "pages.txt") == ""
+
+
+def test_an_unlisted_reference_url_is_refused_with_nearby_pages() -> None:
+    jubilant = "https://canonical.com/juju/docs/jubilant/"
+    pages = [
+        f"{jubilant}reference/jubilant/",
+        f"{jubilant}howto/",
+        "https://canonical.com/juju/docs/juju-cli/latest/howto/",
+    ]
+    feedback = run.unconfirmed_urls(
+        {
+            "T-005": f"{jubilant}latest/",
+            "T-001": pages[2],
+            "T-002": "https://elsewhere.example/x/",
+        },
+        pages,
+        pages,
+        "/srv/agent/in/reference-pages.txt",
+    )
+    assert f"T-005: {jubilant}latest/" in feedback
+    assert "T-001" not in feedback
+    assert "T-002: https://elsewhere.example/x/\n  (not on a docs site" in feedback
+    assert "/srv/agent/in/reference-pages.txt" in feedback
+    nearby = [line.split(": ", 1)[1] for line in feedback.splitlines() if "nearby:" in line]
+    # Only pages on the rule's own site, nearest first.
+    assert sorted(nearby) == sorted(pages[:2])
