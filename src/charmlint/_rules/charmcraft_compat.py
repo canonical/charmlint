@@ -4,10 +4,9 @@ import ast
 import os
 import pathlib
 import re
-import subprocess  # ruff: ignore[S404]
 from collections.abc import Iterator
 
-from .. import _ast, _yaml
+from .. import _ast, _git, _yaml
 from .. import _models as models
 from ._base import Rule
 
@@ -1093,24 +1092,18 @@ def _is_executable(charm_dir: pathlib.Path, relative: str) -> bool:
     Inside a git repository the mode git has recorded (``100755``) is what
     ends up in the packed charm, and is unaffected by ``core.fileMode=false``
     or a filesystem without permission bits. Otherwise use the filesystem.
+
+    The recorded mode is read from git's index file rather than by running
+    git. git honours the repository's own ``.git/config``, and some of its
+    settings (``core.fsmonitor``, for one) name a program for git to run, so
+    running git in a charm directory someone else prepared would run
+    whatever they chose.
     """
-    try:
-        result = subprocess.run(  # ruff: ignore[S603]
-            ["git", "ls-files", "-s", "--", relative],  # ruff: ignore[S607]
-            cwd=charm_dir,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        result = None
-    if result is not None and result.returncode == 0 and result.stdout.strip():
-        mode = result.stdout.split()[0]
-        # A symlink (120000) runs if its target does, which git doesn't
-        # record, so that falls through to the filesystem.
-        if mode != "120000":
-            return mode == "100755"
+    mode = _git.indexed_mode(charm_dir, relative)
+    # A symlink (120000) runs if its target does, which git doesn't
+    # record, so that falls through to the filesystem.
+    if mode is not None and mode != _git.GIT_SYMLINK:
+        return mode == _git.GIT_EXECUTABLE
     return os.access(charm_dir / relative, os.X_OK)
 
 

@@ -1,13 +1,17 @@
 """Tests for charmcraft-compatible rules."""
 
+import contextlib
+import os
 import pathlib
 import re
 import shutil
 import subprocess
+import threading
 from collections.abc import Callable
 
 import pytest
 
+from charmlint._git import _varint
 from charmlint._linter import lint
 from charmlint._models import CharmContext, Diagnostic, LintReport, Severity
 from charmlint._rules.charmcraft_compat import Entrypoint
@@ -376,35 +380,210 @@ class TestEntrypoint:
         write_charmcraft_yaml(tmp_charm, data)
         assert self._ids(tmp_charm) == []
 
-    def test_git_mode_beats_working_tree(self, tmp_charm: pathlib.Path):
+    @staticmethod
+    def _git(cwd: pathlib.Path, *args: str) -> None:
         git = shutil.which("git")
         if git is None:
             pytest.skip("needs git")
-        write_charmcraft_yaml(tmp_charm, {"name": "test"})
-        write_charm_source(tmp_charm, "import ops\n")
-        for args in (
-            ["init", "-q"],
-            ["add", "src/charm.py"],
-            ["update-index", "--chmod=-x", "src/charm.py"],
-        ):
-            subprocess.run(  # ruff: ignore[S603]
-                [git, *args], cwd=tmp_charm, check=True, capture_output=True
-            )
-        # Executable on disk, but not in what git would commit.
+        subprocess.run(  # ruff: ignore[S603]
+            [git, "-c", "user.name=test", "-c", "user.email=test@example.com", *args],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            # Leave the developer's own git config out of it.
+            env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"},
+        )
+
+    def _commit_entrypoint(self, repo: pathlib.Path, charm: pathlib.Path, *init: str) -> None:
+        """Commit an entrypoint that is executable on disk but not to git."""
+        write_charmcraft_yaml(charm, {"name": "test"})
+        write_charm_source(charm, "import ops\n")
+        # Neighbours to sort among, and to share a prefix in index version 4.
+        write_charm_source(charm, "", filename="a.py")
+        write_charm_source(charm, "", filename="charm_helpers.py")
+        self._git(repo, "init", "-q", *init)
+        self._git(repo, "add", ".")
+        self._git(
+            repo, "update-index", "--chmod=-x", str(charm.relative_to(repo) / "src/charm.py")
+        )
+
+    @pytest.mark.parametrize("version", [2, 3, 4])
+    def test_git_mode_beats_working_tree(self, tmp_charm: pathlib.Path, version: int):
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        if version > 2:
+            # An intent-to-add entry carries the extended flags. It sorts
+            # before the entrypoint, so the parser has to get past it.
+            write_charm_source(tmp_charm, "", filename="b.py")
+            self._git(tmp_charm, "add", "--intent-to-add", "src/b.py")
+        self._git(tmp_charm, "update-index", f"--index-version={version}")
         [diag] = self._ids(tmp_charm)
         assert "not executable" in diag.message
 
+    def test_git_executable_mode_beats_working_tree(self, tmp_charm: pathlib.Path):
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        self._git(tmp_charm, "update-index", "--chmod=+x", "src/charm.py")
+        (tmp_charm / "src" / "charm.py").chmod(0o644)
+        assert self._ids(tmp_charm) == []
+
+    def test_git_mode_from_the_index_git_index_file_names(
+        self, tmp_charm: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # In a commit hook, the index being committed isn't .git/index.
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        shutil.copy(tmp_charm / ".git" / "index", tmp_charm / ".git" / "next-index")
+        self._git(tmp_charm, "update-index", "--chmod=+x", "src/charm.py")
+        monkeypatch.chdir(tmp_charm)
+        monkeypatch.setenv("GIT_INDEX_FILE", ".git/next-index")
+        [diag] = self._ids(tmp_charm)
+        assert "not executable" in diag.message
+
+    def test_git_mode_for_a_charm_below_the_repository_root(self, tmp_charm: pathlib.Path):
+        self._commit_entrypoint(tmp_charm.parent, tmp_charm)
+        [diag] = self._ids(tmp_charm)
+        assert "not executable" in diag.message
+
+    def test_git_mode_in_a_worktree(self, tmp_charm: pathlib.Path):
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        self._git(tmp_charm, "commit", "-q", "-m", "charm")
+        worktree = tmp_charm.parent / "worktree"
+        self._git(tmp_charm, "worktree", "add", "-q", str(worktree))
+        (worktree / "src" / "charm.py").chmod(0o755)
+        [diag] = self._ids(worktree)
+        assert "not executable" in diag.message
+
+    def test_git_mode_in_a_sha256_repository(self, tmp_charm: pathlib.Path):
+        self._commit_entrypoint(tmp_charm, tmp_charm, "--object-format=sha256")
+        [diag] = self._ids(tmp_charm)
+        assert "not executable" in diag.message
+
+    def test_split_index_falls_back_to_the_filesystem(self, tmp_charm: pathlib.Path):
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        self._git(tmp_charm, "update-index", "--split-index")
+        assert self._ids(tmp_charm) == []
+
+    def test_split_index_with_the_entrypoint_in_the_main_file(self, tmp_charm: pathlib.Path):
+        # An entry added after the split is in the main file, which can also
+        # mark shared entries as deleted, so it isn't read on its own.
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        self._git(tmp_charm, "update-index", "--force-remove", "src/charm.py")
+        self._git(tmp_charm, "update-index", "--split-index")
+        # Without this, git folds a change to so small an index straight
+        # back into the shared file.
+        keep_split = ("-c", "splitIndex.maxPercentChange=100")
+        self._git(tmp_charm, *keep_split, "add", "src/charm.py")
+        self._git(tmp_charm, *keep_split, "update-index", "--chmod=-x", "src/charm.py")
+        assert b"src/charm.py" in (tmp_charm / ".git" / "index").read_bytes()
+        assert self._ids(tmp_charm) == []
+
+    def test_git_mode_in_a_sha256_worktree(self, tmp_charm: pathlib.Path):
+        # The object format is in the main repository's config.
+        self._commit_entrypoint(tmp_charm, tmp_charm, "--object-format=sha256")
+        self._git(tmp_charm, "commit", "-q", "-m", "charm")
+        worktree = tmp_charm.parent / "worktree"
+        self._git(tmp_charm, "worktree", "add", "-q", str(worktree))
+        (worktree / "src" / "charm.py").chmod(0o755)
+        [diag] = self._ids(worktree)
+        assert "not executable" in diag.message
+
+    def test_git_mode_in_a_submodule(self, tmp_charm: pathlib.Path):
+        # A submodule's .git file names its git directory relative to itself.
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        self._git(tmp_charm, "commit", "-q", "-m", "charm")
+        superproject = tmp_charm.parent / "superproject"
+        superproject.mkdir()
+        self._git(superproject, "init", "-q")
+        self._git(
+            superproject,
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            str(tmp_charm),
+            "charm",
+        )
+        submodule = superproject / "charm"
+        assert (submodule / ".git").read_text().startswith("gitdir: ../")
+        (submodule / "src" / "charm.py").chmod(0o755)
+        [diag] = self._ids(submodule)
+        assert "not executable" in diag.message
+
+    @pytest.mark.parametrize(
+        "index",
+        [
+            b"",
+            b"DIRC",
+            b"DIRC\x00\x00\x00\x02\x00\x00\x00\x05",
+            b"DIRC\x00\x00\x00\x09" + bytes(8),
+            # Version 4, one entry, then a path-prefix length that never ends.
+            b"DIRC\x00\x00\x00\x04\x00\x00\x00\x01" + bytes(62) + b"\x80" * 200_000,
+        ],
+        ids=["empty", "no-header", "truncated", "unknown-version", "v4-endless-varint"],
+    )
+    def test_unreadable_index_falls_back_to_the_filesystem(
+        self, tmp_charm: pathlib.Path, index: bytes
+    ):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_charm_source(tmp_charm, "import ops\n")
+        (tmp_charm / ".git").mkdir()
+        (tmp_charm / ".git" / "index").write_bytes(index)
+        assert self._ids(tmp_charm) == []
+
+    def test_index_varint_stops_once_past_the_limit(self):
+        value, offset = _varint(b"\x80" * 1000 + b"\x00", 0, limit=300)
+        assert value is None
+        assert offset <= 3
+
+    def test_index_that_is_a_symlink_is_not_read(self, tmp_charm: pathlib.Path):
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        index = tmp_charm / ".git" / "index"
+        index.rename(tmp_charm / ".git" / "real-index")
+        index.symlink_to("real-index")
+        assert self._ids(tmp_charm) == []
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+    def test_index_that_is_a_fifo_is_not_read(self, tmp_charm: pathlib.Path):
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        index = tmp_charm / ".git" / "index"
+        recorded = index.read_bytes()
+        index.unlink()
+        os.mkfifo(index)
+
+        # If the FIFO is ever read, this gives the reader an index that says
+        # the entrypoint isn't executable, then ends it, so the test fails
+        # rather than hangs.
+        def feed():
+            # Unread, the FIFO is closed under it: that's the passing case.
+            with contextlib.suppress(BrokenPipeError), index.open("wb") as fifo:
+                fifo.write(recorded)
+
+        feeder = threading.Thread(target=feed, daemon=True)
+        feeder.start()
+        try:
+            assert self._ids(tmp_charm) == []
+        finally:
+            # Opening the read end lets an unused feeder finish.
+            os.close(os.open(index, os.O_RDONLY | os.O_NONBLOCK))
+            feeder.join(timeout=5)
+
+    def test_repository_config_never_runs_a_program(self, tmp_charm: pathlib.Path):
+        # git runs core.fsmonitor for commands such as ls-files, so a charm
+        # directory someone else prepared could otherwise run what it liked.
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        marker = tmp_charm.parent / "ran"
+        hook = tmp_charm.parent / "fsmonitor"
+        hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+        hook.chmod(0o755)
+        self._git(tmp_charm, "config", "core.fsmonitor", str(hook))
+        self._ids(tmp_charm)
+        assert not marker.exists()
+
     def test_symlinked_entrypoint_follows_its_target(self, tmp_charm: pathlib.Path):
-        git = shutil.which("git")
-        if git is None:
-            pytest.skip("needs git")
         write_charmcraft_yaml(tmp_charm, {"name": "test"})
         write_charm_source(tmp_charm, "import ops\n", filename="real.py")
         (tmp_charm / "src" / "charm.py").symlink_to("real.py")
-        for args in (["init", "-q"], ["add", "src/charm.py", "src/real.py"]):
-            subprocess.run(  # ruff: ignore[S603]
-                [git, *args], cwd=tmp_charm, check=True, capture_output=True
-            )
+        self._git(tmp_charm, "init", "-q")
+        self._git(tmp_charm, "add", "src/charm.py", "src/real.py")
         assert self._ids(tmp_charm) == []
 
     def test_dispatch_without_exec(self, tmp_charm: pathlib.Path):
