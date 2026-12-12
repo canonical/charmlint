@@ -116,7 +116,7 @@ Each line is one finding. A finding starts with where the problem is: a file, an
 
 The last line counts the findings by severity. There's one error, two warnings, and nine findings at the `info` severity. Because there's an error, charmlint exits with code 1:
 
-```text
+```shell
 $ echo $?
 1
 ```
