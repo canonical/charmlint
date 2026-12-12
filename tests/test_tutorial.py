@@ -66,7 +66,7 @@ def test_tutorial_outputs_match(
     runs = 0
 
     for lang, body in _blocks():
-        if lang == "text":
+        if lang in ("shell", "text"):
             command, _, expected = body.partition("\n")
             if body == "mkdir -p my-charm/src\ncd my-charm\n":
                 (charm / "src").mkdir(parents=True)
