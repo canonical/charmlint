@@ -56,6 +56,7 @@ import urllib.request
 from typing import Any
 
 from key_proxy import pins
+from reference_pages import SITES
 from trigger import parse_verdict
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -73,6 +74,18 @@ LOOSE_PREFIX = "(?i)^(?=.*\\b"  # how a loosened pattern starts
 # own tests are in testpaths too, but a change can't touch them, and the
 # firewall stops the ones that serve on loopback.
 TEST_ENV = {"PYTEST_ADDOPTS": "--deselect=.github/agent/tests"}
+# The docs workflow's checks that work offline, once the job has installed the
+# docs environment and Vale (`make -C docs vale-install`) before closing the
+# network. The link check and the reference-URL tests need the network; the
+# reference-URL check below stands in for them.
+DOCS_CHECKS = ("spelling", "woke")
+# Every rule's reference_url, as JSON, from the repository's own environment.
+RULE_URLS = (
+    "import json; from charmlint._rules._base import get_all_rules; "
+    "print(json.dumps({r.id: r.reference_url for r in get_all_rules().values() "
+    "if r.reference_url}))"
+)
+URL = re.compile(r"https?://[^\s\"'<>()\[\]`]+")
 
 
 def allowed_path(path: str) -> bool:
@@ -1012,6 +1025,15 @@ class Pipeline:
             rc, output = run_bounded(["make", target], self.repo, timeout=20 * 60, env=env)
             if rc:
                 failures[target] = output
+        if (self.repo / "docs" / ".venv").is_dir():
+            for target in DOCS_CHECKS:
+                rc, output = run_bounded(
+                    ["make", "-C", "docs", target], self.repo, timeout=10 * 60
+                )
+                if rc:
+                    failures[f"-C docs {target}"] = output
+        if unconfirmed := self.unconfirmed_urls():
+            failures["reference URLs"] = unconfirmed
         # The publish job's own check, so no fix round can leave what it refuses.
         git(self.repo, "add", "-A")
         if problems := check_tree(self.repo, self.start_sha):
@@ -1020,6 +1042,42 @@ class Pipeline:
                 "it may touch, and fix the rest:\n" + "\n".join(problems)
             )
         return failures
+
+    def unconfirmed_urls(self) -> str:
+        """Why some rules' reference_url can't be confirmed to exist, or "".
+
+        A URL counts as confirmed if a docs site's page list has it (see
+        reference_pages.py), the rules at the base already use it, or the issue,
+        plan or review gives it. Nothing is checked without a page list.
+        """
+        listed = os.environ.get("CLA_REFERENCE_PAGES")
+        if not listed or not pathlib.Path(listed).is_file():
+            return ""
+        proc = subprocess.run(
+            ["uv", "run", "--frozen", "python", "-c", RULE_URLS],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            timeout=5 * 60,
+            check=False,
+        )
+        try:
+            current = json.loads(proc.stdout)
+        except ValueError:
+            # The rules don't import: lint and the tests say why.
+            return ""
+        pages = pathlib.Path(listed).read_text().split()
+        texts = []
+        with contextlib.suppress(RuntimeError):
+            # The URLs the rules at the base use, wherever in the source they are.
+            texts.append(
+                git(self.repo, "grep", "-h", "-I", "-e", "http", self.base_sha, "--", "src")
+            )
+        for path in (self.task_md, self.work / "plan.md", self.feedback):
+            if path and path.is_file():
+                texts.append(path.read_text())
+        known = pages + [url for text in texts for url in URL.findall(text)]
+        return unconfirmed_urls(current, known, pages, listed)
 
     def evaluate(self) -> list[dict]:
         """Corpus run plus classification of every finding that changed."""
@@ -1983,6 +2041,47 @@ def review_feedback(blocking: list[dict], shoulds: list[dict]) -> str:
             "reason in your final message.\n\n" + rows(shoulds) + "\n\n"
         )
     return text + "Then run the checks again."
+
+
+def same_page(url: str) -> str:
+    """URL without its fragment or trailing slash, to compare pages by."""
+    return urllib.parse.urldefrag(url).url.rstrip("/")
+
+
+def unconfirmed_urls(
+    current: dict[str, str], known: list[str], pages: list[str], listed: str
+) -> str:
+    """Feedback on the rules in CURRENT whose reference_url isn't in KNOWN, or "".
+
+    Each gets the listed pages on its docs site that share the most of its
+    path, so a fix round has somewhere real to point it.
+    """
+    confirmed = {same_page(url) for url in known}
+    unknown = {
+        rule: url for rule, url in sorted(current.items()) if same_page(url) not in confirmed
+    }
+    if not unknown:
+        return ""
+    lines = [
+        "These rules' `reference_url` isn't a page that a docs site lists, that another "
+        "rule already uses, or that the issue gives, so it may not exist. The tests that "
+        "fetch it can't run here. Point it at a page in "
+        f"{listed}, or if none covers the problem, remove `reference_url`.",
+        "",
+    ]
+    for rule, url in unknown.items():
+        lines.append(f"{rule}: {url}")
+        site = next((site for site, _ in SITES if url.startswith(site)), None)
+        if site is None:
+            lines.append("  (not on a docs site that lists its pages)")
+            continue
+        nearest = sorted(
+            (page for page in pages if page.startswith(site)),
+            key=lambda page: len(os.path.commonprefix([page, same_page(url)])),
+            reverse=True,
+        )[:15]
+        lines += [f"  nearby: {page}" for page in nearest]
+    return "\n".join(lines)
 
 
 def make_targets(repo: pathlib.Path) -> set[str]:

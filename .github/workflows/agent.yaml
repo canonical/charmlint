@@ -142,6 +142,8 @@ jobs:
             *.blob.core.windows.net:443
             pypi.org:443
             files.pythonhosted.org:443
+            canonical.com:443
+            ubuntu.com:443
             registry.npmjs.org:443
             nodejs.org:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -231,6 +233,13 @@ jobs:
           as_agent() { sudo -u agent -H env -i PATH="$PATH" HOME=/srv/agent/home LANG=C.UTF-8 "$@"; }
           as_agent bash -c 'cd /srv/agent/repo && uv sync --group dev --frozen && uv python install 3.14'
           as_agent uv run --no-project --python 3.14 --with pyyaml python -c pass
+          # The docs environment and Vale, for the docs checks that work offline.
+          # uv makes the environment, so it doesn't need python3-venv.
+          as_agent bash -c 'cd /srv/agent/repo/docs && uv venv -q --seed --python python3 .venv \
+            && .venv/bin/pip install -q -r requirements.txt && make vale-install'
+          # The pages the docs sites list, for checking a rule's reference_url.
+          python3 /opt/agent/pipeline/reference_pages.py | sudo tee /srv/agent/in/reference-pages.txt > /dev/null
+          sudo chmod a+r /srv/agent/in/reference-pages.txt
           # A chain of our own, jumped to first, so no ACCEPT that harden-runner
           # (or anything else) put in OUTPUT applies to `agent`. Loopback only to
           # the proxy's port: the local DNS resolver would be a way out. Rules
@@ -366,6 +375,7 @@ jobs:
             --setenv=PATH="$PATH" --setenv=HOME=/srv/agent/home --setenv=LANG=C.UTF-8 \
             --setenv=UV_OFFLINE=1 --setenv=PI_OFFLINE=1 --setenv=PI_SKIP_VERSION_CHECK=1 \
             --setenv=CLA_CORPUS=/srv/agent/corpus \
+            --setenv=CLA_REFERENCE_PAGES=/srv/agent/in/reference-pages.txt \
             --setenv=CLA_OPENROUTER_BASE_URL=http://127.0.0.1:8787/api/v1 \
             --setenv=OPENROUTER_API_KEY=held-by-proxy \
             --setenv=CLA_BUDGET_USD="${BUDGET:-8}" \
