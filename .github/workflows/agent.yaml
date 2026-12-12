@@ -169,10 +169,10 @@ jobs:
           key: agent-corpus-none
           restore-keys: agent-corpus-
           fail-on-cache-miss: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: "22"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
         with:
           enable-cache: false
       # Three users: `runner` (this job's steps and tokens), `keyproxy` (holds
@@ -315,15 +315,20 @@ jobs:
           cap=$(python3 -c 'import os; print(float(os.environ["BUDGET"]) * 1.5)')
           # The models the pipeline's stages use, from the pipeline itself, so
           # the two can't disagree.
-          models=$(python3 -c 'import sys; sys.path.insert(0, "/opt/agent/pipeline"); import run; print(",".join(run.models()))')
+          models=$(CLA_MODELS="$AGENT_MODELS" python3 -c 'import sys; sys.path.insert(0, "/opt/agent/pipeline"); import run; print(",".join(run.models()))')
+          echo "Models: $models"
+          if [ -n "$AGENT_MODELS" ]; then
+            echo "::notice::AGENT_MODELS overrides the models or their routing: $AGENT_MODELS"
+          fi
           printf '%s\n' "$OPENROUTER_API_KEY" | sudo -u keyproxy python3 /opt/agent/pipeline/key_proxy.py \
-            --port 8787 --budget "$cap" --models "$models" > "$RUNNER_TEMP/proxy.log" 2>&1 &
+            --port 8787 --budget "$cap" --models "$models" --overrides "$AGENT_MODELS" \
+            > "$RUNNER_TEMP/proxy.log" 2>&1 &
           up=0
           for _ in $(seq 20); do
             curl -fsS -o /dev/null http://127.0.0.1:8787/api/v1/models && { up=1; break; }
             sleep 1
           done
-          [ "$up" = 1 ] || exit 1
+          [ "$up" = 1 ] || { cat "$RUNNER_TEMP/proxy.log"; exit 1; }
           # The key goes in on stdin and sudo resets the environment, so it
           # shouldn't be anywhere /proc shows it. Checked, not assumed. The
           # pattern comes from a pipe, not argv, so grep's own command line
@@ -338,6 +343,7 @@ jobs:
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           BUDGET: ${{ vars.AGENT_BUDGET_USD || '8' }}
+          AGENT_MODELS: ${{ vars.AGENT_MODELS }}
       - name: Run the pipeline
         run: |
           cd /srv/agent
@@ -364,6 +370,7 @@ jobs:
             --setenv=OPENROUTER_API_KEY=held-by-proxy \
             --setenv=CLA_BUDGET_USD="${BUDGET:-8}" \
             --setenv=CLA_DEADLINE_MINUTES=160 \
+            --setenv=CLA_MODELS="$AGENT_MODELS" \
             python3 /opt/agent/pipeline/run.py /srv/agent/repo /srv/agent/in/task.json /srv/agent/work "${args[@]}" \
             || rc=$?
           # 3 is a plan to post (plan-only, out of scope, needs design), not a failure.
@@ -372,6 +379,7 @@ jobs:
           MODE: ${{ needs.triage.outputs.mode }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           BUDGET: ${{ vars.AGENT_BUDGET_USD }}
+          AGENT_MODELS: ${{ vars.AGENT_MODELS }}
       # Nothing the agent started survives into the steps that hold Actions
       # tokens, and only regular files are copied out.
       - name: Collect the outputs
