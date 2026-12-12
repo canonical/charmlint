@@ -32,7 +32,7 @@ project = "charmlint documentation"
 author = "Canonical Ltd."
 
 # The year in the copyright statement
-copyright = f"{datetime.date.today().year}"
+copyright = f"{datetime.date.today().year}"  # ruff: ignore[builtin-variable-shadowing] - Sphinx reads this name.
 
 # String appended to the title of individual HTML pages
 html_title = project

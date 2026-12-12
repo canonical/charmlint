@@ -33,8 +33,8 @@ import urllib.parse
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from run import check_tree  # ruff: ignore[E402]
-from trigger import (  # ruff: ignore[E402]
+from run import check_tree  # ruff: ignore[module-import-not-at-top-of-file]
+from trigger import (  # ruff: ignore[module-import-not-at-top-of-file]
     BUILT_MARKER,
     FAILED,
     LABEL,
@@ -429,14 +429,14 @@ def main() -> int:
     target = trigger["pr"] if revising else trigger["issue"]
     try:
         publish(args, trigger)
-    except Exception as e:  # ruff: ignore[BLE001] - every failure is reported on the issue
+    except Exception as e:  # ruff: ignore[blind-except] - every failure is reported on the issue
         detail = e.stderr if isinstance(e, subprocess.CalledProcessError) else str(e)
         print(f"publish failed: {type(e).__name__}: {detail}", file=sys.stderr)
         try:
             # In a fence, which GitHub renders literally, so only secrets need removing.
             why = SECRET.sub("(removed)", str(detail)).strip()[:1500]
             fail(target, f"publishing failed.\n\n{fenced(why)}\n", issue=not revising)
-        except Exception as e2:  # ruff: ignore[BLE001]
+        except Exception as e2:  # ruff: ignore[blind-except]
             print(f"couldn't report the failure: {e2}", file=sys.stderr)
         return 1
     finally:

@@ -121,7 +121,7 @@ _lint = None
 def _init(src: str) -> None:
     global _lint
     sys.path.insert(0, src)
-    from charmlint._linter import lint  # ruff: ignore[PLC0415] - imported from the checkout under test
+    from charmlint._linter import lint  # ruff: ignore[import-outside-top-level] - imported from the checkout under test
 
     _lint = lint
 
@@ -133,7 +133,7 @@ def _lint_one(item: tuple[str, str, str]) -> list[dict]:
         raise RuntimeError("worker not initialised")
     try:
         diagnostics = list(_lint(pathlib.Path(charm)))
-    except Exception as e:  # ruff: ignore[BLE001] - a crash is a finding for the scorer, not a harness failure
+    except Exception as e:  # ruff: ignore[blind-except] - a crash is a finding for the scorer, not a harness failure
         return [_record(rel, name, "CRASH", "error", None, None, f"{type(e).__name__}: {e}")]
     return [
         _record(

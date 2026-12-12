@@ -4,7 +4,7 @@ import ast
 import os
 import pathlib
 import re
-import subprocess  # ruff: ignore[S404]
+import subprocess  # ruff: ignore[suspicious-subprocess-import]
 from collections.abc import Iterator
 
 from .. import _ast, _yaml
@@ -1095,8 +1095,8 @@ def _is_executable(charm_dir: pathlib.Path, relative: str) -> bool:
     or a filesystem without permission bits. Otherwise use the filesystem.
     """
     try:
-        result = subprocess.run(  # ruff: ignore[S603]
-            ["git", "ls-files", "-s", "--", relative],  # ruff: ignore[S607]
+        result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+            ["git", "ls-files", "-s", "--", relative],  # ruff: ignore[start-process-with-partial-path]
             cwd=charm_dir,
             capture_output=True,
             text=True,
