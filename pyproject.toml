@@ -44,6 +44,7 @@ charmlint = "charmlint._cli:cli_entry"
 
 [project.urls]
 Homepage = "https://github.com/canonical/charmlint"
+Documentation = "https://canonical.com/juju/docs/charmlint/"
 Repository = "https://github.com/canonical/charmlint"
 Issues = "https://github.com/canonical/charmlint/issues"
 
