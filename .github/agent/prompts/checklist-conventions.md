@@ -11,7 +11,7 @@ Tests and house conventions:
   (CONTRIBUTING.md), so flag one as blocking.
 - Parse once: use the charm context and shared models rather than
   re-reading and re-validating raw YAML in the rule.
-- The docstring is user documentation rendered into `docs/rules.md`: what it
+- The docstring is user documentation rendered into `docs/reference/rules.md`: what it
   flags, why it matters, what it passes over. No design rationale, no reST
   roles, no internal names a user wouldn't know.
 - Rule ID `CATEGORY-NNN`, next free number in a category that fits the
@@ -19,4 +19,4 @@ Tests and house conventions:
 - `reference_url` is a real stable docs page that covers the problem.
 - No comments that restate the code; no unnecessary defensive code.
 - Only Python files under `src/charmlint/_rules/` and `tests/`, `_ast.py`,
-  `_yaml.py` and `docs/rules.md` changed.
+  `_yaml.py` and `docs/reference/rules.md` changed.
