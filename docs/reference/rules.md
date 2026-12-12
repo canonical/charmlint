@@ -65,6 +65,7 @@ config file overrides it per rule.
 | [FEATURES-007](#features-007-no-config-changed-observer) | `no-config-changed-observer` | Warning | Charm declares config options but does not observe config-changed |
 | [FEATURES-008](#features-008-charm-observes-no-events) | `charm-observes-no-events` | Warning | Charm class never observes any event |
 | [FEATURES-009](#features-009-no-assumes-k8s-api) | `no-assumes-k8s-api` | Warning | Charm declares `containers:` but no `assumes: k8s-api` entry |
+| [JUJU-001](#juju-001-no-secret-changed-observer) | `no-secret-changed-observer` | Warning | Charm reads Juju secrets but does not observe secret-changed |
 | [LIBRARY-001](#library-001-fetch-libs-has-pypi) | `fetch-libs-has-pypi` | Warning | Deprecated Charmhub library has PyPI replacement |
 | [METADATA-001](#metadata-001-missing-name) | `missing-name` | Error | Empty or missing `name` field in charm metadata |
 | [METADATA-002](#metadata-002-missing-display-name) | `missing-display-name` | Warning | Empty or missing `display-name`/`title` field |
@@ -839,6 +840,35 @@ Bundles are skipped, and so is a `containers:` value that is not
 a mapping.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-assumes>
+
+## JUJU
+
+Juju-ness / idiomatic ops.
+
+### JUJU-001 no-secret-changed-observer
+
+**Warning** — Charm reads Juju secrets but does not observe secret-changed
+
+Flag a charm that reads Juju secrets but never observes `secret-changed`.
+
+`secret-changed` fires when the content of a tracked secret changes.
+A charm that reads secret content and never handles the event keeps
+working with the old value until some other event fires, so an operator
+who updates a secret sees no effect, possibly for a long time.
+
+A charm matches when its own source, or a library it publishes, reads a
+secret anywhere: `<...>.get_secret(...)`, `get_content`/
+`peek_content` on something whose name says `secret`, or
+`Secret.get_content`/`Secret.peek_content` with `Secret` imported
+from `ops`.
+
+The rule stays quiet wherever the charm might already handle the event:
+a literal `secret-changed` observer; any `<...>.on.secret_changed`
+reference; an observer whose event could not be decoded; or a helper
+whose name starts with `observe` that may wire it dynamically. Reads
+in vendored libraries and tests are outside the charm's own source.
+
+Reference: <https://canonical.com/juju/docs/ops/latest/howto/manage-secrets/>
 
 ## LIBRARY
 

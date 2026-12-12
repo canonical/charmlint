@@ -1,0 +1,195 @@
+"""Tests for JUJU-### rules."""
+
+import pathlib
+import textwrap
+
+from charmlint._linter import lint
+from charmlint._models import Diagnostic, Severity
+from tests.conftest import write_charm_source, write_charmcraft_yaml
+
+RULE_ID = "JUJU-001"
+
+
+def _hits(charm_dir: pathlib.Path) -> list[Diagnostic]:
+    return [d for d in list(lint(charm_dir)) if d.rule_id == RULE_ID]
+
+
+def _lint_source(charm_dir: pathlib.Path, source: str, filename: str = "charm.py"):
+    """Lint a charm whose ``src/<filename>`` is *source*."""
+    write_charmcraft_yaml(charm_dir, {"name": "test-charm"})
+    write_charm_source(charm_dir, textwrap.dedent(source), filename)
+    return _hits(charm_dir)
+
+
+def _charm(init: str = "", body: str = "") -> str:
+    """A minimal ops charm whose ``__init__`` runs *init*."""
+    return (
+        "import ops\n\n\n"
+        "class TestCharm(ops.CharmBase):\n"
+        "    def __init__(self, framework):\n"
+        "        super().__init__(framework)\n"
+        "        framework.observe(self.on.start, self._handler)\n"
+        + textwrap.indent(textwrap.dedent(init), " " * 8)
+        + textwrap.indent(textwrap.dedent(body), " " * 4)
+        + "\n    def _handler(self, event):\n        pass\n"
+        + "\n\nops.main(TestCharm)\n"
+    )
+
+
+class TestNoSecretChangedObserver:
+    """JUJU-001 — secret reads with nothing handling a change."""
+
+    def test_get_secret_flagged(self, tmp_charm: pathlib.Path):
+        findings = _lint_source(tmp_charm, _charm("secret = self.model.get_secret(id=secret_id)"))
+        assert len(findings) == 1
+        assert findings[0].severity == Severity.WARNING
+        assert findings[0].path == "src/charm.py"
+        assert findings[0].line == 8
+        assert "secret-changed" in findings[0].message
+
+    def test_get_content_flagged(self, tmp_charm: pathlib.Path):
+        findings = _lint_source(
+            tmp_charm,
+            _charm(
+                "secret = self.model.get_secret(id=secret_id)\n"
+                "content = secret.get_content(refresh=True)"
+            ),
+        )
+        assert len(findings) == 1
+        assert findings[0].line == 8
+
+    def test_peek_content_flagged(self, tmp_charm: pathlib.Path):
+        findings = _lint_source(tmp_charm, _charm("content = secret.peek_content()"))
+        assert len(findings) == 1
+        assert findings[0].line == 8
+
+    def test_ops_secret_classmethod_flagged(self, tmp_charm: pathlib.Path):
+        source = _charm("content = Secret.get_content(secret_id, refresh=True)").replace(
+            "import ops\n", "import ops\nfrom ops import Secret\n"
+        )
+        findings = _lint_source(tmp_charm, source)
+        assert len(findings) == 1
+        assert findings[0].line == 9
+
+    def test_secret_changed_observed_suppresses(self, tmp_charm: pathlib.Path):
+        assert not _lint_source(
+            tmp_charm,
+            _charm(
+                "framework.observe(self.on.secret_changed, self._handler)\n"
+                "secret = self.model.get_secret(id=secret_id)"
+            ),
+        )
+
+    def test_getattr_spelling_suppresses(self, tmp_charm: pathlib.Path):
+        assert not _lint_source(
+            tmp_charm,
+            _charm(
+                "framework.observe(getattr(self.on, 'secret_changed'), self._handler)\n"
+                "content = secret.get_content(refresh=True)"
+            ),
+        )
+
+    def test_dynamic_observer_suppresses(self, tmp_charm: pathlib.Path):
+        assert not _lint_source(
+            tmp_charm,
+            _charm(
+                "for event in ('start', 'secret_changed'):\n"
+                "    framework.observe(self.on[event], self._handler)\n"
+                "secret = self.model.get_secret(id=secret_id)"
+            ),
+        )
+
+    def test_observe_events_helper_suppresses(self, tmp_charm: pathlib.Path):
+        assert not _lint_source(
+            tmp_charm,
+            _charm(
+                "observe_events(self.on, self._handler)\n"
+                "secret = self.model.get_secret(id=secret_id)"
+            ),
+        )
+
+    def test_subscript_observer_for_another_event_flagged(self, tmp_charm: pathlib.Path):
+        findings = _lint_source(
+            tmp_charm,
+            _charm(
+                "framework.observe(self.on[PEER].relation_broken, self._handler)\n"
+                "secret = self.model.get_secret(id=secret_id)"
+            ),
+        )
+        assert len(findings) == 1
+        assert findings[0].line == 9
+
+    def test_observe_loop_over_named_events_flagged(self, tmp_charm: pathlib.Path):
+        findings = _lint_source(
+            tmp_charm,
+            _charm(
+                "for event in [self.on.start, self.on.update_status]:\n"
+                "    framework.observe(event, self._handler)\n"
+                "secret = self.model.get_secret(id=secret_id)"
+            ),
+        )
+        assert len(findings) == 1
+
+    def test_observe_loop_naming_secret_changed_suppresses(self, tmp_charm: pathlib.Path):
+        assert not _lint_source(
+            tmp_charm,
+            _charm(
+                "for event in [self.on.start, self.on.secret_changed]:\n"
+                "    framework.observe(event, self._handler)\n"
+                "secret = self.model.get_secret(id=secret_id)"
+            ),
+        )
+
+    def test_event_named_without_observing_suppresses(self, tmp_charm: pathlib.Path):
+        assert not _lint_source(
+            tmp_charm,
+            _charm(
+                "self.thing = Thing(self, refresh_event=self.on.secret_changed)\n"
+                "secret = self.model.get_secret(id=secret_id)"
+            ),
+        )
+
+    def test_create_and_remove_only_not_flagged(self, tmp_charm: pathlib.Path):
+        assert not _lint_source(
+            tmp_charm,
+            _charm(
+                "self.app.add_secret({'token': 't'}, label='token')\n"
+                "self.set_secret({'token': 't'})\n"
+                "self.remove_secret('token')"
+            ),
+        )
+
+    def test_non_secret_get_content_not_flagged(self, tmp_charm: pathlib.Path):
+        assert not _lint_source(tmp_charm, _charm("content = self._data.get_content()"))
+
+    @staticmethod
+    def _with_library(charm_dir: pathlib.Path, owner: str) -> None:
+        write_charmcraft_yaml(charm_dir, {"name": "test-charm"})
+        write_charm_source(charm_dir, textwrap.dedent(_charm("self.lib = Helper(self)")))
+        write_charm_source(
+            charm_dir,
+            "def read(model, secret_id):\n    return model.get_secret(id=secret_id)\n",
+            "reader.py",
+            executable=False,
+        )
+        lib_dir = charm_dir / "lib" / "charms" / owner / "v0"
+        lib_dir.mkdir(parents=True)
+        (lib_dir / "helper.py").write_text(
+            "import ops\n\n\n"
+            "class Helper(ops.Object):\n"
+            "    def __init__(self, charm):\n"
+            "        super().__init__(charm)\n"
+            "        self.framework.observe(charm.on.secret_changed, self._changed)\n\n"
+            "    def _changed(self, event):\n"
+            "        pass\n"
+        )
+
+    def test_owned_library_observer_suppresses(self, tmp_charm: pathlib.Path):
+        self._with_library(tmp_charm, "test_charm")
+        assert not _hits(tmp_charm)
+
+    def test_vendored_library_observer_does_not_suppress(self, tmp_charm: pathlib.Path):
+        self._with_library(tmp_charm, "other_charm")
+        findings = _hits(tmp_charm)
+        assert len(findings) == 1
+        assert findings[0].path == "src/reader.py"
