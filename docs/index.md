@@ -39,8 +39,9 @@ uvx charmlint /path/to/charm
 {doc}`Categories <reference/id-scheme>`
 ```
 
-```{slice} Versioning scheme
-{doc}`Overview <explanation/versioning>`
+```{slice} Releases and security
+{doc}`Versioning <explanation/versioning>`
+{doc}`Security <explanation/security>`
 ```
 ````
 
