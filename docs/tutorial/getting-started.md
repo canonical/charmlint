@@ -20,7 +20,7 @@ charmlint requires Python 3.12 or later. uv downloads a suitable Python if your 
 
 You'd usually start a charm with `charmcraft init`. That creates more files than we need here, so we'll write a tiny charm by hand instead. Create a directory for the charm:
 
-```text
+```shell
 mkdir -p my-charm/src
 cd my-charm
 ```
