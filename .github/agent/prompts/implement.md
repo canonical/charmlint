@@ -47,8 +47,8 @@ Requirements:
 
 When you're done, run `make lint`, `make test` and `make rules-doc-check` (where
 the Makefile has them), and `make -C docs spelling` if `docs/.venv` exists, and
-fix anything that fails. The rule's docstring is what the spelling check reads. Finish with a short
-summary of what you did.
+fix anything that fails. The rule's docstring is what the spelling check reads.
+Finish with a short summary of what you did.
 
 A corpus of real charms is at `{corpus}` if you want to check behaviour on
 real code while developing.
