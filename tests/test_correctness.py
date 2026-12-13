@@ -251,6 +251,58 @@ class TestDeferBeforeRaise:
         report = lint(tmp_charm)
         assert not [d for d in list(report) if d.rule_id == "CORRECTNESS-002"]
 
+    def test_raise_inside_with_not_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                with sunbeam_guard.guard(self, 'Bootstrapping'):
+                    if not self.ready:
+                        event.defer()
+                        raise sunbeam_guard.WaitingExceptionError('not ready')
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-002")
+
+    def test_raise_inside_try_not_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                try:
+                    event.defer()
+                    raise StopCharm()
+                except StopCharm:
+                    return
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-002")
+
+    def test_bare_reraise_in_handler_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                try:
+                    self.work()
+                except ValueError:
+                    event.defer()
+                    raise
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
+
+    def test_with_around_nested_function_does_not_guard_it(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                with self.lock:
+                    def inner():
+                        event.defer()
+                        raise RuntimeError('x')
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
+
+    def test_logging_then_raise_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                event.defer()
+                logger.error('giving up')
+                raise RuntimeError('x')
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
     def test_ignores_lib_directory(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x"})
         lib = tmp_charm / "lib" / "charms" / "other" / "v0"

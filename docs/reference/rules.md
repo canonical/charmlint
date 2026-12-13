@@ -533,12 +533,17 @@ are allowed, since running them twice is harmless, and so is a
 
 **Warning** — event.defer() immediately followed by raise
 
-Flag `event.defer()` immediately followed by `raise`.
+Flag `event.defer()` followed by an uncaught `raise`.
 
-An uncaught exception during a hook aborts the framework commit, so
-the `defer()` never persists — the event will not be re-emitted.
-Either raise without deferring (if the failure should propagate) or
-defer and return (if the event should be retried).
+An uncaught exception fails the hook, so the framework never commits
+and the `defer()` is never saved. Juju retries the failed hook
+instead, which makes the `defer()` redundant. Either raise without
+deferring (if the failure should propagate) or defer and return (if the
+event should be retried later).
+
+A `raise` inside a `with` or `try` body in the same function isn't
+reported, because a context manager such as a status guard, or an
+`except` clause, may catch it and let the handler return normally.
 
 ### CORRECTNESS-003 exec-result-not-consumed
 
