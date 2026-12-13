@@ -808,3 +808,16 @@ def test_each_failing_check_is_headed_by_its_name(monkeypatch: pytest.MonkeyPatc
     assert not pipeline.checks_until_green()
     headings = [line for line in prompts[0].splitlines() if line.startswith("## ")]
     assert headings == ["## make lint", "## make -C docs spelling", "## reference URLs"]
+
+
+def test_nearby_pages_come_nearest_first() -> None:
+    jubilant = "https://canonical.com/juju/docs/jubilant/"
+    pages = [
+        f"{jubilant}reference/",
+        f"{jubilant}howto/",
+        f"{jubilant}howto/manage-secrets/",
+        f"{jubilant}howto/manage-units/",
+    ]
+    feedback = run.unconfirmed_urls({"T-001": f"{jubilant}howto/manage-x/"}, pages, pages, "p")
+    nearby = [line.split(": ", 1)[1] for line in feedback.splitlines() if "nearby:" in line]
+    assert nearby == [pages[2], pages[3], pages[1], pages[0]]
