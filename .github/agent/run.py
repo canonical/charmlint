@@ -1069,7 +1069,12 @@ class Pipeline:
             texts.append(
                 git(self.repo, "grep", "-h", "-I", "-e", "http", self.base_sha, "--", "src")
             )
-        known = pages + [url for text in texts for url in URL.findall(text)] + self.given_urls()
+        known = [
+            *pages,
+            *(url for text in texts for url in URL.findall(text)),
+            *base_rule_urls(self.repo, self.base_sha),
+            *self.given_urls(),
+        ]
         return unconfirmed_urls(current, known, pages, listed)
 
     def given_urls(self) -> list[str]:
@@ -2059,27 +2064,70 @@ def shared_prefix_length(a: str, b: str) -> int:
     )
 
 
+def base_rule_urls(repo: pathlib.Path, sha: str) -> list[str]:
+    """Every `reference_url = "..."` string in the Python under src/ at SHA.
+
+    Read from git's objects rather than a checkout, which a model could have
+    changed, and parsed rather than grepped, so a URL split over two string
+    literals comes out whole.
+    """
+    urls = []
+    with contextlib.suppress(RuntimeError):
+        paths = git(repo, "ls-tree", "-r", "--name-only", sha, "--", "src").split()
+        for path in paths:
+            if not path.endswith(".py"):
+                continue
+            with contextlib.suppress(RuntimeError, SyntaxError, ValueError):
+                tree = ast.parse(git(repo, "show", f"{sha}:{path}"))
+                for node in ast.walk(tree):
+                    if (
+                        isinstance(node, ast.Assign)
+                        and any(
+                            isinstance(t, ast.Name) and t.id == "reference_url"
+                            for t in node.targets
+                        )
+                        and isinstance(node.value, ast.Constant)
+                        and isinstance(node.value.value, str)
+                    ):
+                        urls.append(node.value.value)
+    return urls
+
+
+def same_anchor(url: str) -> str:
+    """URL as same_page gives it, with its fragment, if it has one, put back."""
+    fragment = urllib.parse.urldefrag(url).fragment
+    return f"{same_page(url)}#{fragment}" if fragment else same_page(url)
+
+
 def unconfirmed_urls(
     current: dict[str, str], known: list[str], pages: list[str], listed: str
 ) -> str:
     """Feedback on the rules in CURRENT whose reference_url isn't in KNOWN, or "".
 
     Each gets the listed pages on its docs site that share the most of its
-    path, so a fix round has somewhere real to point it.
+    path, so a fix round has somewhere real to point it. The page lists have
+    no anchors, so a URL with a fragment is only confirmed by a known URL with
+    the same fragment.
     """
     confirmed = {same_page(url) for url in known}
+    anchors = {same_anchor(url) for url in known}
     unknown = {
         rule: url for rule, url in sorted(current.items()) if same_page(url) not in confirmed
     }
-    if not unknown:
-        return ""
-    lines = [
-        "These rules' `reference_url` isn't a page that a docs site lists, that another "
-        "rule already uses, or that the issue or review gives, so it may not exist. The tests that "
-        "fetch it can't run here. Point it at a page in "
-        f"{listed}, or if none covers the problem, remove `reference_url`.",
-        "",
-    ]
+    unanchored = {
+        rule: url
+        for rule, url in sorted(current.items())
+        if rule not in unknown and same_anchor(url) not in anchors
+    }
+    lines = []
+    if unknown:
+        lines += [
+            "These rules' `reference_url` isn't a page that a docs site lists, that another "
+            "rule already uses, or that the issue or review gives, so it may not exist. The "
+            "tests that fetch it can't run here. Point it at a page in "
+            f"{listed}, or if none covers the problem, remove `reference_url`.",
+            "",
+        ]
     for rule, url in unknown.items():
         lines.append(f"{rule}: {url}")
         site = next((site for site, _ in SITES if url.startswith(site)), None)
@@ -2092,6 +2140,17 @@ def unconfirmed_urls(
             reverse=True,
         )[:15]
         lines += [f"  nearby: {page}" for page in nearest]
+    if unanchored:
+        if lines:
+            lines.append("")
+        lines += [
+            "These rules' `reference_url` is a page that exists, but its anchor (the part "
+            "after `#`) can't be checked here, and the docs link check fails on one that "
+            "doesn't exist. Remove the anchor, or use one that another rule already uses or "
+            "that the issue or review gives.",
+            "",
+        ]
+        lines += [f"{rule}: {url}" for rule, url in unanchored.items()]
     return "\n".join(lines)
 
 

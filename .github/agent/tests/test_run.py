@@ -653,12 +653,14 @@ def test_a_listed_or_known_reference_url_is_confirmed() -> None:
         "A-002": "https://docs.example/a/other",
         "A-003": "https://docs.example/from-the-issue/",
     }
+    pages = ["https://docs.example/a/page/", "https://docs.example/a/other/"]
+    # Another rule's URL, with the anchor, and one from the issue.
     known = [
-        "https://docs.example/a/page/",
-        "https://docs.example/a/other/",
+        *pages,
+        "https://docs.example/a/page/#section",
         "https://docs.example/from-the-issue",
     ]
-    assert run.unconfirmed_urls(current, known, known[:2], "pages.txt") == ""
+    assert run.unconfirmed_urls(current, known, pages, "pages.txt") == ""
 
 
 def test_an_unlisted_reference_url_is_refused_with_nearby_pages() -> None:
@@ -720,3 +722,48 @@ def test_only_the_issue_and_review_confirm_a_url(tmp_path: pathlib.Path) -> None
 )
 def test_shared_prefix_length(a: str, b: str, length: int) -> None:
     assert run.shared_prefix_length(a, b) == length
+
+
+def test_an_anchor_is_only_confirmed_by_a_known_url_with_it() -> None:
+    page = "https://canonical.com/juju/docs/jubilant/howto/"
+    feedback = run.unconfirmed_urls(
+        {
+            "T-001": f"{page}#invented-heading",
+            "T-002": f"{page}#from-another-rule",
+            "T-003": page,
+        },
+        [page, f"{page}#from-another-rule"],
+        [page],
+        "pages.txt",
+    )
+    assert f"T-001: {page}#invented-heading" in feedback
+    assert "anchor" in feedback
+    assert "T-002" not in feedback
+    assert "T-003" not in feedback
+    # The page exists, so it isn't listed as a page that may not exist.
+    assert "nearby:" not in feedback
+
+
+def test_base_rule_urls_joins_split_literals(tmp_path: pathlib.Path) -> None:
+    def sh(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    sh("init", "-q")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "rules.py").write_text(
+        "class A:\n"
+        '    reference_url = "https://docs.example/a/"\n'
+        "class B:\n"
+        "    reference_url = (\n"
+        '        "https://docs.example/b/"\n'
+        '        "#an-anchor"\n'
+        "    )\n"
+    )
+    sh("add", "-A")
+    sh("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
+    # A change after the base doesn't count.
+    (tmp_path / "src" / "rules.py").write_text('reference_url = "https://docs.example/new/"\n')
+    assert sorted(run.base_rule_urls(tmp_path, "HEAD")) == [
+        "https://docs.example/a/",
+        "https://docs.example/b/#an-anchor",
+    ]
