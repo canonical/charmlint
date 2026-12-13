@@ -438,6 +438,19 @@ class TestEntrypoint:
         [diag] = self._ids(tmp_charm)
         assert "not executable" in diag.message
 
+    def test_relative_git_index_file_is_relative_to_the_worktree_top(
+        self, tmp_charm: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # git reads a relative GIT_INDEX_FILE from the top of the worktree,
+        # wherever it's run from.
+        self._commit_entrypoint(tmp_charm, tmp_charm)
+        shutil.copy(tmp_charm / ".git" / "index", tmp_charm / ".git" / "next-index")
+        self._git(tmp_charm, "update-index", "--chmod=+x", "src/charm.py")
+        monkeypatch.chdir(tmp_charm / "src")
+        monkeypatch.setenv("GIT_INDEX_FILE", ".git/next-index")
+        [diag] = self._ids(tmp_charm)
+        assert "not executable" in diag.message
+
     def test_git_mode_for_a_charm_below_the_repository_root(self, tmp_charm: pathlib.Path):
         self._commit_entrypoint(tmp_charm.parent, tmp_charm)
         [diag] = self._ids(tmp_charm)
