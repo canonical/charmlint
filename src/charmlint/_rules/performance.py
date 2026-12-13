@@ -6,23 +6,6 @@ from .. import _ast
 from .. import _models as models
 from ._base import Rule
 
-# Method names that emit a log record on a standard-library logger.
-_LOG_METHODS = frozenset({
-    "debug",
-    "info",
-    "warning",
-    "warn",
-    "error",
-    "critical",
-    "fatal",
-    "exception",
-    "log",
-})
-
-# Receiver names that, by convention, hold a logger. Compared after
-# lower-casing and stripping underscores, so ``LOGGER`` and ``_logger`` match.
-_LOGGER_NAMES = frozenset({"logger", "log", "logging"})
-
 _FOR_LOOPS = (ast.For, ast.AsyncFor)
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 
@@ -164,7 +147,7 @@ def _logging_calls(loop: ast.For | ast.AsyncFor) -> list[ast.Call]:
             # handler is the unusual path, which is where logging belongs.
             if isinstance(child, (*_SCOPES, ast.ExceptHandler)):
                 continue
-            if isinstance(child, ast.Call) and _is_logging_call(child):
+            if isinstance(child, ast.Call) and _ast.is_logging_call(child):
                 calls.append(child)
             visit(child)
 
@@ -174,10 +157,3 @@ def _logging_calls(loop: ast.For | ast.AsyncFor) -> list[ast.Call]:
         if not isinstance(statement, _SCOPES):
             visit(statement)
     return sorted(calls, key=lambda call: (call.lineno, call.col_offset))
-
-
-def _is_logging_call(call: ast.Call) -> bool:
-    if not isinstance(call.func, ast.Attribute) or call.func.attr not in _LOG_METHODS:
-        return False
-    name = _ast.receiver(call)
-    return name is not None and name.replace("_", "").lower() in _LOGGER_NAMES

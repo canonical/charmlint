@@ -10,7 +10,12 @@ from ._base import Rule
 
 
 class DeferWithoutReturn(Rule):
-    """Flag ``event.defer()`` not immediately followed by ``return``."""
+    """Flag ``event.defer()`` not followed by ``return``.
+
+    Logging and status updates between the ``defer()`` and the ``return``
+    are allowed, since running them twice is harmless, and so is a
+    ``break`` out of a loop with nothing after it.
+    """
 
     category = "CORRECTNESS"
     number = 1
@@ -153,18 +158,53 @@ def _find_defers_followed_by(
 ) -> list[tuple[str, int]]:
     """Find each ``event.defer()`` whose continuation matches ``match_next``.
 
-    ``match_next`` receives the statement that executes immediately after
-    the ``event.defer()`` — its next sibling in the same block, or, when the
-    ``defer()`` is the last statement in its block, whatever runs once that
-    block completes (``None`` if control then leaves the function/module).
-    Returns ``(path, lineno)`` for each matching ``event.defer()``.
+    ``match_next`` receives the first statement after the ``event.defer()``
+    that isn't harmless to run twice (see :func:`_is_harmless`), or ``None``
+    if control then leaves the function/module. Returns ``(path, lineno)``
+    for each matching ``event.defer()``.
     """
-    return [
-        (str(module.file), statement.lineno)
-        for module in context.charm_sources()
-        for statement, following in _ast.walk_statements(module.tree.body)
-        if _is_event_defer(statement) and match_next(following)
-    ]
+    found: list[tuple[str, int]] = []
+    for module in context.charm_sources():
+        continuations = list(_ast.walk_statements(module.tree.body))
+        following_of = {id(statement): following for statement, following in continuations}
+        for statement, following in continuations:
+            if _is_event_defer(statement) and match_next(_skip_harmless(following, following_of)):
+                found.append((str(module.file), statement.lineno))
+    return found
+
+
+def _skip_harmless(
+    statement: ast.stmt | None, following_of: dict[int, ast.stmt | None]
+) -> ast.stmt | None:
+    """Follow the continuations from *statement* past harmless statements."""
+    seen: set[int] = set()
+    while statement is not None and _is_harmless(statement) and id(statement) not in seen:
+        seen.add(id(statement))
+        statement = following_of.get(id(statement))
+    return statement
+
+
+def _is_harmless(statement: ast.stmt) -> bool:
+    """Whether running *statement* both now and on the deferred retry is fine.
+
+    That's logging, a status assignment (``self.unit.status = ...``), an
+    ``add_status`` call, ``pass``, and ``break``, whose continuation is
+    whatever follows the loop.
+    """
+    if isinstance(statement, ast.Pass | ast.Break):
+        return True
+    if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
+        call = statement.value
+        if _ast.is_logging_call(call):
+            return True
+        return isinstance(call.func, ast.Attribute) and call.func.attr == "add_status"
+    if isinstance(statement, ast.Assign):
+        targets = statement.targets
+    elif isinstance(statement, ast.AnnAssign):
+        targets = [statement.target]
+    else:
+        return False
+    return all(isinstance(target, ast.Attribute) and target.attr == "status" for target in targets)
 
 
 def _is_event_defer(node: ast.AST) -> bool:

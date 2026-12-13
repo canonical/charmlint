@@ -229,6 +229,37 @@ def keyword(call: ast.Call, name: str) -> ast.expr | None:
     return None
 
 
+# Method names that emit a log record on a standard-library logger.
+_LOG_METHODS = frozenset({
+    "debug",
+    "info",
+    "warning",
+    "warn",
+    "error",
+    "critical",
+    "fatal",
+    "exception",
+    "log",
+})
+
+# Receiver names that, by convention, hold a logger. Compared after
+# lower-casing and stripping underscores, so ``LOGGER`` and ``_logger`` match.
+_LOGGER_NAMES = frozenset({"logger", "log", "logging"})
+
+
+def is_logging_call(call: ast.Call) -> bool:
+    """Whether *call* is a level method on a receiver named like a logger.
+
+    Matches ``logger.info(...)``, ``self._logger.warning(...)`` and
+    ``logging.error(...)``; a call on an inline ``logging.getLogger(...)``
+    isn't matched, since its receiver has no name.
+    """
+    if not isinstance(call.func, ast.Attribute) or call.func.attr not in _LOG_METHODS:
+        return False
+    name = receiver(call)
+    return name is not None and name.replace("_", "").lower() in _LOGGER_NAMES
+
+
 # --- Observers -------------------------------------------------------------
 
 # ``framework.observe`` is reached as ``self.framework.observe`` and as a bare

@@ -523,7 +523,11 @@ Correctness.
 
 **Warning** — event.defer() not immediately followed by return
 
-Flag `event.defer()` not immediately followed by `return`.
+Flag `event.defer()` not followed by `return`.
+
+Logging and status updates between the `defer()` and the `return`
+are allowed, since running them twice is harmless, and so is a
+`break` out of a loop with nothing after it.
 
 ### CORRECTNESS-002 defer-before-raise
 

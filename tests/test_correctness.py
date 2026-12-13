@@ -4,6 +4,8 @@ import pathlib
 import textwrap
 from typing import Any
 
+import pytest
+
 from charmlint._linter import lint
 from charmlint._models import Severity
 from tests.conftest import write_charm_source, write_charmcraft_yaml
@@ -102,6 +104,60 @@ class TestDeferWithoutReturn:
         )
         report = lint(tmp_charm)
         assert not [d for d in list(report) if d.rule_id == "CORRECTNESS-001"]
+
+    @pytest.mark.parametrize(
+        "between",
+        [
+            "logger.info('waiting')",
+            "self._logger.warning('waiting')",
+            "self.unit.status = ops.WaitingStatus('waiting')",
+            "event.add_status(ops.WaitingStatus('waiting'))",
+        ],
+    )
+    def test_harmless_statement_before_return_not_flagged(
+        self, tmp_charm: pathlib.Path, between: str
+    ):
+        source = f"def handler(self, event):\n    event.defer()\n    {between}\n    return\n"
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
+    def test_logging_at_end_of_function_not_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                if not self.ready:
+                    event.defer()
+                    logger.info('not ready')
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
+    def test_logging_then_work_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                event.defer()
+                logger.info('deferring')
+                self.do_more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
+    def test_break_with_nothing_after_loop_not_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                for relation in self.model.relations['db']:
+                    if not relation.app:
+                        event.defer()
+                        break
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
+    def test_break_then_work_after_loop_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                for relation in self.model.relations['db']:
+                    if not relation.app:
+                        event.defer()
+                        break
+                self.do_more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
 
     def test_defer_in_match_case_flagged(self, tmp_charm: pathlib.Path):
         source = """
