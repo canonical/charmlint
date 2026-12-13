@@ -1071,7 +1071,7 @@ class Pipeline:
             )
         known = [
             *pages,
-            *(url for text in texts for url in URL.findall(text)),
+            *(url for text in texts for url in urls_in(text)),
             *base_rule_urls(self.repo, self.base_sha),
             *self.given_urls(),
         ]
@@ -1086,7 +1086,7 @@ class Pipeline:
         texts = [render_task(self.task)]
         if self.feedback and self.feedback.is_file():
             texts.append(self.feedback.read_text())
-        return [url for text in texts for url in URL.findall(text)]
+        return [url for text in texts for url in urls_in(text)]
 
     def evaluate(self) -> list[dict]:
         """Corpus run plus classification of every finding that changed."""
@@ -2062,6 +2062,11 @@ def shared_prefix_length(a: str, b: str) -> int:
     return next(
         (i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b))
     )
+
+
+def urls_in(text: str) -> list[str]:
+    """The URLs in TEXT, without punctuation that ends the sentence they're in."""
+    return [url.rstrip(".,;:!?") for url in URL.findall(text)]
 
 
 def base_rule_urls(repo: pathlib.Path, sha: str) -> list[str]:
