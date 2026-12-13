@@ -281,6 +281,11 @@ class Response:
     def read1(self, _: int) -> bytes:
         return self.chunks.pop(0) if self.chunks else b""
 
+    def read(self) -> bytes:
+        data = b"".join(self.chunks)
+        self.chunks.clear()
+        return data
+
 
 def stream(*events: dict | str) -> list[bytes]:
     """An SSE stream: a keepalive comment, then each event, split mid-line."""
@@ -383,6 +388,45 @@ def test_the_last_error_reaches_pi_and_isnt_charged(monkeypatch: pytest.MonkeyPa
     received, sent = proxy_with(monkeypatch, [Response(200, SSE, stream(ERROR)) for _ in range(3)])
     assert len(sent) == 3
     assert received.count(b"no capacity") == 1
+    assert key_proxy.State.spent == 0.0
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_a_retry_answered_with_an_error_status_is_sent_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unavailable = Response(503, "application/json", [b'{"error": {"message": "overloaded"}}'])
+    received, sent = proxy_with(
+        monkeypatch,
+        [
+            Response(200, SSE, stream(ERROR)),
+            unavailable,
+            Response(200, SSE, stream(CONTENT, USAGE, "[DONE]")),
+        ],
+    )
+    assert len(sent) == 3
+    assert b"overloaded" not in received
+    assert b'"hello"' in received
+    assert key_proxy.State.spent == pytest.approx(0.25)
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_a_last_retry_answered_with_an_error_status_reaches_pi(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    received, sent = proxy_with(
+        monkeypatch,
+        [
+            Response(200, SSE, stream(ERROR)),
+            Response(429, "application/json", [b'{"error": {"message": "rate limited"}}']),
+            Response(503, "application/json", [b'{"error": {"message": "overloaded"}}']),
+        ],
+    )
+    assert len(sent) == 3
+    events = [line for line in received.split(b"\n") if line.startswith(b"data:")]
+    assert [json.loads(line[5:]) for line in events] == [
+        {"error": {"code": 503, "message": "overloaded"}}
+    ]
     assert key_proxy.State.spent == 0.0
     assert key_proxy.State.reserved == pytest.approx(0.0)
 
