@@ -44,7 +44,9 @@ def format_github(report: models.LintReport) -> str:
     for d in report:
         properties: list[str] = []
         if d.path is not None:
-            properties.append(f"file={_escape_property(_repo_path(report.charm_dir, d.path))}")
+            properties.append(
+                f"file={_escape_property(_path_relative_to_repo_root(report.charm_dir, d.path))}"
+            )
         if d.line is not None:
             properties.append(f"line={d.line}")
         # Named, so it stands apart from other tools' annotations, such as ruff's.
@@ -114,11 +116,11 @@ def _escape_data(value: str) -> str:
     return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
-def _repo_path(charm_dir: pathlib.Path, path: str) -> str:
-    """Return *path* (relative to *charm_dir*) relative to the repository root.
+def _path_relative_to_repo_root(charm_dir: pathlib.Path, path: str) -> str:
+    """Convert *path* from relative to *charm_dir* to relative to the repository root.
 
-    The root is ``$GITHUB_WORKSPACE`` if it's set, and the current directory
-    if not. A path outside the root stays absolute, as there is no
+    The repository root is ``$GITHUB_WORKSPACE`` if it's set, and the current
+    directory if not. A path outside the root stays absolute, as there is no
     repository-relative form to give.
     """
     full = charm_dir / path
@@ -131,7 +133,7 @@ def _repo_path(charm_dir: pathlib.Path, path: str) -> str:
 
 def _sarif_uri(charm_dir: pathlib.Path, path: str) -> str:
     """Return *path* as a SARIF URI: relative to the repository root, or else ``file://``."""
-    repo_path = pathlib.Path(_repo_path(charm_dir, path))
+    repo_path = pathlib.Path(_path_relative_to_repo_root(charm_dir, path))
     if repo_path.is_absolute():
         return repo_path.as_uri()
     # Percent-encoded, as as_uri does, so a space or '#' in a name is still part of the path.
