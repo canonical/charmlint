@@ -60,7 +60,7 @@ An error makes the charmlint step fail. To make code scanning the only signal, s
 
 Uploading needs the `security-events: write` permission. A private repository also needs the `contents: read` permission and GitHub Advanced Security.
 
-Both formats name files relative to the repository root, whichever directory you lint and whatever the step's `working-directory`. Outside GitHub Actions, they're relative to the current directory.
+In GitHub Actions, both formats name files relative to the repository root, whichever directory you lint and whatever the step's `working-directory`. Elsewhere, they're relative to the directory you run charmlint from.
 
 ## Configuration
 
