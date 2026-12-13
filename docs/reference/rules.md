@@ -1239,31 +1239,37 @@ Detect integration suites that never exercise a day-two operation.
 
 A suite that builds the charm, deploys it and waits for `active`
 proves only that the charm installs. Everything an operator does
-afterwards — scaling units up or down, removing and redeploying the
-application, refreshing to a new revision, running its actions — is
-untested, and those are the operations whose breakage an
-integration suite exists to catch.
+afterwards is untested: scaling units up or down, removing and
+redeploying the application, refreshing to a new revision, and running
+its actions. Those are the operations whose breakage an integration
+suite exists to catch.
 
-Reported when `tests/integration/` exists but none of its modules
-— helper modules under it included — calls any of the
-model-changing APIs that drive those operations:
+Reported when `tests/integration/` exists but none of its modules,
+helper modules under it included, drives one of those operations:
 
-* scale: `add_unit`, `remove_unit`, `destroy_units`;
+* scale: `add_unit`, `add_units`, `remove_unit`, `destroy_unit`,
+  `destroy_units`, `scale`;
 * removal: `remove_application`;
-* refresh: `refresh`;
-* actions: `run_action`, and Jubilant's `juju.run(...)`.
+* refresh: `refresh`, `local_refresh`, `upgrade_charm`;
+* actions: `run_action`, and `juju.run(unit, action)` in Jubilant;
+* the Juju CLI: `ops_test.juju(...)` or `juju.cli(...)` whose first
+  argument is `add-unit`, `remove-unit`, `scale-application`,
+  `remove-application`, `refresh`, `upgrade-charm`, `run` or
+  `run-action`, or `ops_test.run("juju", ...)` with one of those
+  commands next.
 
 A method counts whatever it is called on, because the application
 is usually reached through a subscript such as
-`ops_test.model.applications[APP].add_unit`, and one call anywhere
-in the suite clears the finding. The finding is one for the whole
-suite, anchored at its first module.
+`ops_test.model.applications[APP].add_unit`. In a module that imports
+`jubilant`, any `.run(...)` with at least two positional arguments
+counts as an action, since the instance is not always named `juju`,
+and `subprocess.run` and `asyncio.run` take only one. One call
+anywhere in the suite clears the finding. The finding is one for the
+whole suite, anchored at its first module.
 
 Deliberately passed over: a charm with no integration tests at all;
-model changes driven through the Juju CLI (`ops_test.juju(...)`,
-`juju.cli(...)`) rather than the library calls above; and model
-changes made only inside a helper defined outside
-`tests/integration/` — the rule does not follow calls across
-modules, so such a suite reads as deploy-only.
+the Juju CLI run through `subprocess`; and model changes made only
+inside a helper defined outside `tests/integration/`. The rule does
+not follow calls across modules, so such a suite reads as deploy-only.
 
-Reference: <https://canonical.com/juju/docs/jubilant/latest/>
+Reference: <https://canonical.com/juju/docs/ops/latest/howto/write-integration-tests-for-a-charm/>

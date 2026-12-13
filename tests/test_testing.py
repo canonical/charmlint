@@ -721,13 +721,95 @@ class TestIntegrationTestsOnlyDeploy:
         )
         assert len(findings) == 1
 
-    def test_cli_invocation_still_flagged(self, tmp_charm: pathlib.Path):
+    @pytest.mark.parametrize(
+        "call",
+        [
+            'await ops_test.juju("scale-application", "test-charm", 2)',
+            'await ops_test.juju("remove-application", "test-charm")',
+            'juju.cli("add-unit", "test-charm")',
+            'juju.cli("run", "test-charm/0", "snapshot")',
+            'await ops_test.juju("run-action", "test-charm/0", "snapshot")',
+            'await ops_test.juju("upgrade-charm", "test-charm", "--path", charm)',
+            'await ops_test.run("juju", "run", "test-charm/0", "snapshot")',
+        ],
+    )
+    def test_cli_day_two_not_flagged(self, tmp_charm: pathlib.Path, call: str):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_charm.py": f"async def test_it(ops_test, juju):\n    {call}\n"
+            },
+        )
+        assert not findings
+
+    def test_cli_other_command_flagged(self, tmp_charm: pathlib.Path):
         findings = _deploy_only_findings(
             tmp_charm,
             {
                 "tests/integration/test_charm.py": """\
+                async def test_status(ops_test):
+                    await ops_test.juju("status", "--format", "json")
+                """,
+            },
+        )
+        assert len(findings) == 1
+
+    def test_application_scale_not_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_scale.py": """\
                 async def test_scale(ops_test):
-                    await ops_test.juju("scale-application", "test-charm", 2)
+                    await ops_test.model.applications[APP].scale(3)
+                """,
+            },
+        )
+        assert not findings
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            "await app.add_units(count=2)",
+            'await app.destroy_unit("test-charm/1")',
+            "await app.upgrade_charm(path=charm)",
+            "await app.local_refresh(path=charm)",
+        ],
+    )
+    def test_libjuju_spellings_not_flagged(self, tmp_charm: pathlib.Path, call: str):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {"tests/integration/test_charm.py": f"async def test_it(app, charm):\n    {call}\n"},
+        )
+        assert not findings
+
+    def test_jubilant_run_on_other_name_not_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_action.py": """\
+                import jubilant
+
+
+                def test_action(model: jubilant.Juju):
+                    model.run("test-charm/0", "snapshot")
+                """,
+            },
+        )
+        assert not findings
+
+    def test_single_argument_run_with_jubilant_flagged(self, tmp_charm: pathlib.Path):
+        findings = _deploy_only_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_charm.py": """\
+                import subprocess
+
+                import jubilant
+
+
+                def test_deploy(juju: jubilant.Juju, charm_path):
+                    juju.deploy(charm_path)
+                    subprocess.run(["juju", "status"], check=True)
                 """,
             },
         )
