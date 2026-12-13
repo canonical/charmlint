@@ -715,3 +715,19 @@ def test_base_rule_urls_joins_split_literals(tmp_path: pathlib.Path) -> None:
         "https://docs.example/a/",
         "https://docs.example/b/#an-anchor",
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "urls"),
+    [
+        ("See https://docs.example/x/.", ["https://docs.example/x/"]),
+        (
+            "At https://docs.example/x, or https://docs.example/y;",
+            ["https://docs.example/x", "https://docs.example/y"],
+        ),
+        ("Is it https://docs.example/x/#a-b?", ["https://docs.example/x/#a-b"]),
+        ("<https://docs.example/x/>", ["https://docs.example/x/"]),
+    ],
+)
+def test_urls_in_drops_sentence_punctuation(text: str, urls: list[str]) -> None:
+    assert run.urls_in(text) == urls
