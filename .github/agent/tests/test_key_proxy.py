@@ -478,7 +478,9 @@ def test_an_error_after_content_isnt_retried(monkeypatch: pytest.MonkeyPatch) ->
     assert b'"hello"' in received
     assert b"no capacity" in received
     # Content was streamed, so it may have been billed: the reservation is charged.
-    assert key_proxy.State.spent > 0
+    _, reserve = key_proxy.prepare({"model": "a/b", "messages": [], "stream": True})
+    assert key_proxy.State.spent == pytest.approx(reserve)
+    assert key_proxy.State.reserved == pytest.approx(0.0)
 
 
 def test_a_stream_without_an_error_goes_through_once(monkeypatch: pytest.MonkeyPatch) -> None:
