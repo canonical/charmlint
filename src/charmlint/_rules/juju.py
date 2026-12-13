@@ -1,4 +1,4 @@
-"""Juju-ness rules — using Juju's and ops' own APIs the way they expect."""
+"""Juju-ness rules: using Juju's and ops' own APIs the way they expect."""
 
 import ast
 
@@ -22,15 +22,23 @@ class NoSecretChangedObserver(Rule):
     working with the old value until some other event fires, so an operator
     who updates a secret sees no effect, possibly for a long time.
 
-    A charm matches when its own source, or a library it publishes, reads a
-    secret anywhere: ``get_content``/``peek_content`` on something whose
-    name says ``secret`` or that was assigned a secret fetched from the
-    model, or ``Secret.get_content``/``Secret.peek_content`` with ``Secret``
-    imported from ``ops``. Every read is reported, on its own line. A
-    ``get_secret`` on anything but the model is a different API and does
-    not count. A ``get_secret`` counts only when the charm reads secret
-    content somewhere: one used purely to remove a secret the charm owns
-    never goes stale, so a handle on its own is not a read.
+    A charm matches when its own source, or a library it publishes, reads
+    secret content anywhere. A read is ``get_content`` or ``peek_content``
+    called on one of these:
+
+    * a secret fetched from the model, as in
+      ``self.model.get_secret(...).get_content()``;
+    * a name that was assigned a secret fetched from the model;
+    * a variable or attribute with ``secret`` or ``secrets`` as one of the
+      ``_``-separated words of its name;
+    * the result of a method on ``self`` whose name has ``secret`` as a
+      word, such as ``self._get_secret(label)``;
+    * ``Secret``, imported from ``ops``.
+
+    A ``get_secret`` on something other than the model is a different API,
+    and a handle that is only removed or updated never goes stale, so
+    neither is a read on its own. The finding is one for the whole charm,
+    anchored at its first read.
 
     The rule stays quiet wherever the charm might already handle the event:
     a literal ``secret-changed`` observer; any ``<...>.on.secret_changed``
@@ -47,8 +55,8 @@ class NoSecretChangedObserver(Rule):
     reference_url = "https://canonical.com/juju/docs/ops/latest/howto/manage-secrets/"
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
-        # (module, call, is a content read), in source order within each module.
-        reads: list[tuple[models.Module, ast.Call, bool]] = []
+        # Every module is checked for an observer before any read is reported.
+        first: tuple[models.Module, ast.Call] | None = None
         for module in context.charm_sources():
             if _mentions_secret_changed(module) or _has_opaque_observe(module):
                 return []
@@ -59,37 +67,25 @@ class NoSecretChangedObserver(Rule):
                     return []
             imports = _ast.Imports.of(module)
             variables = _secret_variables(module)
-            for call in sorted(module.walk(ast.Call), key=lambda c: c.lineno):
-                if _reads_content(call, imports, variables):
-                    reads.append((module, call, True))
-                elif _fetches_secret(call):
-                    reads.append((module, call, False))
-        if not any(is_content for _, _, is_content in reads):
-            # Every match is a bare ``get_secret``: a handle the charm uses
-            # for something other than reading, so no value can go stale.
+            for call in sorted(module.walk(ast.Call), key=lambda c: (c.lineno, c.col_offset)):
+                if first is None and _reads_content(call, imports, variables):
+                    first = (module, call)
+        if first is None:
             return []
-        findings = []
-        reported: set[tuple[str, int]] = set()
-        for module, call, _ in reads:
-            # A chained ``get_secret(...).get_content()`` is one read on
-            # one line, not two findings for the same line.
-            if (module.path, call.lineno) in reported:
-                continue
-            reported.add((module.path, call.lineno))
-            findings.append(
-                self.diagnostic(
-                    "Charm reads Juju secrets but never handles 'secret-changed', "
-                    "so a changed secret value is only picked up when another event fires",
-                    path=module.path,
-                    line=call.lineno,
-                    fix_hint=(
-                        "Add `framework.observe(self.on.secret_changed, "
-                        "self._on_secret_changed)` in __init__ and a handler that "
-                        "re-reads the secret and reconciles"
-                    ),
-                )
+        module, call = first
+        return [
+            self.diagnostic(
+                "Charm reads Juju secrets but never handles 'secret-changed', "
+                "so a changed secret value is only picked up when another event fires",
+                path=module.path,
+                line=call.lineno,
+                fix_hint=(
+                    "Add `framework.observe(self.on.secret_changed, "
+                    "self._on_secret_changed)` in __init__ and a handler that "
+                    "re-reads the secret and reconciles"
+                ),
             )
-        return findings
+        ]
 
 
 def _mentions_secret_changed(module: models.Module) -> bool:
@@ -159,13 +155,32 @@ def _reads_content(call: ast.Call, imports: _ast.Imports, variables: set[str]) -
     """Whether *call* reads the content of a Juju secret."""
     if not isinstance(call.func, ast.Attribute) or call.func.attr not in _CONTENT_READS:
         return False
-    value = call.func.value
-    return (
-        _says_secret(value)
-        or _ast.call_target(call, imports) in _OPS_SECRET_CALLS
-        or (isinstance(value, ast.Name) and value.id in variables)
-        or (isinstance(value, ast.Attribute) and value.attr in variables)
-    )
+    if _ast.call_target(call, imports) in _OPS_SECRET_CALLS:
+        return True
+    return _is_secret(call.func.value, variables)
+
+
+def _is_secret(expr: ast.expr, variables: set[str]) -> bool:
+    """Whether *expr*, the receiver of a content read, is a Juju secret.
+
+    Only the receiver's own name counts, not the names inside it, so
+    ``vault.get_secret(path).get_content()`` is not a read. A capitalised
+    name is a class, and only ops' ``Secret`` is one whose content is
+    read, which the import check handles.
+    """
+    if isinstance(expr, ast.Subscript):
+        return _is_secret(expr.value, variables)
+    if isinstance(expr, ast.Call):
+        return _fetches_secret(expr) or _is_own_secret_helper(expr)
+    if isinstance(expr, ast.Name):
+        name = expr.id
+    elif isinstance(expr, ast.Attribute):
+        name = expr.attr
+    else:
+        return False
+    if name in variables:
+        return True
+    return not name[:1].isupper() and _names_secret(name)
 
 
 def _fetches_secret(call: ast.Call) -> bool:
@@ -173,19 +188,20 @@ def _fetches_secret(call: ast.Call) -> bool:
     if not isinstance(call.func, ast.Attribute) or call.func.attr != "get_secret":
         return False
     receiver = _ast.receiver(call)
-    # ``self.model``, ``charm.model``, ``framework.model``, ``self._model`` —
+    # ``self.model``, ``charm.model``, ``framework.model`` and ``self._model``:
     # every way charms reach the model still names it ``model``.
     return receiver is not None and receiver.lstrip("_") == "model"
 
 
-def _says_secret(expr: ast.expr) -> bool:
-    """Whether any name in *expr* has ``secret`` as one of its words."""
-    for node in ast.walk(expr):
-        if isinstance(node, ast.Name) and _names_secret(node.id):
-            return True
-        if isinstance(node, ast.Attribute) and _names_secret(node.attr):
-            return True
-    return False
+def _is_own_secret_helper(call: ast.Call) -> bool:
+    """Whether *call* is a method on ``self`` whose name says ``secret``."""
+    func = call.func
+    return (
+        isinstance(func, ast.Attribute)
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "self"
+        and _names_secret(func.attr)
+    )
 
 
 def _names_secret(name: str) -> bool:

@@ -856,15 +856,23 @@ A charm that reads secret content and never handles the event keeps
 working with the old value until some other event fires, so an operator
 who updates a secret sees no effect, possibly for a long time.
 
-A charm matches when its own source, or a library it publishes, reads a
-secret anywhere: `get_content`/`peek_content` on something whose
-name says `secret` or that was assigned a secret fetched from the
-model, or `Secret.get_content`/`Secret.peek_content` with `Secret`
-imported from `ops`. Every read is reported, on its own line. A
-`get_secret` on anything but the model is a different API and does
-not count. A `get_secret` counts only when the charm reads secret
-content somewhere: one used purely to remove a secret the charm owns
-never goes stale, so a handle on its own is not a read.
+A charm matches when its own source, or a library it publishes, reads
+secret content anywhere. A read is `get_content` or `peek_content`
+called on one of these:
+
+* a secret fetched from the model, as in
+  `self.model.get_secret(...).get_content()`;
+* a name that was assigned a secret fetched from the model;
+* a variable or attribute with `secret` or `secrets` as one of the
+  `_`-separated words of its name;
+* the result of a method on `self` whose name has `secret` as a
+  word, such as `self._get_secret(label)`;
+* `Secret`, imported from `ops`.
+
+A `get_secret` on something other than the model is a different API,
+and a handle that is only removed or updated never goes stale, so
+neither is a read on its own. The finding is one for the whole charm,
+anchored at its first read.
 
 The rule stays quiet wherever the charm might already handle the event:
 a literal `secret-changed` observer; any `<...>.on.secret_changed`
