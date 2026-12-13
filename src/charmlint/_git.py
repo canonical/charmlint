@@ -121,7 +121,9 @@ def _index_mode(data: bytes, path: bytes, *, hash_size: int) -> int | None:
     # object ID, then 2 bytes of flags.
     fixed_size = 40 + hash_size + 2
     offset = 12
-    previous = b""
+    # Version 4 edits the previous path in place: copying it for each entry
+    # would make a crafted index take quadratic time.
+    previous = bytearray()
     found = None
     for _ in range(count):
         start = offset
@@ -139,17 +141,17 @@ def _index_mode(data: bytes, path: bytes, *, hash_size: int) -> int | None:
             end = data.find(b"\0", offset)
             if strip is None or end < 0:
                 return None
-            name = previous[: len(previous) - strip] + data[offset:end]
+            del previous[len(previous) - strip :]
+            previous += data[offset:end]
             offset = end + 1
         else:
             end = data.find(b"\0", offset)
             if end < 0:
                 return None
-            name = data[offset:end]
+            previous[:] = data[offset:end]
             # One to eight NULs pad the entry to a multiple of eight bytes.
             offset = start + (end - start + 8) // 8 * 8
-        previous = name
-        if found is None and name == path:
+        if found is None and previous == path:
             found = mode
     # Extensions follow the entries: a 4-byte signature and a 4-byte size.
     # The index ends with a checksum of everything before it.

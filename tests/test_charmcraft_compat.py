@@ -7,11 +7,12 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 
 import pytest
 
-from charmlint._git import _varint
+from charmlint._git import _index_mode, _varint
 from charmlint._linter import lint
 from charmlint._models import CharmContext, Diagnostic, LintReport, Severity
 from charmlint._rules.charmcraft_compat import Entrypoint
@@ -533,6 +534,18 @@ class TestEntrypoint:
         value, offset = _varint(b"\x80" * 1000 + b"\x00", 0, limit=300)
         assert value is None
         assert offset <= 3
+
+    def test_index_v4_long_shared_prefix_is_read_in_linear_time(self):
+        # One long path, then entries that each drop one byte and add one.
+        # Copying the previous path for each entry took about 40 seconds.
+        fixed = bytes(24) + (0o100644).to_bytes(4, "big") + bytes(32) + bytes(2)
+        first = fixed + b"\x00" + b"a" * 4_000_000 + b"\0"
+        rest = (fixed + b"\x01b\0") * 60_000
+        index = b"DIRC" + (4).to_bytes(4, "big") + (60_001).to_bytes(4, "big")
+        index += first + rest + bytes(20)
+        started = time.monotonic()
+        assert _index_mode(index, b"src/charm.py", hash_size=20) is None
+        assert time.monotonic() - started < 5
 
     def test_index_that_is_a_symlink_is_not_read(self, tmp_charm: pathlib.Path):
         self._commit_entrypoint(tmp_charm, tmp_charm)
