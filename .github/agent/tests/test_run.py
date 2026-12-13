@@ -685,3 +685,25 @@ def test_an_unlisted_reference_url_is_refused_with_nearby_pages() -> None:
     nearby = [line.split(": ", 1)[1] for line in feedback.splitlines() if "nearby:" in line]
     # Only pages on the rule's own site, nearest first.
     assert sorted(nearby) == sorted(pages[:2])
+
+
+def test_only_the_issue_and_review_confirm_a_url(tmp_path: pathlib.Path) -> None:
+    pipeline = object.__new__(run.Pipeline)
+    pipeline.work = tmp_path
+    pipeline.task = {
+        "issue": 1,
+        "title": "t",
+        "body": "See https://docs.example/from-the-issue/ for this.",
+        "comments": [],
+    }
+    feedback = tmp_path / "feedback.md"
+    feedback.write_text("Use https://docs.example/from-the-review/ instead.")
+    pipeline.feedback = feedback
+    # Both are in the work directory, which the models can write to.
+    (tmp_path / "plan.md").write_text("https://docs.example/from-the-plan/")
+    (tmp_path / "task.md").write_text("https://docs.example/added-to-task-md/")
+    pipeline.task_md = tmp_path / "task.md"
+    assert pipeline.given_urls() == [
+        "https://docs.example/from-the-issue/",
+        "https://docs.example/from-the-review/",
+    ]

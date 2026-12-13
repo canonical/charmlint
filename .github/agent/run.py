@@ -1043,8 +1043,8 @@ class Pipeline:
         """Why some rules' reference_url can't be confirmed to exist, or "".
 
         A URL counts as confirmed if a docs site's page list has it (see
-        reference_pages.py), the rules at the base already use it, or the issue,
-        plan or review gives it. Nothing is checked without a page list.
+        reference_pages.py), the rules at the base already use it, or the issue
+        or review gives it. Nothing is checked without a page list.
         """
         listed = os.environ.get("CLA_REFERENCE_PAGES")
         if not listed or not pathlib.Path(listed).is_file():
@@ -1069,11 +1069,19 @@ class Pipeline:
             texts.append(
                 git(self.repo, "grep", "-h", "-I", "-e", "http", self.base_sha, "--", "src")
             )
-        for path in (self.task_md, self.work / "plan.md", self.feedback):
-            if path and path.is_file():
-                texts.append(path.read_text())
-        known = pages + [url for text in texts for url in URL.findall(text)]
+        known = pages + [url for text in texts for url in URL.findall(text)] + self.given_urls()
         return unconfirmed_urls(current, known, pages, listed)
+
+    def given_urls(self) -> list[str]:
+        """The URLs the issue and the review give.
+
+        Not from task.md or plan.md: they're in the work directory, which the
+        models can write to, and a model's plan is where an invented URL starts.
+        """
+        texts = [render_task(self.task)]
+        if self.feedback and self.feedback.is_file():
+            texts.append(self.feedback.read_text())
+        return [url for text in texts for url in URL.findall(text)]
 
     def evaluate(self) -> list[dict]:
         """Corpus run plus classification of every finding that changed."""
@@ -2060,7 +2068,7 @@ def unconfirmed_urls(
         return ""
     lines = [
         "These rules' `reference_url` isn't a page that a docs site lists, that another "
-        "rule already uses, or that the issue gives, so it may not exist. The tests that "
+        "rule already uses, or that the issue or review gives, so it may not exist. The tests that "
         "fetch it can't run here. Point it at a page in "
         f"{listed}, or if none covers the problem, remove `reference_url`.",
         "",
