@@ -137,7 +137,7 @@ def is_error(line: bytes) -> bool:
     """Whether an SSE data line is an error event, as OpenRouter sends mid-stream."""
     with contextlib.suppress(ValueError):
         doc = json.loads(line[5:])
-        return isinstance(doc, dict) and "error" in doc
+        return isinstance(doc, dict) and doc.get("error") is not None
     return False
 
 

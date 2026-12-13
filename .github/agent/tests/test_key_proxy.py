@@ -471,6 +471,7 @@ def test_a_plain_json_response_isnt_held_back(monkeypatch: pytest.MonkeyPatch) -
     ("line", "error"),
     [
         (b'data: {"error": {"message": "no capacity"}}', True),
+        (b'data: {"error": null, "choices": []}', False),
         (b'data: {"choices": []}', False),
         (b"data: [DONE]", False),
         (b"data: not json", False),
