@@ -307,9 +307,11 @@ USAGE = {"choices": [], "usage": {"cost": 0.25, "prompt_tokens": 10, "completion
 
 
 def proxy_with(
-    monkeypatch: pytest.MonkeyPatch, responses: list[Response]
+    monkeypatch: pytest.MonkeyPatch, responses: list[Response | OSError]
 ) -> tuple[bytes, list[bytes]]:
     """POST through the proxy to an upstream giving `responses` in turn.
+
+    An OSError in `responses` is raised by that attempt's `connect()`.
 
     Returns the body pi gets and the requests that went upstream.
     """
@@ -324,13 +326,17 @@ def proxy_with(
             pass
 
         def connect(self) -> None:
-            pass
+            if isinstance(error := responses[0], OSError):
+                responses.pop(0)
+                raise error
 
         def request(self, *_: object, body: bytes, **__: object) -> None:
             sent.append(body)
 
         def getresponse(self) -> Response:
-            return responses.pop(0)
+            response = responses.pop(0)
+            assert isinstance(response, Response)
+            return response
 
         def close(self) -> None:
             pass
@@ -439,6 +445,19 @@ def test_pi_going_away_while_waiting_isnt_charged(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(key_proxy.Handler, "wait", gone)
     with pytest.raises(http.client.IncompleteRead):
         proxy_with(monkeypatch, [Response(200, SSE, stream(ERROR))])
+    assert key_proxy.State.spent == 0.0
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_a_retry_that_cant_connect_ends_with_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    received, sent = proxy_with(
+        monkeypatch, [Response(200, SSE, stream(ERROR)), ConnectionRefusedError()]
+    )
+    assert len(sent) == 1
+    events = [line for line in received.split(b"\n") if line.startswith(b"data:")]
+    assert [json.loads(line[5:]) for line in events] == [
+        {"error": {"code": 502, "message": "couldn't reach OpenRouter"}}
+    ]
     assert key_proxy.State.spent == 0.0
     assert key_proxy.State.reserved == pytest.approx(0.0)
 
