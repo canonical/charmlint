@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import re
 import sys
-import urllib.error
 import urllib.request
 
 # The docs sites that rules link to, and the prefix their llms.txt links start
@@ -62,10 +61,11 @@ def main() -> None:
             # The sites are the https URLs above.
             with urllib.request.urlopen(site + "llms.txt", timeout=30) as r:  # ruff: ignore[S310]
                 text = r.read().decode("utf-8", "replace")
-        except (OSError, urllib.error.URLError) as e:
+            found |= pages(site, prefix, text)
+        except Exception as e:  # ruff: ignore[BLE001]
+            # The pipeline doesn't check URLs on a site with no pages listed,
+            # so one site failing, however it fails, mustn't lose the others.
             print(f"{site}llms.txt: {e}", file=sys.stderr)
-            continue
-        found |= pages(site, prefix, text)
     for url in sorted(found):
         print(url)
 

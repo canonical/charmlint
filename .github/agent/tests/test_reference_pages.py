@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import io
+import urllib.request
+
 import pytest
 import reference_pages
 
@@ -32,3 +35,22 @@ def test_pages_maps_versioned_links_to_the_site() -> None:
         r"https://canonical.com/juju/docs/charmcraft/[^/]+/",
         text,
     ) == {"https://canonical.com/juju/docs/charmcraft/stable/reference/platforms/"}
+
+
+def test_a_site_that_fails_doesnt_lose_the_others(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Reply(io.BytesIO):
+        def __enter__(self) -> Reply:
+            return self
+
+    def urlopen(url: str, timeout: float) -> Reply:
+        if url.startswith("https://canonical.com/juju/docs/jubilant/"):
+            raise ValueError("not what an llms.txt looks like")
+        return Reply(b"- [Pebble](https://ubuntu.com/docs/pebble/how-to/x.md): x")
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    reference_pages.main()
+    out, err = capsys.readouterr()
+    assert out.split() == ["https://ubuntu.com/docs/pebble/how-to/x/"]
+    assert "jubilant/llms.txt: not what an llms.txt looks like" in err

@@ -783,3 +783,16 @@ def test_base_rule_urls_joins_split_literals(tmp_path: pathlib.Path) -> None:
 )
 def test_urls_in_drops_sentence_punctuation(text: str, urls: list[str]) -> None:
     assert run.urls_in(text) == urls
+
+
+def test_a_url_on_a_site_with_no_pages_listed_isnt_checked() -> None:
+    jubilant = "https://canonical.com/juju/docs/jubilant/"
+    pebble = "https://ubuntu.com/docs/pebble/"
+    # Pebble's page list couldn't be fetched; Jubilant's could.
+    pages = [f"{jubilant}howto/"]
+    feedback = run.unconfirmed_urls(
+        {"T-001": f"{pebble}reference/#x", "T-002": f"{jubilant}invented/"}, pages, pages, "p"
+    )
+    assert "T-001" not in feedback
+    assert f"T-002: {jubilant}invented/" in feedback
+    assert run.unconfirmed_urls({"T-001": f"{pebble}reference/"}, [], [], "p") == ""

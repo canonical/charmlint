@@ -2112,16 +2112,22 @@ def unconfirmed_urls(
     Each gets the listed pages on its docs site that share the most of its
     path, so a fix round has somewhere real to point it. The page lists have
     no anchors, so a URL with a fragment is only confirmed by a known URL with
-    the same fragment.
+    the same fragment. A URL on a docs site with no pages in PAGES isn't
+    checked: its page list couldn't be fetched, which says nothing about the
+    URL.
     """
-    confirmed = {same_page(url) for url in known}
-    anchors = {same_anchor(url) for url in known}
-    unknown = {
-        rule: url for rule, url in sorted(current.items()) if same_page(url) not in confirmed
-    }
-    unanchored = {
+    unlisted = [site for site, _ in SITES if not any(page.startswith(site) for page in pages)]
+    checked = {
         rule: url
         for rule, url in sorted(current.items())
+        if not any(url.startswith(site) for site in unlisted)
+    }
+    confirmed = {same_page(url) for url in known}
+    anchors = {same_anchor(url) for url in known}
+    unknown = {rule: url for rule, url in checked.items() if same_page(url) not in confirmed}
+    unanchored = {
+        rule: url
+        for rule, url in checked.items()
         if rule not in unknown and same_anchor(url) not in anchors
     }
     lines = []
