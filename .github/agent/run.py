@@ -2056,6 +2056,13 @@ def same_page(url: str) -> str:
     return urllib.parse.urldefrag(url).url.rstrip("/")
 
 
+def shared_prefix_length(a: str, b: str) -> int:
+    """How many leading characters A and B have in common."""
+    return next(
+        (i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b))
+    )
+
+
 def unconfirmed_urls(
     current: dict[str, str], known: list[str], pages: list[str], listed: str
 ) -> str:
@@ -2085,7 +2092,7 @@ def unconfirmed_urls(
             continue
         nearest = sorted(
             (page for page in pages if page.startswith(site)),
-            key=lambda page: len(os.path.commonprefix([page, same_page(url)])),
+            key=lambda page: shared_prefix_length(page, same_page(url)),
             reverse=True,
         )[:15]
         lines += [f"  nearby: {page}" for page in nearest]
