@@ -32,14 +32,18 @@ class TestGitHub:
         monkeypatch.chdir(tmp_path)
         report = _report(
             tmp_path,
-            models.Diagnostic("A-001", models.Severity.ERROR, "e", path="a.py", line=1),
-            models.Diagnostic("A-002", models.Severity.WARNING, "w", path="a.py", line=2),
-            models.Diagnostic("A-003", models.Severity.INFO, "i", path="a.py", line=3),
+            models.Diagnostic(
+                "A-001", models.Severity.ERROR, "error message", path="a.py", line=1
+            ),
+            models.Diagnostic(
+                "A-002", models.Severity.WARNING, "warning message", path="a.py", line=2
+            ),
+            models.Diagnostic("A-003", models.Severity.INFO, "info message", path="a.py", line=3),
         )
         assert _formats.format_github(report).splitlines() == [
-            "::error file=a.py,line=1,title=charmlint (A-001)::e",
-            "::warning file=a.py,line=2,title=charmlint (A-002)::w",
-            "::notice file=a.py,line=3,title=charmlint (A-003)::i",
+            "::error file=a.py,line=1,title=charmlint (A-001)::error message",
+            "::warning file=a.py,line=2,title=charmlint (A-002)::warning message",
+            "::notice file=a.py,line=3,title=charmlint (A-003)::info message",
         ]
 
     def test_path_is_relative_to_current_directory(
@@ -49,10 +53,12 @@ class TestGitHub:
         charm_dir = tmp_path / "charms" / "foo"
         report = _report(
             charm_dir,
-            models.Diagnostic("A-001", models.Severity.ERROR, "m", path="src/charm.py", line=4),
+            models.Diagnostic(
+                "A-001", models.Severity.ERROR, "message", path="src/charm.py", line=4
+            ),
         )
         assert _formats.format_github(report) == (
-            "::error file=charms/foo/src/charm.py,line=4,title=charmlint (A-001)::m"
+            "::error file=charms/foo/src/charm.py,line=4,title=charmlint (A-001)::message"
         )
 
     def test_path_outside_current_directory_is_absolute(
@@ -62,10 +68,10 @@ class TestGitHub:
         monkeypatch.chdir(tmp_path / "elsewhere")
         charm_dir = tmp_path / "charm"
         report = _report(
-            charm_dir, models.Diagnostic("A-001", models.Severity.ERROR, "m", path="x.py")
+            charm_dir, models.Diagnostic("A-001", models.Severity.ERROR, "message", path="x.py")
         )
         assert _formats.format_github(report) == (
-            f"::error file={_escaped(charm_dir / 'x.py')},title=charmlint (A-001)::m"
+            f"::error file={_escaped(charm_dir / 'x.py')},title=charmlint (A-001)::message"
         )
 
     def test_path_is_relative_to_github_workspace(
@@ -79,10 +85,12 @@ class TestGitHub:
         monkeypatch.chdir(charm_dir)
         report = _report(
             charm_dir,
-            models.Diagnostic("A-001", models.Severity.ERROR, "m", path="src/charm.py", line=4),
+            models.Diagnostic(
+                "A-001", models.Severity.ERROR, "message", path="src/charm.py", line=4
+            ),
         )
         assert _formats.format_github(report) == (
-            "::error file=charms/foo/src/charm.py,line=4,title=charmlint (A-001)::m"
+            "::error file=charms/foo/src/charm.py,line=4,title=charmlint (A-001)::message"
         )
 
     def test_github_workspace_through_a_symlink(
@@ -94,16 +102,16 @@ class TestGitHub:
         (tmp_path / "link").symlink_to(repo)
         monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path / "link"))
         report = _report(
-            charm_dir, models.Diagnostic("A-001", models.Severity.ERROR, "m", path="x.py")
+            charm_dir, models.Diagnostic("A-001", models.Severity.ERROR, "message", path="x.py")
         )
         assert (
             _formats.format_github(report)
-            == "::error file=charms/foo/x.py,title=charmlint (A-001)::m"
+            == "::error file=charms/foo/x.py,title=charmlint (A-001)::message"
         )
 
     def test_no_path_or_line(self, tmp_path: pathlib.Path):
-        report = _report(tmp_path, models.Diagnostic("A-001", models.Severity.WARNING, "m"))
-        assert _formats.format_github(report) == "::warning title=charmlint (A-001)::m"
+        report = _report(tmp_path, models.Diagnostic("A-001", models.Severity.WARNING, "message"))
+        assert _formats.format_github(report) == "::warning title=charmlint (A-001)::message"
 
     def test_hint_and_reference_on_following_lines(self, tmp_path: pathlib.Path):
         report = _report(
@@ -111,13 +119,13 @@ class TestGitHub:
             models.Diagnostic(
                 "A-001",
                 models.Severity.ERROR,
-                "m",
+                "message",
                 fix_hint="do this",
                 reference_url="https://example.com",
             ),
         )
         assert _formats.format_github(report) == (
-            "::error title=charmlint (A-001)::m%0A%0Ado this%0A%0ASee https://example.com"
+            "::error title=charmlint (A-001)::message%0A%0Ado this%0A%0ASee https://example.com"
         )
 
     def test_escaping(self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
@@ -229,7 +237,7 @@ class TestSarif:
         monkeypatch.chdir(tmp_path)
         (tmp_path / "metadata.yaml").write_text("name: x\n")
         report = _report(
-            tmp_path, models.Diagnostic("A-001", models.Severity.WARNING, "m", line=3)
+            tmp_path, models.Diagnostic("A-001", models.Severity.WARNING, "message", line=3)
         )
         result = json.loads(_formats.format_sarif(report))["runs"][0]["results"][0]
         assert result["locations"][0]["physicalLocation"] == {
@@ -246,7 +254,7 @@ class TestSarif:
         elsewhere.mkdir()
         monkeypatch.chdir(elsewhere)
         report = _report(
-            charm_dir, models.Diagnostic("A-001", models.Severity.WARNING, "m", path="a.py")
+            charm_dir, models.Diagnostic("A-001", models.Severity.WARNING, "message", path="a.py")
         )
         result = json.loads(_formats.format_sarif(report))["runs"][0]["results"][0]
         assert result["locations"][0]["physicalLocation"] == {
@@ -261,7 +269,7 @@ class TestSarif:
         monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
         monkeypatch.chdir(charm_dir)
         report = _report(
-            charm_dir, models.Diagnostic("A-001", models.Severity.WARNING, "m", path="a.py")
+            charm_dir, models.Diagnostic("A-001", models.Severity.WARNING, "message", path="a.py")
         )
         result = json.loads(_formats.format_sarif(report))["runs"][0]["results"][0]
         assert result["locations"][0]["physicalLocation"] == {
@@ -274,7 +282,7 @@ class TestSarif:
         monkeypatch.chdir(tmp_path)
         report = _report(
             tmp_path / "my charm#1",
-            models.Diagnostic("A-001", models.Severity.WARNING, "m", path="src/charm.py"),
+            models.Diagnostic("A-001", models.Severity.WARNING, "message", path="src/charm.py"),
         )
         result = json.loads(_formats.format_sarif(report))["runs"][0]["results"][0]
         assert result["locations"][0]["physicalLocation"] == {
@@ -287,16 +295,16 @@ class TestSarif:
             models.Diagnostic(
                 "A-001",
                 models.Severity.ERROR,
-                "m",
+                "message",
                 fix_hint="do this",
                 reference_url="https://example.com",
             ),
         )
         result = json.loads(_formats.format_sarif(report))["runs"][0]["results"][0]
-        assert result["message"] == {"text": "m\n\ndo this\n\nSee https://example.com"}
+        assert result["message"] == {"text": "message\n\ndo this\n\nSee https://example.com"}
 
     def test_pathless_finding_without_metadata_has_no_location(self, tmp_path: pathlib.Path):
-        report = _report(tmp_path, models.Diagnostic("FATAL", models.Severity.ERROR, "m"))
+        report = _report(tmp_path, models.Diagnostic("FATAL", models.Severity.ERROR, "message"))
         result = json.loads(_formats.format_sarif(report))["runs"][0]["results"][0]
         assert "locations" not in result
 
