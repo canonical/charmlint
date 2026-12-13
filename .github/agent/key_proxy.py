@@ -141,6 +141,16 @@ def is_error(line: bytes) -> bool:
     return False
 
 
+def error_message(data: bytes, default: str) -> str:
+    """The message in an OpenRouter error body, or `default` if it has none."""
+    with contextlib.suppress(ValueError):
+        doc = json.loads(data)
+        error = doc.get("error") if isinstance(doc, dict) else None
+        if isinstance(error, dict) and isinstance(error.get("message"), str):
+            return error["message"]
+    return default
+
+
 def is_names(value: object) -> bool:
     return isinstance(value, list) and bool(value) and all(isinstance(v, str) and v for v in value)
 
@@ -272,7 +282,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     cost += spent
                     if outcome != "retry" or delay is None:
                         break
-                    self.log_message("the stream started with an error; retrying in %ds", delay)
+                    self.log_message("OpenRouter answered with an error; retrying in %ds", delay)
                     self.wait(delay)
             except (OSError, http.client.HTTPException) as e:
                 self.log_error("upstream error: %s", e)
@@ -294,7 +304,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         been forwarded, "failed" if OpenRouter couldn't be reached (nothing is
         sent, so nothing is billed), or, when `retry` is set, "retry" for a
         stream whose first event is an error, of which only comments were
-        forwarded.
+        forwarded, or for a retry answered with a 429 or 5xx status.
         """
         conn = http.client.HTTPSConnection(
             UPSTREAM, timeout=900, context=ssl.create_default_context()
@@ -316,8 +326,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "text/event-stream"
             )
             if self.responded and not stream:
-                # pi has a stream's headers already, so this can't reach it.
-                raise http.client.HTTPException(f"a retry was answered with {resp.status}")
+                # pi has a stream's headers already, so a retry answered with
+                # anything else reaches pi as an error event in that stream.
+                data = resp.read()
+                if retry and (resp.status == 429 or resp.status >= 500):
+                    return "retry", 0.0
+                message = error_message(data, resp.reason)
+                event = {"error": {"code": resp.status, "message": message}}
+                self.send_chunk(b"data: " + json.dumps(event).encode() + b"\n\n")
+                self.end_chunks()
+                cost = self.cost_in(data)
+                if not cost and resp.status < 400 and body is not None:
+                    cost = reserve
+                return "done", cost
             if not self.responded:
                 self.send_response(resp.status, resp.reason)
                 for k, v in resp.getheaders():
