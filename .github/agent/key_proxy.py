@@ -339,7 +339,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except OSError as e:
                 self.log_error("couldn't connect upstream: %s", e)
                 if self.responded:
-                    self.end_chunks()
+                    self.end_with_error(502, "couldn't reach OpenRouter")
                 else:
                     self.send_error(502, "couldn't reach OpenRouter")
                 return "failed", 0.0
@@ -354,10 +354,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 data = resp.read()
                 if retry and (resp.status == 429 or resp.status >= 500):
                     return "retry", 0.0
-                message = error_message(data, resp.reason)
-                event = {"error": {"code": resp.status, "message": message}}
-                self.send_chunk(b"data: " + json.dumps(event).encode() + b"\n\n")
-                self.end_chunks()
+                self.end_with_error(resp.status, error_message(data, resp.reason))
                 cost = self.cost_in(data)
                 if not cost and resp.status < 400 and body is not None:
                     cost = reserve
@@ -414,6 +411,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def end_chunks(self) -> None:
         self.wfile.write(b"0\r\n\r\n")
         self.wfile.flush()
+
+    def end_with_error(self, code: int, message: str) -> None:
+        """End pi's stream with an error event, as OpenRouter sends one."""
+        event = {"error": {"code": code, "message": message}}
+        self.send_chunk(b"data: " + json.dumps(event).encode() + b"\n\n")
+        self.end_chunks()
 
     def wait(self, seconds: float) -> None:
         """Pause before a retry, sending pi a comment now and then so it keeps waiting."""
