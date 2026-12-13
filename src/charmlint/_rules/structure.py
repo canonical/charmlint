@@ -6,9 +6,9 @@ import pathlib
 from .. import _models as models
 from ._base import Rule
 
-
-def _is_valid_licence(path: pathlib.Path) -> bool:
-    return path.is_file() and path.stat().st_size > 0
+# The names a licence file goes by. COPYING is the GNU convention, and
+# what several GPL-licensed charms use.
+_LICENCE_NAMES = ("LICENSE", "LICENCE", "COPYING")
 
 
 class NoLicence(Rule):
@@ -17,12 +17,19 @@ class NoLicence(Rule):
     Charm source is published for people to read, fork and fix, and
     without a licence file none of them know on what terms they may.
 
-    ``LICENSE`` and ``LICENCE`` are both accepted, but only at the
-    charm root and only spelled in upper case — a ``COPYING``, a
-    ``LICENSE.txt``, or a licence kept under ``docs/`` is not
-    recognised. An empty file is not a licence either. Shipping *both*
-    spellings is reported in its own right: two files invite the two
-    drifting apart, and leave a reader guessing which one governs.
+    ``LICENSE``, ``LICENCE`` and ``COPYING`` are all accepted, spelled in
+    upper case, in the charm directory, in the ``src/`` layer a reactive
+    charm is built from (a ``src/`` holding a ``layer.yaml``), or at the root of the git repository
+    holding the charm. A monorepo usually keeps one licence at its root
+    for every charm in it, and that answers the question as well as a
+    copy beside each charm would. A ``LICENSE.txt``, or a licence kept
+    under ``docs/``, is not recognised.
+
+    An empty file is not a licence either, and is reported as empty
+    rather than missing. Shipping both ``LICENSE`` and ``LICENCE`` in
+    the same directory is reported in its own right: two files invite
+    the two drifting apart, and leave a reader guessing which one
+    governs.
     """
 
     category = "STRUCTURE"
@@ -32,15 +39,16 @@ class NoLicence(Rule):
     default_severity = models.Severity.INFO
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
-        # LICENSE (US) and LICENCE (UK) are both accepted.
-        valid = [
-            name for name in ("LICENSE", "LICENCE") if _is_valid_licence(context.charm_dir / name)
-        ]
-        if not valid:
-            return [self.diagnostic(self.description)]
-        if len(valid) == 2:
-            return [self.diagnostic("Both LICENSE and LICENCE files present; keep only one.")]
-        return []
+        for directory in dict.fromkeys((*context.packed_dirs(), context.repo_root())):
+            found = {name for name in _LICENCE_NAMES if _is_valid_licence(directory / name)}
+            if {"LICENSE", "LICENCE"} <= found:
+                return [self.diagnostic("Both LICENSE and LICENCE files present; keep only one.")]
+            if found:
+                return []
+        for name in _LICENCE_NAMES:
+            if (context.charm_dir / name).is_file():
+                return [self.diagnostic(f"{name} file is empty", path=name)]
+        return [self.diagnostic(self.description)]
 
 
 class NoIcon(Rule):
@@ -50,10 +58,15 @@ class NoIcon(Rule):
     without one is shown under a placeholder, alongside every other
     charm that skipped it.
 
-    The file has to be at the charm root, named exactly ``icon.svg``,
-    and non-empty — a zero-byte placeholder is reported as though it
-    were missing. Nothing inside the SVG is examined: dimensions and
-    ``viewBox`` are charmcraft's business, not this rule's.
+    The file has to be named exactly ``icon.svg`` and be non-empty — a
+    zero-byte placeholder is reported as though it were missing. It has
+    to be somewhere charmcraft packs it from: the charm directory, or the
+    ``src/`` layer a reactive charm is built from (a ``src/`` holding a
+    ``layer.yaml``). Unlike the
+    licence and README, an icon at the root of a monorepo doesn't count,
+    because it never reaches the charm. Nothing inside the SVG is
+    examined: dimensions and ``viewBox`` are charmcraft's business, not
+    this rule's.
     """
 
     category = "STRUCTURE"
@@ -66,10 +79,11 @@ class NoIcon(Rule):
     )
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
-        icon = context.charm_dir / "icon.svg"
-        if not icon.is_file() or icon.stat().st_size == 0:
-            return [self.diagnostic(self.description)]
-        return []
+        for directory in context.packed_dirs():
+            icon = directory / "icon.svg"
+            if icon.is_file() and icon.stat().st_size > 0:
+                return []
+        return [self.diagnostic(self.description)]
 
 
 class NoTypeAnnotations(Rule):
@@ -107,6 +121,10 @@ class NoTypeAnnotations(Rule):
                 fix_hint="Annotate function parameters and return types, and run a type checker.",
             )
         ]
+
+
+def _is_valid_licence(path: pathlib.Path) -> bool:
+    return path.is_file() and path.stat().st_size > 0
 
 
 def _uses_annotations(module: models.Module) -> bool:

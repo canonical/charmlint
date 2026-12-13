@@ -635,8 +635,11 @@ The README is what someone landing in the repository reads first,
 and for many charms it is the only documentation there is.
 
 `README` with a `.md`, `.txt` or `.rst` extension satisfies
-the rule, in any case combination, and it has to sit at the charm
-root: a README one directory down documents that directory, not the
+the rule, in any case combination. It has to sit in the charm
+directory, in the `src/` layer a reactive charm is built from (a
+`src/` holding a `layer.yaml`), or at the root of the git repository holding the charm,
+where a monorepo's README is what someone landing there reads first.
+A README in some other directory documents that directory, not the
 charm. A `README` with no extension is reported, since nothing
 renders it.
 
@@ -1131,12 +1134,19 @@ Check that the charm ships a licence file.
 Charm source is published for people to read, fork and fix, and
 without a licence file none of them know on what terms they may.
 
-`LICENSE` and `LICENCE` are both accepted, but only at the
-charm root and only spelled in upper case — a `COPYING`, a
-`LICENSE.txt`, or a licence kept under `docs/` is not
-recognised. An empty file is not a licence either. Shipping *both*
-spellings is reported in its own right: two files invite the two
-drifting apart, and leave a reader guessing which one governs.
+`LICENSE`, `LICENCE` and `COPYING` are all accepted, spelled in
+upper case, in the charm directory, in the `src/` layer a reactive
+charm is built from (a `src/` holding a `layer.yaml`), or at the root of the git repository
+holding the charm. A monorepo usually keeps one licence at its root
+for every charm in it, and that answers the question as well as a
+copy beside each charm would. A `LICENSE.txt`, or a licence kept
+under `docs/`, is not recognised.
+
+An empty file is not a licence either, and is reported as empty
+rather than missing. Shipping both `LICENSE` and `LICENCE` in
+the same directory is reported in its own right: two files invite
+the two drifting apart, and leave a reader guessing which one
+governs.
 
 ### STRUCTURE-002 no-icon
 
@@ -1148,10 +1158,15 @@ The icon is how the charm is recognised on Charmhub; a charm
 without one is shown under a placeholder, alongside every other
 charm that skipped it.
 
-The file has to be at the charm root, named exactly `icon.svg`,
-and non-empty — a zero-byte placeholder is reported as though it
-were missing. Nothing inside the SVG is examined: dimensions and
-`viewBox` are charmcraft's business, not this rule's.
+The file has to be named exactly `icon.svg` and be non-empty — a
+zero-byte placeholder is reported as though it were missing. It has
+to be somewhere charmcraft packs it from: the charm directory, or the
+`src/` layer a reactive charm is built from (a `src/` holding a
+`layer.yaml`). Unlike the
+licence and README, an icon at the root of a monorepo doesn't count,
+because it never reaches the charm. Nothing inside the SVG is
+examined: dimensions and `viewBox` are charmcraft's business, not
+this rule's.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/icon-svg-file/>
 
