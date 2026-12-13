@@ -707,3 +707,16 @@ def test_only_the_issue_and_review_confirm_a_url(tmp_path: pathlib.Path) -> None
         "https://docs.example/from-the-issue/",
         "https://docs.example/from-the-review/",
     ]
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "length"),
+    [
+        ("https://a/howto/x", "https://a/howto/xyz", 17),
+        ("https://a/howto/", "https://a/reference/", 10),
+        ("abc", "abc", 3),
+        ("", "abc", 0),
+    ],
+)
+def test_shared_prefix_length(a: str, b: str, length: int) -> None:
+    assert run.shared_prefix_length(a, b) == length
