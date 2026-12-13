@@ -28,11 +28,13 @@ Requirements:
 - The rule's docstring is user documentation: it renders into
   `docs/reference/rules.md`. Say what the rule flags, why it matters for a charm, and
   what it deliberately passes over. No design rationale, no reST roles.
-- `reference_url` points at a real, stable docs page (`/stable/` or
-  `/latest/` for ops docs, as the neighbouring rules do). You can't open the
-  web, so the runner checks it against the pages the docs sites list, and
-  refuses one it can't find there, in another rule, or in the issue. If no
-  page covers the problem, leave `reference_url` out.
+- `reference_url` points at a real docs page: `/latest/` for Ops and the
+  Juju CLI, `/stable/` for Charmcraft, as the neighbouring rules do. You
+  can't open the web, so the runner checks it against the pages the docs
+  sites list, and refuses one it can't find there, in another rule, or in
+  the issue. It can't check an anchor (`#...`) against the page, so only use
+  one that another rule or the issue gives. If no page covers the problem,
+  leave `reference_url` out.
 - Report every independent problem, not only the first. Don't swallow errors:
   a file that is present but broken is never reported as missing.
 - Size: the plan's Size section names a neighbouring rule and its size.
