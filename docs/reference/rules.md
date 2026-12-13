@@ -857,10 +857,14 @@ working with the old value until some other event fires, so an operator
 who updates a secret sees no effect, possibly for a long time.
 
 A charm matches when its own source, or a library it publishes, reads a
-secret anywhere: `<...>.get_secret(...)`, `get_content`/
-`peek_content` on something whose name says `secret`, or
-`Secret.get_content`/`Secret.peek_content` with `Secret` imported
-from `ops`.
+secret anywhere: `get_content`/`peek_content` on something whose
+name says `secret` or that was assigned a secret fetched from the
+model, or `Secret.get_content`/`Secret.peek_content` with `Secret`
+imported from `ops`. Every read is reported, on its own line. A
+`get_secret` on anything but the model is a different API and does
+not count. A `get_secret` counts only when the charm reads secret
+content somewhere: one used purely to remove a secret the charm owns
+never goes stale, so a handle on its own is not a read.
 
 The rule stays quiet wherever the charm might already handle the event:
 a literal `secret-changed` observer; any `<...>.on.secret_changed`
