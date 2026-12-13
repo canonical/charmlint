@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 
 import key_proxy
@@ -427,6 +428,17 @@ def test_a_last_retry_answered_with_an_error_status_reaches_pi(
     assert [json.loads(line[5:]) for line in events] == [
         {"error": {"code": 503, "message": "overloaded"}}
     ]
+    assert key_proxy.State.spent == 0.0
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_pi_going_away_while_waiting_isnt_charged(monkeypatch: pytest.MonkeyPatch) -> None:
+    def gone(*_: object) -> None:
+        raise BrokenPipeError
+
+    monkeypatch.setattr(key_proxy.Handler, "wait", gone)
+    with pytest.raises(http.client.IncompleteRead):
+        proxy_with(monkeypatch, [Response(200, SSE, stream(ERROR))])
     assert key_proxy.State.spent == 0.0
     assert key_proxy.State.reserved == pytest.approx(0.0)
 
