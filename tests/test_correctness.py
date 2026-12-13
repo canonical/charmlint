@@ -9,6 +9,12 @@ from charmlint._models import Severity
 from tests.conftest import write_charm_source, write_charmcraft_yaml
 
 
+def _hits(tmp_charm: pathlib.Path, source: str, rule_id: str) -> list[Any]:
+    write_charmcraft_yaml(tmp_charm, {"name": "x"})
+    write_charm_source(tmp_charm, textwrap.dedent(source))
+    return [d for d in list(lint(tmp_charm)) if d.rule_id == rule_id]
+
+
 class TestDeferWithoutReturn:
     """Tests for CORRECTNESS-001 — event.defer() without a following return."""
 
@@ -96,6 +102,29 @@ class TestDeferWithoutReturn:
         )
         report = lint(tmp_charm)
         assert not [d for d in list(report) if d.rule_id == "CORRECTNESS-001"]
+
+    def test_defer_in_match_case_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                match self.state:
+                    case 'waiting':
+                        event.defer()
+                        self.do_more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
+    def test_defer_at_end_of_try_runs_into_else_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                try:
+                    event.defer()
+                except ValueError:
+                    return
+                else:
+                    self.do_more_work()
+                return
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
 
     def test_ignores_lib_directory(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x"})
