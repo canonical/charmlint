@@ -995,7 +995,7 @@ class Pipeline:
             log(f"checks failed ({', '.join(failures)}); fix round {round_ + 1}")
             feedback = "The repository checks fail. Fix the cause (not the checks), then run them again.\n\n"
             for target, output in failures.items():
-                feedback += f"## make {target}\n\n```\n{tail(output, 120)}\n```\n\n"
+                feedback += f"## {target}\n\n```\n{tail(output, 120)}\n```\n\n"
             self.pi(
                 "02-implement",
                 self.config.impl_model,
@@ -1020,14 +1020,14 @@ class Pipeline:
                 continue
             rc, output = run_bounded(["make", target], self.repo, timeout=20 * 60, env=env)
             if rc:
-                failures[target] = output
+                failures[f"make {target}"] = output
         if (self.repo / "docs" / ".venv").is_dir():
             for target in DOCS_CHECKS:
                 rc, output = run_bounded(
                     ["make", "-C", "docs", target], self.repo, timeout=10 * 60
                 )
                 if rc:
-                    failures[f"-C docs {target}"] = output
+                    failures[f"make -C docs {target}"] = output
         if unconfirmed := self.unconfirmed_urls():
             failures["reference URLs"] = unconfirmed
         # The publish job's own check, so no fix round can leave what it refuses.

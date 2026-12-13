@@ -796,3 +796,15 @@ def test_a_url_on_a_site_with_no_pages_listed_isnt_checked() -> None:
     assert "T-001" not in feedback
     assert f"T-002: {jubilant}invented/" in feedback
     assert run.unconfirmed_urls({"T-001": f"{pebble}reference/"}, [], [], "p") == ""
+
+
+def test_each_failing_check_is_headed_by_its_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    pipeline = object.__new__(run.Pipeline)
+    pipeline.config = run.Config(check_rounds=1)
+    failures = {"make lint": "E501", "make -C docs spelling": "teh", "reference URLs": "T-001"}
+    monkeypatch.setattr(pipeline, "checks", lambda: failures)
+    prompts = []
+    monkeypatch.setattr(pipeline, "pi", lambda _stage, _model, prompt, **_: prompts.append(prompt))
+    assert not pipeline.checks_until_green()
+    headings = [line for line in prompts[0].splitlines() if line.startswith("## ")]
+    assert headings == ["## make lint", "## make -C docs spelling", "## reference URLs"]
