@@ -431,6 +431,16 @@ def test_a_last_retry_answered_with_an_error_status_reaches_pi(
     assert key_proxy.State.reserved == pytest.approx(0.0)
 
 
+def test_an_error_that_isnt_transient_isnt_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    too_long = {"error": {"code": 400, "message": "context length exceeded"}}
+    received, sent = proxy_with(monkeypatch, [Response(200, SSE, stream(too_long))])
+    assert len(sent) == 1
+    assert b"context length exceeded" in received
+    assert b": waiting to retry" not in received
+    assert key_proxy.State.spent == 0.0
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
 def test_an_error_after_content_isnt_retried(monkeypatch: pytest.MonkeyPatch) -> None:
     received, sent = proxy_with(monkeypatch, [Response(200, SSE, stream(CONTENT, ERROR))])
     assert len(sent) == 1
@@ -468,3 +478,20 @@ def test_a_plain_json_response_isnt_held_back(monkeypatch: pytest.MonkeyPatch) -
 )
 def test_is_error(line: bytes, error: bool) -> None:
     assert key_proxy.is_error(line) is error
+
+
+@pytest.mark.parametrize(
+    ("line", "retryable"),
+    [
+        (b'data: {"error": {"code": 502, "message": "no capacity"}}', True),
+        (b'data: {"error": {"code": 429, "message": "rate limited"}}', True),
+        (b'data: {"error": {"code": "503"}}', True),
+        (b'data: {"error": {"message": "no code"}}', True),
+        (b'data: {"error": {"code": 400, "message": "too long"}}', False),
+        (b'data: {"error": {"code": 401}}', False),
+        (b'data: {"choices": []}', False),
+        (b"data: not json", False),
+    ],
+)
+def test_is_retryable(line: bytes, retryable: bool) -> None:
+    assert key_proxy.is_retryable(line) is retryable

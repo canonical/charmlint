@@ -141,6 +141,23 @@ def is_error(line: bytes) -> bool:
     return False
 
 
+def is_retryable(line: bytes) -> bool:
+    """Whether an SSE error event is worth sending the request again for.
+
+    A 429 or 5xx is, and so is an error without a code. Anything else, such as
+    a 400 for a request that's too long, would only fail again.
+    """
+    with contextlib.suppress(ValueError):
+        doc = json.loads(line[5:])
+        error = doc.get("error") if isinstance(doc, dict) else None
+        if isinstance(error, dict):
+            code = error.get("code")
+            if isinstance(code, str) and code.isdigit():
+                code = int(code)
+            return code is None or (isinstance(code, int) and (code == 429 or code >= 500))
+    return False
+
+
 def error_message(data: bytes, default: str) -> str:
     """The message in an OpenRouter error body, or `default` if it has none."""
     with contextlib.suppress(ValueError):
@@ -303,7 +320,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         Returns what happened and what it cost: "done" once a response has
         been forwarded, "failed" if OpenRouter couldn't be reached (nothing is
         sent, so nothing is billed), or, when `retry` is set, "retry" for a
-        stream whose first event is an error, of which only comments were
+        stream whose first event is a retryable error, of which only comments were
         forwarded, or for a retry answered with a 429 or 5xx status.
         """
         conn = http.client.HTTPSConnection(
@@ -367,7 +384,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         held[:] = rest
                         continue
                     errored = is_error(line)
-                    if errored and retry:
+                    if errored and retry and is_retryable(line):
                         return "retry", self.cost_in(bytes(seen))
                     started = True
                     self.send_chunk(bytes(held))
