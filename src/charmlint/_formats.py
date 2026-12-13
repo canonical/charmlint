@@ -81,6 +81,7 @@ def format_sarif(report: models.LintReport) -> str:
             physical: dict[str, object] = {
                 "artifactLocation": {"uri": _sarif_uri(report.charm_dir, path)}
             }
+            # A line belongs to the finding's own file, not to the fallback.
             if d.path is not None and d.line is not None:
                 physical["region"] = {"startLine": d.line}
             result["locations"] = [{"physicalLocation": physical}]
