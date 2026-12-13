@@ -300,7 +300,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if outcome != "retry" or delay is None:
                         break
                     self.log_message("OpenRouter answered with an error; retrying in %ds", delay)
-                    self.wait(delay)
+                    try:
+                        self.wait(delay)
+                    except OSError as e:
+                        # Only failed attempts, which aren't billed, came before.
+                        self.log_error("pi went away while waiting to retry: %s", e)
+                        self.close_connection = True
+                        break
             except (OSError, http.client.HTTPException) as e:
                 self.log_error("upstream error: %s", e)
                 if not self.responded:
