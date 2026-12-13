@@ -512,7 +512,7 @@ class Pipeline:
             log(f"budget exceeded: {e}")
             self.write_meta(outcome="budget-exceeded")
             return 1
-        except Exception as e:  # ruff: ignore[blind-except] - recorded for the publish job's failure comment
+        except Exception as e:  # ruff: ignore[blind-except] # recorded for the publish job's failure comment
             log(f"pipeline error: {type(e).__name__}: {e}")
             self.write_meta(outcome="error", error=f"{type(e).__name__}: {str(e)[:500]}")
             return 1
