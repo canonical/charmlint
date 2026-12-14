@@ -341,6 +341,41 @@ class TestStructureRules:
         report = lint(tmp_charm)
         assert "STRUCTURE-001" in {d.rule_id for d in report}
 
+    @pytest.mark.parametrize("name", ["LICENSE.md", "LICENSE.MD", "LICENCE.txt", "COPYING.txt"])
+    def test_licence_with_extension_accepted(self, tmp_charm: pathlib.Path, name: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / name).write_text("Apache-2.0\n")
+        report = lint(tmp_charm)
+        assert "STRUCTURE-001" not in {d.rule_id for d in report}
+
+    @pytest.mark.parametrize("name", ["LICENSE.rst", "license.md", "LICENSE.md.bak"])
+    def test_licence_with_other_name_flagged(self, tmp_charm: pathlib.Path, name: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / name).write_text("Apache-2.0\n")
+        report = lint(tmp_charm)
+        assert "STRUCTURE-001" in {d.rule_id for d in report}
+
+    def test_licence_md_at_repo_root(self, tmp_path: pathlib.Path):
+        charm = _monorepo_charm(tmp_path)
+        (tmp_path / "LICENSE.md").write_text("Apache-2.0\n")
+        report = lint(charm)
+        assert "STRUCTURE-001" not in {d.rule_id for d in report}
+
+    def test_both_spellings_with_an_extension_not_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / "LICENSE").write_text("Apache-2.0\n")
+        (tmp_charm / "LICENCE.md").write_text("Apache-2.0\n")
+        report = lint(tmp_charm)
+        assert "STRUCTURE-001" not in {d.rule_id for d in report}
+
+    def test_empty_licence_md_reported_as_empty(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / "LICENSE.md").write_text("")
+        report = lint(tmp_charm)
+        [str001] = [d for d in report if d.rule_id == "STRUCTURE-001"]
+        assert str001.message == "LICENSE.md file is empty"
+        assert str001.path == "LICENSE.md"
+
     def test_copying_accepted(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test"})
         (tmp_charm / "COPYING").write_text("GPL-3.0\n")

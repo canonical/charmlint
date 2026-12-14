@@ -11,6 +11,10 @@ from ._base import Rule
 # what several GPL-licensed charms use.
 _LICENCE_NAMES = ("LICENSE", "LICENCE", "COPYING")
 
+# The extensions a licence file may have, compared in lower case. These
+# are the ones GitHub recognises a licence by.
+_LICENCE_EXTENSIONS = ("", ".md", ".txt")
+
 
 class NoLicence(Rule):
     """Check that the charm ships a licence file.
@@ -24,12 +28,12 @@ class NoLicence(Rule):
     or at the root of the git repository holding the charm. A monorepo
     usually keeps one licence at its root for every charm in it, and
     that answers the question as well as a copy beside each charm would.
-    A ``LICENSE.txt``, or a licence kept under ``docs/``, is not
-    recognised.
+    Each name may have a ``.md`` or ``.txt`` extension, in any case,
+    as GitHub allows. A licence kept under ``docs/`` is not recognised.
 
     An empty file is not a licence either, and is reported as empty
-    rather than missing. Shipping both ``LICENSE`` and ``LICENCE`` in
-    the same directory is reported in its own right: two files invite
+    rather than missing. Shipping both ``LICENSE`` and ``LICENCE``, with
+    no extension, in the same directory is reported in its own right: two files invite
     the two drifting apart, and leave a reader guessing which one
     governs.
     """
@@ -44,25 +48,26 @@ class NoLicence(Rule):
         directories = list(dict.fromkeys((*context.packed_dirs(), context.repo_root())))
         charm_dir = context.charm_dir.resolve()
         for directory in directories:
-            found = {name for name in _LICENCE_NAMES if _is_valid_licence(directory / name)}
-            if {"LICENSE", "LICENCE"} <= found:
+            valid = [
+                licence for licence in _licence_files(directory) if _is_valid_licence(licence)
+            ]
+            if {"LICENSE", "LICENCE"} <= {licence.name for licence in valid}:
                 return [
                     self.diagnostic(
                         "Both LICENSE and LICENCE files present; keep only one.",
                         path=_relative_to_charm(directory / "LICENCE", charm_dir),
                     )
                 ]
-            if found:
+            if valid:
                 return []
         for directory in directories:
-            for name in _LICENCE_NAMES:
-                licence = directory / name
-                if licence.is_file():
-                    return [
-                        self.diagnostic(
-                            f"{name} file is empty", path=_relative_to_charm(licence, charm_dir)
-                        )
-                    ]
+            for licence in _licence_files(directory):
+                return [
+                    self.diagnostic(
+                        f"{licence.name} file is empty",
+                        path=_relative_to_charm(licence, charm_dir),
+                    )
+                ]
         return [self.diagnostic(self.description)]
 
 
@@ -135,6 +140,24 @@ class NoTypeAnnotations(Rule):
                 fix_hint="Annotate function parameters and return types, and run a type checker.",
             )
         ]
+
+
+def _licence_files(directory: pathlib.Path) -> list[pathlib.Path]:
+    """Return the files in *directory* named like a licence, empty or not.
+
+    The base name has to be upper case, and the extension can be in any
+    case. They come in the order of ``_LICENCE_NAMES``, then of
+    ``_LICENCE_EXTENSIONS``, so the result doesn't depend on the
+    filesystem.
+    """
+    ranked: list[tuple[int, int, pathlib.Path]] = []
+    for entry in directory.iterdir():
+        base, dot, extension = entry.name.partition(".")
+        extension = f"{dot}{extension}".lower()
+        if base in _LICENCE_NAMES and extension in _LICENCE_EXTENSIONS and entry.is_file():
+            rank = (_LICENCE_NAMES.index(base), _LICENCE_EXTENSIONS.index(extension))
+            ranked.append((*rank, entry))
+    return [entry for *_, entry in sorted(ranked, key=lambda item: item[:2])]
 
 
 def _relative_to_charm(path: pathlib.Path, charm_dir: pathlib.Path) -> str:
