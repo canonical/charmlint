@@ -288,6 +288,21 @@ class TestDeferBeforeRaise:
         """
         assert not _hits(tmp_charm, source, "CORRECTNESS-002")
 
+    def test_raise_inside_try_finally_flagged(self, tmp_charm: pathlib.Path):
+        # A `try` with only a `finally` can't catch the re-raise.
+        source = """
+            def handler(self, event):
+                try:
+                    try:
+                        self.work()
+                    except ValueError:
+                        event.defer()
+                        raise
+                finally:
+                    self.cleanup()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
+
     def test_bare_reraise_in_handler_flagged(self, tmp_charm: pathlib.Path):
         source = """
             def handler(self, event):

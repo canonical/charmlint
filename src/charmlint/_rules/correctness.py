@@ -26,7 +26,7 @@ class DeferWithoutReturn(Rule):
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         def is_non_return(following: ast.stmt | None, _guarded: set[int]) -> bool:
             # A following `raise` is reported by CORRECTNESS-002, or is
-            # caught by an enclosing `with` or `try`; either way, exclude it
+            # caught by an enclosing `with` or `except`; either way, exclude it
             # here rather than emit a second diagnostic on the same line.
             return following is not None and not isinstance(following, ast.Return | ast.Raise)
 
@@ -64,9 +64,10 @@ class DeferBeforeRaise(Rule):
     exception after ``defer()`` is a common way to hand a status to a guard
     (``sunbeam_guard.WaitingExceptionError``, ``StopCharm``) that catches it
     and lets the hook succeed, and the guard is often in a caller, where
-    this rule can't see it. A re-raise inside a ``with`` or ``try`` body in
-    the same function isn't reported either, because a context manager such
-    as a status guard, or an ``except`` clause, may catch it.
+    this rule can't see it. A re-raise inside a ``with`` body, or inside the
+    body of a ``try`` that has an ``except`` clause, in the same function
+    isn't reported either, because a context manager such as a status guard,
+    or that ``except`` clause, may catch it.
     """
 
     category = "CORRECTNESS"
@@ -174,7 +175,7 @@ def _find_defers_followed_by(
     ``match_next`` receives the first statement after the ``event.defer()``
     that isn't harmless to run twice (see :func:`_is_harmless`) — or
     ``None`` if control then leaves the function/module — together with the
-    ids of the statements that sit inside a ``with`` or ``try`` body (see
+    ids of the statements that something may catch an exception around (see
     :func:`_guarded_statements`). Returns ``(path, lineno)`` for each
     matching ``event.defer()``.
     """
@@ -228,9 +229,12 @@ def _is_harmless(statement: ast.stmt) -> bool:
 
 
 def _guarded_statements(tree: ast.Module) -> set[int]:
-    """Return the ids of statements inside a ``with`` or ``try`` body.
+    """Return the ids of statements where a raised exception may be caught.
 
-    Only the enclosing function counts: a ``with`` around a nested ``def``
+    That's the body of any ``with``, since the context manager may swallow
+    the exception, and the body of a ``try`` that has an ``except`` clause.
+    A ``try`` with only a ``finally`` catches nothing. Only the enclosing
+    function counts: a ``with`` around a nested ``def``
     doesn't guard the statements in it, since they run later, somewhere
     else. ``except``, ``else`` and ``finally`` clauses aren't guarded by
     their own ``try``.
@@ -243,7 +247,9 @@ def _guarded_statements(tree: ast.Module) -> set[int]:
             guarded.add(id(node))
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
             inside = False
-        if isinstance(node, ast.With | ast.AsyncWith | ast.Try | ast.TryStar):
+        if isinstance(node, ast.With | ast.AsyncWith) or (
+            isinstance(node, ast.Try | ast.TryStar) and node.handlers
+        ):
             body = {id(child) for child in node.body}
             stack.extend(
                 (child, inside or id(child) in body) for child in ast.iter_child_nodes(node)

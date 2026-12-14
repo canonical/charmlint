@@ -545,9 +545,10 @@ Only a bare `raise` in an `except` clause is reported. Raising a new
 exception after `defer()` is a common way to hand a status to a guard
 (`sunbeam_guard.WaitingExceptionError`, `StopCharm`) that catches it
 and lets the hook succeed, and the guard is often in a caller, where
-this rule can't see it. A re-raise inside a `with` or `try` body in
-the same function isn't reported either, because a context manager such
-as a status guard, or an `except` clause, may catch it.
+this rule can't see it. A re-raise inside a `with` body, or inside the
+body of a `try` that has an `except` clause, in the same function
+isn't reported either, because a context manager such as a status guard,
+or that `except` clause, may catch it.
 
 ### CORRECTNESS-003 exec-result-not-consumed
 
