@@ -536,10 +536,10 @@ are allowed, since running them twice is harmless, and so is a
 Flag `event.defer()` followed by a re-raise.
 
 An uncaught exception fails the hook, so the framework never commits
-and the `defer()` is never saved. Juju retries the failed hook
-instead, which makes the `defer()` redundant. Either re-raise without
-deferring (if the failure should propagate) or defer and return (if the
-event should be retried later).
+and the `defer()` is never saved. Juju retries the failed hook by
+default instead, which makes the `defer()` redundant. Either re-raise
+without deferring (if the failure should propagate) or defer and return
+(if the event should be retried later).
 
 Only a re-raise is reported: a bare `raise`, or `raise e` in an
 `except ... as e` clause. Raising a new exception after `defer()` is
