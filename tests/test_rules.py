@@ -318,6 +318,16 @@ class TestStructureRules:
         str001 = [d for d in report if d.rule_id == "STRUCTURE-001"]
         assert len(str001) == 1
         assert "both" in str001[0].message.lower()
+        assert str001[0].path == "LICENCE"
+
+    def test_both_licence_spellings_at_repo_root_flagged(self, tmp_path: pathlib.Path):
+        charm = _monorepo_charm(tmp_path)
+        (tmp_path / "LICENSE").write_text("Apache-2.0\n")
+        (tmp_path / "LICENCE").write_text("Apache-2.0\n")
+        report = lint(charm)
+        [str001] = [d for d in report if d.rule_id == "STRUCTURE-001"]
+        assert "both" in str001.message.lower()
+        assert str001.path == "../../LICENCE"
 
     def test_empty_licence_flagged(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test"})

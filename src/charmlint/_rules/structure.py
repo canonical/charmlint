@@ -41,22 +41,27 @@ class NoLicence(Rule):
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         directories = list(dict.fromkeys((*context.packed_dirs(), context.repo_root())))
+        charm_dir = context.charm_dir.resolve()
         for directory in directories:
             found = {name for name in _LICENCE_NAMES if _is_valid_licence(directory / name)}
             if {"LICENSE", "LICENCE"} <= found:
-                return [self.diagnostic("Both LICENSE and LICENCE files present; keep only one.")]
+                return [
+                    self.diagnostic(
+                        "Both LICENSE and LICENCE files present; keep only one.",
+                        path=_relative_to_charm(directory / "LICENCE", charm_dir),
+                    )
+                ]
             if found:
                 return []
-        charm_dir = context.charm_dir.resolve()
         for directory in directories:
             for name in _LICENCE_NAMES:
                 licence = directory / name
                 if licence.is_file():
-                    # Relative to the charm directory, like every other
-                    # diagnostic path, even when that means going up to the
-                    # repository root.
-                    path = pathlib.Path(os.path.relpath(licence, charm_dir)).as_posix()
-                    return [self.diagnostic(f"{name} file is empty", path=path)]
+                    return [
+                        self.diagnostic(
+                            f"{name} file is empty", path=_relative_to_charm(licence, charm_dir)
+                        )
+                    ]
         return [self.diagnostic(self.description)]
 
 
@@ -130,6 +135,14 @@ class NoTypeAnnotations(Rule):
                 fix_hint="Annotate function parameters and return types, and run a type checker.",
             )
         ]
+
+
+def _relative_to_charm(path: pathlib.Path, charm_dir: pathlib.Path) -> str:
+    """Return *path* relative to *charm_dir*, as every diagnostic path is.
+
+    That can mean going up, for a file at the root of the repository.
+    """
+    return pathlib.Path(os.path.relpath(path, charm_dir)).as_posix()
 
 
 def _is_valid_licence(path: pathlib.Path) -> bool:
