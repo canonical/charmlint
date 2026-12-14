@@ -20,7 +20,7 @@ class DeferWithoutReturn(Rule):
     category = "CORRECTNESS"
     number = 1
     name = "defer-without-return"
-    description = "event.defer() not immediately followed by return"
+    description = "event.defer() not followed by return"
     default_severity = models.Severity.WARNING
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
@@ -34,7 +34,7 @@ class DeferWithoutReturn(Rule):
 
         return [
             self.diagnostic(
-                "event.defer() is not immediately followed by "
+                "event.defer() is not followed by "
                 "`return` — the handler keeps "
                 "executing after deferring, so any subsequent "
                 "side effects run both now and on the "
@@ -42,8 +42,9 @@ class DeferWithoutReturn(Rule):
                 path=path,
                 line=line,
                 fix_hint=(
-                    "Add `return` immediately after "
-                    "`event.defer()` so the handler exits "
+                    "Add `return` after `event.defer()` "
+                    "(logging and status updates in between "
+                    "are fine) so the handler exits "
                     "cleanly and the deferred retry is the "
                     "only execution that performs follow-up "
                     "work"

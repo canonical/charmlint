@@ -52,7 +52,7 @@ config file overrides it per rule.
 | [CONFIG-006](#config-006-config-option-undeclared) | `config-option-undeclared` | Error | Config key read in src/ is not a declared config option |
 | [CONFIG-007](#config-007-config-default-type-mismatch) | `config-default-type-mismatch` | Error | Config option's default value contradicts its declared type |
 | [CONFIG-008](#config-008-config-options-not-nested) | `config-options-not-nested` | Error | Config options are not under an `options` key |
-| [CORRECTNESS-001](#correctness-001-defer-without-return) | `defer-without-return` | Warning | event.defer() not immediately followed by return |
+| [CORRECTNESS-001](#correctness-001-defer-without-return) | `defer-without-return` | Warning | event.defer() not followed by return |
 | [CORRECTNESS-002](#correctness-002-defer-before-raise) | `defer-before-raise` | Warning | event.defer() followed by a re-raise |
 | [CORRECTNESS-003](#correctness-003-exec-result-not-consumed) | `exec-result-not-consumed` | Error | container.exec() result not consumed (no .wait() / .wait_output()) |
 | [CORRECTNESS-004](#correctness-004-non-deferrable-event-deferred) | `non-deferrable-event-deferred` | Error | event.defer() called in a handler for a non-deferrable event |
@@ -521,7 +521,7 @@ Correctness.
 
 ### CORRECTNESS-001 defer-without-return
 
-**Warning** — event.defer() not immediately followed by return
+**Warning** — event.defer() not followed by return
 
 Flag `event.defer()` not followed by `return`.
 
