@@ -236,8 +236,16 @@ def _through_the_proxy(
 
 
 def test_a_folded_upstream_header_is_unfolded(monkeypatch: pytest.MonkeyPatch) -> None:
+    # This is what `http.client` gives for an obsolete line folding.
+    resp = _through_the_proxy(monkeypatch, "OK", [("X-Folded", "a\r\n b")])
+    assert resp.getheader("X-Folded") == "a  b"
+
+
+def test_a_line_break_in_an_upstream_header_cannot_start_another(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     resp = _through_the_proxy(monkeypatch, "OK", [("X-Folded", "a\r\nX-Injected: 1")])
-    assert resp.getheader("X-Folded") == "aX-Injected: 1"
+    assert resp.getheader("X-Folded") == "a X-Injected: 1"
     assert resp.getheader("X-Injected") is None
 
 
@@ -245,7 +253,7 @@ def test_a_line_break_in_the_upstream_reason_is_removed(monkeypatch: pytest.Monk
     # `http.client` keeps a bare CR in the reason phrase.
     resp = _through_the_proxy(monkeypatch, "OK\rX-Injected: 1", [])
     assert resp.status == 200
-    assert resp.reason == "OKX-Injected: 1"
+    assert resp.reason == "OK X-Injected: 1"
     assert resp.getheader("X-Injected") is None
 
 

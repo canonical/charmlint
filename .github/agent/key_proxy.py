@@ -260,8 +260,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_response(resp.status, unfold(resp.reason))
                 for k, v in resp.getheaders():
                     if k.lower() not in HOP_BY_HOP:
-                        # A folded header keeps its line break, which would
-                        # split the response to pi: unfold it.
+                        # pi's HTTP parser rejects a folded header, and a
+                        # proxy must unfold one before forwarding it.
                         self.send_header(unfold(k), unfold(v))
                 # Re-chunk, so streamed (SSE) responses reach pi as they arrive.
                 self.send_header("Transfer-Encoding", "chunked")
@@ -318,8 +318,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def unfold(header: str) -> str:
-    """HEADER without line breaks, so it can't start another header or the body."""
-    return header.replace("\r", "").replace("\n", "")
+    """HEADER with each line break replaced by a space.
+
+    That's how RFC 9112 asks a proxy to unfold an obsolete line folding,
+    and it also keeps a stray CR or LF from starting another header.
+    """
+    return header.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
 
 
 def main() -> None:
