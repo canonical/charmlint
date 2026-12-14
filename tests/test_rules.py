@@ -347,13 +347,14 @@ class TestStructureRules:
         report = lint(tmp_charm)
         assert "STRUCTURE-001" not in {d.rule_id for d in report}
 
-    def test_empty_licence_reported_as_empty(self, tmp_charm: pathlib.Path):
+    @pytest.mark.parametrize("name", ["LICENSE", "LICENCE", "COPYING"])
+    def test_empty_licence_reported_as_empty(self, tmp_charm: pathlib.Path, name: str):
         write_charmcraft_yaml(tmp_charm, {"name": "test"})
-        (tmp_charm / "LICENSE").write_text("")
+        (tmp_charm / name).write_text("")
         report = lint(tmp_charm)
         [str001] = [d for d in report if d.rule_id == "STRUCTURE-001"]
-        assert str001.message == "LICENSE file is empty"
-        assert str001.path == "LICENSE"
+        assert str001.message == f"{name} file is empty"
+        assert str001.path == name
 
     def test_empty_licence_in_reactive_layer_reported_as_empty(self, tmp_charm: pathlib.Path):
         _reactive_charm(tmp_charm)
