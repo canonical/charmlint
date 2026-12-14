@@ -4,6 +4,7 @@ title, recall patterns, and restoring the repository and stopping a stage."""
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 import subprocess
@@ -144,7 +145,7 @@ def test_source_that_does_not_parse_is_reported() -> None:
         ("src/charmlint/_rules/__pycache__/pebble.cpython-312.pyc", False),
         ("src/charmlint/_rules/__pycache__/pebble.py", False),
         ("src/charmlint/_rules/pebble.abi3.so", False),
-        ("docs/rules.md", True),
+        ("docs/reference/rules.md", True),
         ("docs/corpus.md", False),
         ("RULES_TRACKER.md", False),
         (".github/agent/publish.py", False),
@@ -437,9 +438,9 @@ def git_out(repo: pathlib.Path, *args: str) -> str:
 
 def stopping(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, stop_at: str) -> Stopping:
     repo, work = tmp_path / "repo", tmp_path / "work"
-    (repo / "docs").mkdir(parents=True)
+    (repo / "docs" / "reference").mkdir(parents=True)
     work.mkdir()
-    (repo / "docs" / "rules.md").write_text("# Rules\n")
+    (repo / "docs" / "reference" / "rules.md").write_text("# Rules\n")
     git_out(repo, "init", "-q")
     git_out(repo, "config", "user.name", "t")
     git_out(repo, "config", "user.email", "t@t")
@@ -566,3 +567,29 @@ def test_other_recall_labels_stand(row: dict, flagged: list[dict]) -> None:
 )
 def test_out_of_credit(errors: list[str], reason: str) -> None:
     assert run.out_of_credit(errors) == reason
+
+
+def test_every_default_model_is_pinned_to_a_provider() -> None:
+    # The key proxy refuses to start with a model it can't pin.
+    assert set(run.MODELS.values()) <= run.pins().keys()
+
+
+def test_stage_models_overrides_only_the_stages_it_names() -> None:
+    models = run.stage_models(json.dumps({"stages": {"plan": "a/b"}, "routing": {}}))
+    assert models == {**run.MODELS, "plan": "a/b"}
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        "not json",
+        {"stages": []},
+        {"stages": {"planning": "a/b"}},
+        {"stages": {"plan": ""}},
+        {"stages": {"plan": 1}},
+    ],
+)
+def test_stage_models_refuses_what_isnt_valid(overrides: object) -> None:
+    text = overrides if isinstance(overrides, str) else json.dumps(overrides)
+    with pytest.raises(ValueError):
+        run.stage_models(text)
