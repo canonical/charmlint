@@ -184,16 +184,20 @@ def test_headers_the_proxy_sets_go_upstream_once(monkeypatch: pytest.MonkeyPatch
     assert headers["Accept-Encoding"] == "identity"
 
 
-def test_a_folded_upstream_header_is_unfolded(monkeypatch: pytest.MonkeyPatch) -> None:
+def _through_the_proxy(
+    monkeypatch: pytest.MonkeyPatch, reason: str, headers: list[tuple[str, str]]
+) -> http.client.HTTPResponse:
+    """Send a request through the proxy to an upstream that answers with *reason* and *headers*."""
+
     class Response:
         status = 200
-        reason = "OK"
 
         def __init__(self) -> None:
+            self.reason = reason
             self.chunks = [b"{}"]
 
         def getheaders(self) -> list[tuple[str, str]]:
-            return [("X-Folded", "a\r\nX-Injected: 1")]
+            return headers
 
         def read1(self, _: int) -> bytes:
             return self.chunks.pop() if self.chunks else b""
@@ -228,7 +232,20 @@ def test_a_folded_upstream_header_is_unfolded(monkeypatch: pytest.MonkeyPatch) -
     finally:
         client.close()
         server.shutdown()
+    return resp
+
+
+def test_a_folded_upstream_header_is_unfolded(monkeypatch: pytest.MonkeyPatch) -> None:
+    resp = _through_the_proxy(monkeypatch, "OK", [("X-Folded", "a\r\nX-Injected: 1")])
     assert resp.getheader("X-Folded") == "aX-Injected: 1"
+    assert resp.getheader("X-Injected") is None
+
+
+def test_a_line_break_in_the_upstream_reason_is_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # `http.client` keeps a bare CR in the reason phrase.
+    resp = _through_the_proxy(monkeypatch, "OK\rX-Injected: 1", [])
+    assert resp.status == 200
+    assert resp.reason == "OKX-Injected: 1"
     assert resp.getheader("X-Injected") is None
 
 

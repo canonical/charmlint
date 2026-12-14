@@ -257,7 +257,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 conn.request(self.command, self.target(), body=body, headers=headers)
                 resp = conn.getresponse()
                 responded = True
-                self.send_response(resp.status, resp.reason)
+                self.send_response(resp.status, unfold(resp.reason))
                 for k, v in resp.getheaders():
                     if k.lower() not in HOP_BY_HOP:
                         # A folded header keeps its line break, which would
