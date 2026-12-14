@@ -30,8 +30,6 @@ class NoReadme(Rule):
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         for directory in dict.fromkeys((*context.packed_dirs(), context.repo_root())):
-            if not directory.is_dir():
-                continue
             for entry in directory.iterdir():
                 if (
                     entry.is_file()
