@@ -1161,12 +1161,12 @@ charm that skipped it.
 
 The file has to be named exactly `icon.svg` and be non-empty — a
 zero-byte placeholder is reported as though it were missing. It has
-to be somewhere charmcraft packs it from: the charm directory, or
-the `src/` layer a reactive charm is built from (a `src/`
-holding a `layer.yaml`). Unlike the licence and README, an icon at
-the root of a monorepo doesn't count, because it never reaches the
-charm. Nothing inside the SVG is examined: dimensions and
-`viewBox` are charmcraft's business, not this rule's.
+to be in the charm directory, or in the `src/` layer a reactive
+charm is built from (a `src/` holding a `layer.yaml`). Unlike
+the licence and README, an icon at the root of a monorepo doesn't
+count, because it never reaches the charm. Nothing inside the SVG is
+examined: dimensions and `viewBox` are charmcraft's business, not
+this rule's.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/icon-svg-file/>
 
