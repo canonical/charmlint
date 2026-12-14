@@ -409,8 +409,9 @@ def walk_statements(
     body's last statement continues into whatever runs once the loop
     finishes (its ``else``, or the statement after it) rather than looping
     back, and a ``finally`` block is walked as if it were reached normally.
-    A nested function or class body gets a ``None`` continuation, because
-    its statements do not run here at all.
+    A ``break`` or ``continue`` inside a ``try`` doesn't pass through its
+    ``finally`` clause. A nested function or class body gets a ``None``
+    continuation, because its statements do not run here at all.
 
     The walk keeps its own stack rather than recursing, so deep nesting —
     a long ``elif`` chain is nested ``orelse`` blocks — can't hit Python's
