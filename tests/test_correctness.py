@@ -194,7 +194,7 @@ class TestDeferWithoutReturn:
 
 
 class TestDeferBeforeRaise:
-    """Tests for CORRECTNESS-002 — event.defer() followed by a bare re-raise."""
+    """Tests for CORRECTNESS-002 — event.defer() followed by a re-raise."""
 
     def test_defer_then_raise_flagged(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x"})
@@ -313,6 +313,31 @@ class TestDeferBeforeRaise:
                     raise
         """
         assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
+
+    def test_reraise_by_handler_name_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                try:
+                    self.work()
+                except ValueError as e:
+                    event.defer()
+                    raise e
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
+    def test_raise_of_other_name_not_flagged(self, tmp_charm: pathlib.Path):
+        # An exception built earlier is a new one, as far as the rule can tell.
+        source = """
+            def handler(self, event):
+                error = RuntimeError('not ready')
+                try:
+                    self.work()
+                except ValueError as e:
+                    event.defer()
+                    raise error
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-002")
 
     def test_with_around_nested_function_does_not_guard_it(self, tmp_charm: pathlib.Path):
         source = """
