@@ -52,32 +52,40 @@ class DeferWithoutReturn(Rule):
 
 
 class DeferBeforeRaise(Rule):
-    """Flag ``event.defer()`` followed by an uncaught ``raise``.
+    """Flag ``event.defer()`` followed by a bare re-raise.
 
     An uncaught exception fails the hook, so the framework never commits
     and the ``defer()`` is never saved. Juju retries the failed hook
-    instead, which makes the ``defer()`` redundant. Either raise without
+    instead, which makes the ``defer()`` redundant. Either re-raise without
     deferring (if the failure should propagate) or defer and return (if the
     event should be retried later).
 
-    A ``raise`` inside a ``with`` or ``try`` body in the same function isn't
-    reported, because a context manager such as a status guard, or an
-    ``except`` clause, may catch it and let the handler return normally.
+    Only a bare ``raise`` in an ``except`` clause is reported. Raising a new
+    exception after ``defer()`` is a common way to hand a status to a guard
+    (``sunbeam_guard.WaitingExceptionError``, ``StopCharm``) that catches it
+    and lets the hook succeed, and the guard is often in a caller, where
+    this rule can't see it. A re-raise inside a ``with`` or ``try`` body in
+    the same function isn't reported either, because a context manager such
+    as a status guard, or an ``except`` clause, may catch it.
     """
 
     category = "CORRECTNESS"
     number = 2
     name = "defer-before-raise"
-    description = "event.defer() immediately followed by raise"
+    description = "event.defer() followed by a bare re-raise"
     default_severity = models.Severity.WARNING
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
-        def is_uncaught_raise(following: ast.stmt | None, guarded: set[int]) -> bool:
-            return isinstance(following, ast.Raise) and id(following) not in guarded
+        def is_uncaught_reraise(following: ast.stmt | None, guarded: set[int]) -> bool:
+            return (
+                isinstance(following, ast.Raise)
+                and following.exc is None
+                and id(following) not in guarded
+            )
 
         return [
             self.diagnostic(
-                "event.defer() is immediately followed by "
+                "event.defer() is followed by a bare "
                 "`raise` — the exception fails the hook, so the "
                 "defer is never saved, and Juju retries the "
                 "failed hook instead, making the defer redundant",
@@ -90,7 +98,7 @@ class DeferBeforeRaise(Rule):
                     "should be retried)"
                 ),
             )
-            for path, line in _find_defers_followed_by(context, match_next=is_uncaught_raise)
+            for path, line in _find_defers_followed_by(context, match_next=is_uncaught_reraise)
         ]
 
 

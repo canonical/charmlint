@@ -194,13 +194,18 @@ class TestDeferWithoutReturn:
 
 
 class TestDeferBeforeRaise:
-    """Tests for CORRECTNESS-002 — event.defer() followed by raise."""
+    """Tests for CORRECTNESS-002 — event.defer() followed by a bare re-raise."""
 
     def test_defer_then_raise_flagged(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x"})
         write_charm_source(
             tmp_charm,
-            "def handler(self, event):\n    event.defer()\n    raise RuntimeError('x')\n",
+            "def handler(self, event):\n"
+            "    try:\n"
+            "        self.work()\n"
+            "    except ValueError:\n"
+            "        event.defer()\n"
+            "        raise\n",
         )
         report = lint(tmp_charm)
         hits = [d for d in list(report) if d.rule_id == "CORRECTNESS-002"]
@@ -212,9 +217,12 @@ class TestDeferBeforeRaise:
         write_charm_source(
             tmp_charm,
             "def handler(self, event):\n"
-            "    if not self.ready:\n"
-            "        event.defer()\n"
-            "        raise RuntimeError('nope')\n",
+            "    try:\n"
+            "        self.work()\n"
+            "    except ValueError:\n"
+            "        if not self.ready:\n"
+            "            event.defer()\n"
+            "            raise\n",
         )
         report = lint(tmp_charm)
         hits = [d for d in list(report) if d.rule_id == "CORRECTNESS-002"]
@@ -225,9 +233,12 @@ class TestDeferBeforeRaise:
         write_charm_source(
             tmp_charm,
             "def handler(self, event):\n"
-            "    if not self.ready:\n"
-            "        event.defer()\n"
-            "    raise RuntimeError('nope')\n",
+            "    try:\n"
+            "        self.work()\n"
+            "    except ValueError:\n"
+            "        if not self.ready:\n"
+            "            event.defer()\n"
+            "        raise\n",
         )
         report = lint(tmp_charm)
         hits = [d for d in list(report) if d.rule_id == "CORRECTNESS-002"]
@@ -255,9 +266,11 @@ class TestDeferBeforeRaise:
         source = """
             def handler(self, event):
                 with sunbeam_guard.guard(self, 'Bootstrapping'):
-                    if not self.ready:
+                    try:
+                        self.work()
+                    except ValueError:
                         event.defer()
-                        raise sunbeam_guard.WaitingExceptionError('not ready')
+                        raise
         """
         assert not _hits(tmp_charm, source, "CORRECTNESS-002")
 
@@ -265,9 +278,12 @@ class TestDeferBeforeRaise:
         source = """
             def handler(self, event):
                 try:
-                    event.defer()
-                    raise StopCharm()
-                except StopCharm:
+                    try:
+                        self.work()
+                    except ValueError:
+                        event.defer()
+                        raise
+                except ValueError:
                     return
         """
         assert not _hits(tmp_charm, source, "CORRECTNESS-002")
@@ -288,19 +304,39 @@ class TestDeferBeforeRaise:
             def handler(self, event):
                 with self.lock:
                     def inner():
-                        event.defer()
-                        raise RuntimeError('x')
+                        try:
+                            self.work()
+                        except ValueError:
+                            event.defer()
+                            raise
         """
         assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
 
     def test_logging_then_raise_flagged(self, tmp_charm: pathlib.Path):
         source = """
             def handler(self, event):
-                event.defer()
-                logger.error('giving up')
-                raise RuntimeError('x')
+                try:
+                    self.work()
+                except ValueError:
+                    event.defer()
+                    logger.error('giving up')
+                    raise
         """
         assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
+    @pytest.mark.parametrize(
+        "exception",
+        ["RuntimeError('x')", "sunbeam_guard.WaitingExceptionError('not ready')"],
+    )
+    def test_raising_new_exception_not_flagged(self, tmp_charm: pathlib.Path, exception: str):
+        # The guard that catches it may be in a caller, which the rule can't see.
+        source = f"""
+            def handler(self, event):
+                event.defer()
+                raise {exception}
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-002")
         assert not _hits(tmp_charm, source, "CORRECTNESS-001")
 
     def test_ignores_lib_directory(self, tmp_charm: pathlib.Path):
@@ -308,7 +344,12 @@ class TestDeferBeforeRaise:
         lib = tmp_charm / "lib" / "charms" / "other" / "v0"
         lib.mkdir(parents=True)
         (lib / "thing.py").write_text(
-            "def handler(self, event):\n    event.defer()\n    raise RuntimeError('x')\n",
+            "def handler(self, event):\n"
+            "    try:\n"
+            "        self.work()\n"
+            "    except ValueError:\n"
+            "        event.defer()\n"
+            "        raise\n",
         )
         report = lint(tmp_charm)
         assert not [d for d in list(report) if d.rule_id == "CORRECTNESS-002"]
@@ -319,7 +360,12 @@ class TestDeferBeforeRaise:
         src_lib = tmp_charm / "src" / "lib"
         src_lib.mkdir(parents=True)
         (src_lib / "helper.py").write_text(
-            "def handler(self, event):\n    event.defer()\n    raise RuntimeError('x')\n",
+            "def handler(self, event):\n"
+            "    try:\n"
+            "        self.work()\n"
+            "    except ValueError:\n"
+            "        event.defer()\n"
+            "        raise\n",
         )
         report = lint(tmp_charm)
         assert len([d for d in list(report) if d.rule_id == "CORRECTNESS-002"]) == 1
