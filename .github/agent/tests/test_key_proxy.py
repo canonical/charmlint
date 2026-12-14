@@ -6,6 +6,7 @@ import http.client
 import http.server
 import json
 import threading
+import urllib.request
 
 import key_proxy
 import pytest
@@ -121,10 +122,6 @@ def test_prepare_allows_function_tools_and_inline_images() -> None:
 
 
 def test_the_pipeline_can_ask_what_has_been_spent(monkeypatch: pytest.MonkeyPatch) -> None:
-    import http.server
-    import threading
-    import urllib.request
-
     monkeypatch.setattr(key_proxy.State, "spent", 1.5)
     monkeypatch.setattr(key_proxy.State, "reserved", 0.25)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), key_proxy.Handler)
@@ -138,10 +135,6 @@ def test_the_pipeline_can_ask_what_has_been_spent(monkeypatch: pytest.MonkeyPatc
 
 
 def test_headers_the_proxy_sets_go_upstream_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    import http.client
-    import http.server
-    import threading
-
     sent: list[dict[str, str]] = []
 
     class Upstream:
@@ -258,10 +251,6 @@ def test_a_line_break_in_the_upstream_reason_is_removed(monkeypatch: pytest.Monk
 
 
 def test_a_request_once_the_budget_is_spent_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    import http.client
-    import http.server
-    import threading
-
     def upstream(*_: object, **__: object) -> None:
         raise AssertionError("nothing should be sent upstream")
 
