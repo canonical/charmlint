@@ -81,7 +81,7 @@ config file overrides it per rule.
 | [PERFORMANCE-001](#performance-001-logging-in-loop) | `logging-in-loop` | Info | Logging inside a loop over relations or units runs juju-log at least once per iteration |
 | [SECURITY-001](#security-001-secret-in-plain-config) | `secret-in-plain-config` | Error | Secret-like config option found — use Juju secrets instead |
 | [STATUS-001](#status-001-blocked-status-in-non-repeating-handler) | `blocked-status-in-non-repeating-handler` | Warning | BlockedStatus set in an install/start/stop/remove handler |
-| [STRUCTURE-001](#structure-001-no-licence) | `no-licence` | Info | No LICENSE/LICENCE file found |
+| [STRUCTURE-001](#structure-001-no-licence) | `no-licence` | Info | No LICENSE, LICENCE or COPYING file found |
 | [STRUCTURE-002](#structure-002-no-icon) | `no-icon` | Info | No icon.svg found |
 | [STRUCTURE-003](#structure-003-no-type-annotations) | `no-type-annotations` | Info | No type annotations found in charm source |
 | [SUPPLYCHAIN-001](#supplychain-001-oci-image-missing-upstream-source) | `oci-image-missing-upstream-source` | Info | oci-image resource declared without an `upstream-source` |
@@ -1127,7 +1127,7 @@ Structure.
 
 ### STRUCTURE-001 no-licence
 
-**Info** — No LICENSE/LICENCE file found
+**Info** — No LICENSE, LICENCE or COPYING file found
 
 Check that the charm ships a licence file.
 

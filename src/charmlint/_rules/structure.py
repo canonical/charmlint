@@ -36,7 +36,7 @@ class NoLicence(Rule):
     category = "STRUCTURE"
     number = 1
     name = "no-licence"
-    description = "No LICENSE/LICENCE file found"
+    description = "No LICENSE, LICENCE or COPYING file found"
     default_severity = models.Severity.INFO
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
