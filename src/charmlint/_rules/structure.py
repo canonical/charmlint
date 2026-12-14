@@ -1,6 +1,7 @@
 """Structure rules — charm directory structure and required files."""
 
 import ast
+import os
 import pathlib
 
 from .. import _models as models
@@ -39,15 +40,23 @@ class NoLicence(Rule):
     default_severity = models.Severity.INFO
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
-        for directory in dict.fromkeys((*context.packed_dirs(), context.repo_root())):
+        directories = list(dict.fromkeys((*context.packed_dirs(), context.repo_root())))
+        for directory in directories:
             found = {name for name in _LICENCE_NAMES if _is_valid_licence(directory / name)}
             if {"LICENSE", "LICENCE"} <= found:
                 return [self.diagnostic("Both LICENSE and LICENCE files present; keep only one.")]
             if found:
                 return []
-        for name in _LICENCE_NAMES:
-            if (context.charm_dir / name).is_file():
-                return [self.diagnostic(f"{name} file is empty", path=name)]
+        charm_dir = context.charm_dir.resolve()
+        for directory in directories:
+            for name in _LICENCE_NAMES:
+                licence = directory / name
+                if licence.is_file():
+                    # Relative to the charm directory, like every other
+                    # diagnostic path, even when that means going up to the
+                    # repository root.
+                    path = pathlib.Path(os.path.relpath(licence, charm_dir)).as_posix()
+                    return [self.diagnostic(f"{name} file is empty", path=path)]
         return [self.diagnostic(self.description)]
 
 

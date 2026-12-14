@@ -345,6 +345,22 @@ class TestStructureRules:
         assert str001.message == "LICENSE file is empty"
         assert str001.path == "LICENSE"
 
+    def test_empty_licence_in_reactive_layer_reported_as_empty(self, tmp_charm: pathlib.Path):
+        _reactive_charm(tmp_charm)
+        (tmp_charm / "src" / "LICENSE").write_text("")
+        report = lint(tmp_charm)
+        [str001] = [d for d in report if d.rule_id == "STRUCTURE-001"]
+        assert str001.message == "LICENSE file is empty"
+        assert str001.path == "src/LICENSE"
+
+    def test_empty_licence_at_repo_root_reported_as_empty(self, tmp_path: pathlib.Path):
+        charm = _monorepo_charm(tmp_path)
+        (tmp_path / "LICENSE").write_text("")
+        report = lint(charm)
+        [str001] = [d for d in report if d.rule_id == "STRUCTURE-001"]
+        assert str001.message == "LICENSE file is empty"
+        assert str001.path == "../../LICENSE"
+
     def test_licence_at_repo_root(self, tmp_path: pathlib.Path):
         charm = _monorepo_charm(tmp_path)
         (tmp_path / "LICENSE").write_text("Apache-2.0\n")
