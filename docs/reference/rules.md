@@ -1011,8 +1011,8 @@ published on Read the Docs. When the charm or its repository has a
 `docs/conf.py` and a Read the Docs configuration file
 (`.readthedocs.yaml`), the documentation link should follow it: the
 docs pull request touches only `docs/`, so the link is easy to leave
-behind. When `conf.py` sets `html_baseurl` or `ogp_site_url` to
-a plain string, the fix hint quotes that URL.
+behind. The finding doesn't suggest a URL: which version of the docs
+Charmhub should link to is the maintainers' decision.
 
 A `docs/conf.py` with no Read the Docs configuration is left alone:
 Read the Docs builds nothing without one, so the docs are still the

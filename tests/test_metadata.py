@@ -280,9 +280,9 @@ class TestDiscourseDocsLink:
         hits = [d for d in list(report) if d.rule_id == "METADATA-011"]
         assert len(hits) == 1
         assert hits[0].severity == Severity.INFO
-        assert "https://x.readthedocs.io/" in (hits[0].fix_hint or "")
+        assert "published URL" in (hits[0].fix_hint or "")
 
-    def test_fires_without_suggestion(self, tmp_charm: pathlib.Path):
+    def test_fires_with_a_minimal_conf(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(
             tmp_charm,
             {"name": "x", "links": {"documentation": "https://discourse.charmhub.io/t/x/123"}},
@@ -434,7 +434,7 @@ class TestDiscourseDocsLink:
         self._discourse_charm(charm_dir)
         hits = [d for d in list(lint(charm_dir)) if d.rule_id == "METADATA-011"]
         assert len(hits) == 1
-        assert "https://x.io/" in (hits[0].fix_hint or "")
+        assert "published URL" in (hits[0].fix_hint or "")
 
     def test_ignores_docs_project_above_the_repository(self, tmp_path: pathlib.Path):
         charm_dir = tmp_path / "repo"
@@ -472,56 +472,3 @@ class TestDiscourseDocsLink:
         hits = [d for d in list(lint(tmp_charm)) if d.rule_id == "METADATA-011"]
         assert len(hits) == 1
         assert "discourse" in hits[0].message
-
-    @pytest.mark.parametrize(
-        ("conf", "expected"),
-        [
-            (
-                "ogp_site_url = 'https://x.readthedocs.io/'\nhtml_baseurl = 'https://x.io/'\n",
-                "https://x.io/",
-            ),
-            (
-                "ogp_site_url = 'https://canonical-starter-pack.readthedocs-hosted.com/'\n",
-                None,
-            ),
-            (
-                "ogp_site_url = 'https://x.io/'\n"
-                "html_baseurl = os.environ.get('READTHEDOCS_CANONICAL_URL', '/')\n",
-                "https://x.io/",
-            ),
-            # A conditional can't be read without running conf.py.
-            ("html_baseurl = 'https://x.io/' if rtd else 'https://old.io/'\n", None),
-            # The last assignment is the one Sphinx sees.
-            (
-                "html_baseurl = 'https://old.io/'\nhtml_baseurl = 'https://x.io/'\n",
-                "https://x.io/",
-            ),
-            ("html_baseurl: str = 'https://x.io/'\n", "https://x.io/"),
-            # A Charmhub page isn't the published docs.
-            ("ogp_site_url = 'https://charmhub.io/x/'\n", None),
-            ("ogp_site_url = 'https://www.charmhub.io/x/'\n", None),
-            # An empty or non-string setting falls through to the next one.
-            ("html_baseurl = ''\nogp_site_url = 'https://x.io/'\n", "https://x.io/"),
-            ("html_baseurl = 1\nogp_site_url = 'https://x.io/'\n", "https://x.io/"),
-            # A conf.py that doesn't parse gives no suggestion, not a crash.
-            ("html_baseurl = 'https://x.io/'\nprint 'x'\n", None),
-        ],
-    )
-    def test_suggestion(self, tmp_charm: pathlib.Path, conf: str, expected: str | None):
-        self._discourse_charm(tmp_charm)
-        (tmp_charm / "docs").mkdir()
-        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
-        (tmp_charm / "docs" / "conf.py").write_text(conf)
-        [hit] = [d for d in list(lint(tmp_charm)) if d.rule_id == "METADATA-011"]
-        if expected:
-            assert expected in (hit.fix_hint or "")
-        else:
-            assert "published URL" in (hit.fix_hint or "")
-
-    def test_no_suggestion_from_an_unreadable_conf(self, tmp_charm: pathlib.Path):
-        self._discourse_charm(tmp_charm)
-        (tmp_charm / "docs").mkdir()
-        (tmp_charm / ".readthedocs.yaml").write_text("version: 2\n")
-        (tmp_charm / "docs" / "conf.py").write_bytes(b"html_baseurl = 'https://x.io/\xff'\n")
-        [hit] = [d for d in list(lint(tmp_charm)) if d.rule_id == "METADATA-011"]
-        assert "published URL" in (hit.fix_hint or "")
