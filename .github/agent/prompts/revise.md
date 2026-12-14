@@ -18,7 +18,7 @@ The same limits apply as when the change was written:
 
 - Only edit Python files under `src/charmlint/_rules/` and `tests/`, plus
   `src/charmlint/_ast.py` and `src/charmlint/_yaml.py`, and regenerate
-  `docs/rules.md` with `make docs`. Test data goes in the test module, not in
+  `docs/reference/rules.md` with `make rules-doc`. Test data goes in the test module, not in
   files of its own. Do not touch `pyproject.toml`, `uv.lock`, `.github/`, or any
   other file, and don't delete any. Do not add dependencies.
 - Rule code only parses charm files. Never import, execute or fetch anything
@@ -29,5 +29,5 @@ A corpus of about 650 real charms is at `{corpus}`; the runner reruns the
 rule over it after you, so check any change to what the rule matches
 against a few real charms first.
 
-Run `make format`, `make lint`, `make test` and `make docs` when you're
+Run `make format`, `make lint`, `make test` and `make rules-doc` when you're
 done. Finish with one line per review point: what you did, or your answer.
