@@ -154,7 +154,6 @@ if os.environ.get("READTHEDOCS"):
 # A regex list of URLs that are ignored by 'make linkcheck'
 linkcheck_ignore = [
     "http://127.0.0.1:8000",
-    "https://github.com",
     r"https://matrix\.to/.*",
     "https://example.com",
     # SourceForge domains often block linkcheck
