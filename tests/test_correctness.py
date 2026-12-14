@@ -192,6 +192,46 @@ class TestDeferWithoutReturn:
         report = lint(tmp_charm)
         assert not [d for d in list(report) if d.rule_id == "CORRECTNESS-001"]
 
+    def test_annotated_status_then_return_not_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                event.defer()
+                self.unit.status: ops.StatusBase = ops.WaitingStatus('waiting')
+                return
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
+    def test_defer_in_except_star_then_work_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                try:
+                    self.work()
+                except* ValueError:
+                    event.defer()
+                    self.more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
+    def test_defer_in_async_with_then_work_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            async def handler(self, event):
+                async with self.session():
+                    event.defer()
+                    self.more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
+    def test_break_out_of_async_for_then_work_flagged(self, tmp_charm: pathlib.Path):
+        # The `break` continues after the loop, where there's more work.
+        source = """
+            async def handler(self, event):
+                async for item in self.items():
+                    event.defer()
+                    break
+                self.more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
 
 class TestDeferBeforeRaise:
     """Tests for CORRECTNESS-002 — event.defer() followed by a re-raise."""
