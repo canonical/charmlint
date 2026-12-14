@@ -27,9 +27,10 @@ class DeferWithoutReturn(Rule):
         def is_non_return(
             following: ast.stmt | None, _guarded: set[int], _reraises: set[int]
         ) -> bool:
-            # A following `raise` is reported by CORRECTNESS-002, or is
-            # caught by an enclosing `with` or `except`; either way, exclude it
-            # here rather than emit a second diagnostic on the same line.
+            # A following `raise` is either reported by CORRECTNESS-002,
+            # caught by an enclosing `with` or `except`, or a new exception
+            # that a guard in a caller may catch. Exclude it here in every
+            # case, rather than emit a second diagnostic or a false positive.
             return following is not None and not isinstance(following, ast.Return | ast.Raise)
 
         return [
