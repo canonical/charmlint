@@ -13,11 +13,11 @@ class NoReadme(Rule):
     ``README`` with a ``.md``, ``.txt`` or ``.rst`` extension satisfies
     the rule, in any case combination. It has to sit in the charm
     directory, in the ``src/`` layer a reactive charm is built from (a
-    ``src/`` holding a ``layer.yaml``), or at the root of the git repository holding the charm,
-    where a monorepo's README is what someone landing there reads first.
-    A README in some other directory documents that directory, not the
-    charm. A ``README`` with no extension is reported, since nothing
-    renders it.
+    ``src/`` holding a ``layer.yaml``), or at the root of the git
+    repository holding the charm, where a monorepo's README is what
+    someone landing there reads first. A README in some other directory
+    documents that directory, not the charm. A ``README`` with no
+    extension is reported, since nothing renders it.
     """
 
     category = "DOCUMENTATION"
