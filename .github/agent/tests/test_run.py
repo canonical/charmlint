@@ -334,6 +334,8 @@ def test_stop_session_stops_what_the_stage_started(tmp_path: pathlib.Path) -> No
         (r"self\.on\.(install)", ["install", "self"]),
         (r"[Ll]evel=", []),
         (r"(alive|ready)", []),
+        # Backtracks exponentially if a backslash can also match on its own.
+        ("[" + "\\" * 60, []),
     ],
 )
 def test_loose_words(pattern: str, words: list[str]) -> None:

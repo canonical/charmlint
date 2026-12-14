@@ -260,7 +260,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_response(resp.status, resp.reason)
                 for k, v in resp.getheaders():
                     if k.lower() not in HOP_BY_HOP:
-                        self.send_header(k, v)
+                        # A folded header keeps its line break, which would
+                        # split the response to pi: unfold it.
+                        self.send_header(unfold(k), unfold(v))
                 # Re-chunk, so streamed (SSE) responses reach pi as they arrive.
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
@@ -313,6 +315,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             spent = State.spent
         if cost:
             self.log_message("cost $%.4f, spent $%.4f of $%.2f", cost, spent, State.budget)
+
+
+def unfold(header: str) -> str:
+    """HEADER without line breaks, so it can't start another header or the body."""
+    return header.replace("\r", "").replace("\n", "")
 
 
 def main() -> None:

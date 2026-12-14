@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
+import http.server
 import json
+import threading
 
 import key_proxy
 import pytest
@@ -179,6 +182,54 @@ def test_headers_the_proxy_sets_go_upstream_once(monkeypatch: pytest.MonkeyPatch
     assert names.count("content-type") == 1
     assert names.count("accept-encoding") == 1
     assert headers["Accept-Encoding"] == "identity"
+
+
+def test_a_folded_upstream_header_is_unfolded(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Response:
+        status = 200
+        reason = "OK"
+
+        def __init__(self) -> None:
+            self.chunks = [b"{}"]
+
+        def getheaders(self) -> list[tuple[str, str]]:
+            return [("X-Folded", "a\r\nX-Injected: 1")]
+
+        def read1(self, _: int) -> bytes:
+            return self.chunks.pop() if self.chunks else b""
+
+    class Upstream:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def connect(self) -> None:
+            pass
+
+        def request(self, *_: object, **__: object) -> None:
+            pass
+
+        def getresponse(self) -> Response:
+            return Response()
+
+        def close(self) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), key_proxy.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    client = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+    monkeypatch.setattr(http.client, "HTTPSConnection", Upstream)
+    monkeypatch.setattr(key_proxy.State, "budget", 10.0)
+    monkeypatch.setattr(key_proxy.State, "spent", 0.0)
+    monkeypatch.setattr(key_proxy.State, "reserved", 0.0)
+    try:
+        client.request("GET", "/api/v1/models")
+        resp = client.getresponse()
+        assert resp.read() == b"{}"
+    finally:
+        client.close()
+        server.shutdown()
+    assert resp.getheader("X-Folded") == "aX-Injected: 1"
+    assert resp.getheader("X-Injected") is None
 
 
 def test_a_request_once_the_budget_is_spent_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
