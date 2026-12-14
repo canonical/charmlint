@@ -23,7 +23,6 @@ any of it:
 from __future__ import annotations
 
 import argparse
-import itertools
 import json
 import os
 import pathlib
@@ -114,42 +113,19 @@ CORPUS_BLOCK = re.compile(
     r"\*\*Totals: [0-9]+ findings, [0-9]+ FP \([0-9]+%\)\.\*\*(?=\r?$)"
 )
 LITERAL_BLOCK = re.compile(
-    r"<!--[\s\S]*?(?:-->|\Z)|<pre\b[\s\S]*?(?:</pre>|\Z)"
+    r"<!--[\s\S]*?(?:-->|\Z)|<!\[CDATA\[[\s\S]*?(?:\]\]>|\Z)"
+    r"|<\?[\s\S]*?(?:\?>|\Z)|<!(?=[A-Z])[\s\S]*?(?:>|\Z)"
+    r"|<(?P<tag>pre|script|style|textarea)(?=[\s/>])[\s\S]*?(?:</(?P=tag)>|\Z)"
     r"|(?m:^ {0,3}(?P<fence>(?P<marker>[\x60~])(?P=marker){2,})[^\n]*\n"
     r"[\s\S]*?(?:^ {0,3}(?P=fence)(?P=marker)*[ \t]*\r?$|\Z))",
     re.I,
 )
 
-# Keep review prose, but reserve numerical statements about corpus findings
-# and classification tables for the report. Test counts, version numbers, rule
-# IDs, and other numbers in the response are allowed.
-CORPUS_METRIC = (
-    r"(?:findings?|[a-z]+-positives?|(?:true|false) positives?|"
-    r"TPs?|FPs?|UNK(?:s|nowns?)?|expected to suppress|(?-i:EXPECTED)|"
-    r"charms (?:scanned|with findings|flagged)|FATAL(?:s)?)"
-)
-QUANTITY = (
-    r"(?:[0-9]+(?:[.,][0-9]+)*%?|zero|one|two|three|four|five|six|seven|eight|nine|ten|"
-    r"eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|"
-    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)"
-)
-CORPUS_CLAIM = re.compile(
-    rf"\b{QUANTITY}\s+(?:(?:new|old|kept|added|removed|retained|reported|classified) "
-    rf"|of (?:them|these) (?:were |are )?)?{CORPUS_METRIC}\b"
-    rf"|\b{CORPUS_METRIC}(?:\s*(?:[:=\u2013\u2014-]|\b(?:are|were|is|was)\b)\s*|\s+){QUANTITY}\b"
-    rf"|\b(?:fp|false[ -]positive) (?:rate|percentage)\b.*\b{QUANTITY}\b"
-    rf"|\bcorpus\b.*\b{QUANTITY}\s+(?:charms?|cases?|detections?|matches)\b"
-    rf"|\b(?:scan(?:ner)?|corpus|evaluation)\b.*\b(?:flagged|found|reported|detected)\s+{QUANTITY}\b",
-    re.I,
-)
-CORPUS_COLUMN = re.compile(
-    r"\b(?:TP|FP|UNK|true[ -]positives?|false[ -]positives?|expected to suppress)\b", re.I
-)
-TABLE_DIVIDER = re.compile(r"[\s|:-]+")
 
-
-def gh(*args: str) -> Any:
-    out = subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
+def gh(*args: str, stdin: str | None = None) -> Any:
+    out = subprocess.run(
+        ["gh", "api", *args], input=stdin, check=True, capture_output=True, text=True
+    ).stdout
     return json.loads(out) if out.strip() else None
 
 
@@ -420,25 +396,15 @@ def replace_corpus(body: str, report: str) -> str:
     return updated
 
 
-def revision_prose(text: str) -> str:
-    """Remove model-authored corpus claims while retaining the review response."""
-    kept = []
-    for has_pipes, group in itertools.groupby(clean_text(text).splitlines(), lambda s: "|" in s):
-        lines = list(group)
-        if (
-            has_pipes
-            and any(TABLE_DIVIDER.fullmatch(line) for line in lines[1:])
-            and CORPUS_COLUMN.search("\n".join(lines))
-        ):
-            continue
-        for line in lines:
-            plain = re.sub(r"[\x60*_~]", "", line)
-            if not CORPUS_CLAIM.search(RULE_ID.sub("", plain)):
-                kept.append(line)
-    return "\n".join(kept).strip()
+def pull_body(endpoint: str) -> str:
+    pr = gh(endpoint)
+    body = pr.get("body") if isinstance(pr, dict) else None
+    if not isinstance(body, str):
+        raise RuntimeError("the PR has no body to update")
+    return body
 
 
-def publish(args: argparse.Namespace, trigger: dict) -> None:
+def publish(args: argparse.Namespace, trigger: dict) -> int:
     issue, mode = trigger["issue"], trigger["mode"]
     revising = mode == "revise"
     target = trigger["pr"] if revising else issue
@@ -455,7 +421,7 @@ def publish(args: argparse.Namespace, trigger: dict) -> None:
         if re.fullmatch(r"[a-z_-]{1,40}", outcome) and outcome not in OUTCOMES[mode]:
             reason = f"`{outcome}`"
         fail(target, f"{reason}.", issue=not revising)
-        return
+        return 0
     if outcome == "plan-only":
         comment(
             issue,
@@ -513,36 +479,49 @@ def publish(args: argparse.Namespace, trigger: dict) -> None:
     else:  # revision
         endpoint = f"repos/{REPO}/pulls/{target}"
         report = revision_corpus(args.agent, meta)
-        reply = args.agent / "revision-comment.md"
-        prose = revision_prose(reply.read_text()) if reply.exists() else ""
-        start = f"{REVISION_MARKER}\nUpdated for the review.\n\nCorpus results now:\n\n{report}"
+        # The artifact keeps the detailed answers. The comment has no model
+        # prose that could give a second account of the corpus results.
+        reply = (
+            f"{REVISION_MARKER}\nUpdated for the review.\n\nCorpus results now:\n\n{report}\n\n"
+            "See `revision-comment.md` in the run's `agent-out` artifact below for the "
+            "review responses and open points."
+        )
+        if any(
+            meta.get(key)
+            for key in ("stopped", "unreviewed", "blocking", "misses", "deferred", "crashes")
+        ):
+            reply += "\n\nThere are open review or evaluation points in the artifact."
         end = footer(meta)
         unchanged = "\n\nNo code changed in this revision."
         update_failed = "\n\nThe PR body could not be updated. See the run log for details."
-        available = MAX_BODY - len(start + end + unchanged + update_failed + "\n\n")
-        if available < 0:
+        if len(reply + end + unchanged + update_failed) > MAX_BODY:
             raise RuntimeError("the revision report exceeds the publication size limit")
-        if prose:
-            start += "\n\n" + prose[:available].rstrip()
 
         # Check that the report is replaceable before pushing, then read the
         # body again to pick up maintainer edits made during the push.
-        replace_corpus(gh(endpoint).get("body") or "", report)
-        changed = apply(
+        replace_corpus(pull_body(endpoint), report)
+        if not apply(
             args.repo_dir, args.agent, trigger, commit_message("chore: address review", meta, None)
-        )
-        note = "" if changed else unchanged
+        ):
+            reply += unchanged
+        status = 0
         try:
-            body = gh(endpoint).get("body") or ""
+            body = pull_body(endpoint)
             updated = replace_corpus(body, report)
             if updated != body:
-                gh("-X", "PATCH", endpoint, "-f", f"body={updated}")
-        except (subprocess.CalledProcessError, RuntimeError, ValueError):
-            # The code is already published. Keep the revision marker so triage
-            # won't redo the review; main also reports the publication failure.
-            comment(target, f"{start}{note}{update_failed}{end}")
-            raise
-        comment(target, f"{start}{note}{end}")
+                gh("-X", "PATCH", endpoint, "--input", "-", stdin=json.dumps({"body": updated}))
+        except (OSError, subprocess.CalledProcessError, RuntimeError, ValueError) as e:
+            # The revision may already be on the branch. Mark the review as
+            # handled and report the partial publication in the same comment.
+            detail = e.stderr if isinstance(e, subprocess.CalledProcessError) else str(e)
+            print(
+                f"PR body update failed: {SECRET.sub('(removed)', str(detail))}", file=sys.stderr
+            )
+            reply += update_failed
+            status = 1
+        comment(target, reply + end)
+        return status
+    return 0
 
 
 def fail(number: int, why: str, *, issue: bool) -> None:
@@ -569,7 +548,7 @@ def main() -> int:
     revising = trigger["mode"] == "revise"
     target = trigger["pr"] if revising else trigger["issue"]
     try:
-        publish(args, trigger)
+        return publish(args, trigger)
     except Exception as e:  # ruff: ignore[BLE001] - every failure is reported on the issue
         detail = e.stderr if isinstance(e, subprocess.CalledProcessError) else str(e)
         print(f"publish failed: {type(e).__name__}: {detail}", file=sys.stderr)
@@ -582,7 +561,6 @@ def main() -> int:
         return 1
     finally:
         set_labels(trigger["issue"], remove=(RUNNING,))
-    return 0
 
 
 if __name__ == "__main__":

@@ -333,7 +333,13 @@ type Revision = tuple[argparse.Namespace, dict, list[tuple[str, ...]], dict[str,
 
 @pytest.fixture
 def revision(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> Revision:
-    (tmp_path / "meta.json").write_text('{"outcome": "revision", "labels": {"TP": 81}}')
+    (tmp_path / "meta.json").write_text(
+        json.dumps({
+            "outcome": "revision",
+            "labels": {"TP": 81},
+            "blocking": [{"problem": "Every hit was spurious."}],
+        })
+    )
     (tmp_path / "findings.summary.json").write_text('{"charms": 662, "fatal": 1}')
     rows = [
         {
@@ -349,29 +355,25 @@ def revision(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> Revisio
     (tmp_path / "publish.diff").write_text("")
     (tmp_path / "counts.md").write_text(OLD_REPORT)  # The publish job uses classification.
     (tmp_path / "revision-comment.md").write_text(
-        "**Updated corpus table** (662 charms, 1 FATAL)\n\n"
-        "Rule | TP | FP | UNK | FP rate\n"
-        "--- | --- | --- | --- | ---\n"
-        "FEATURES-009 | 79 | 2 | 0 | 2.5%\n\n"
-        "| Classification | Count |\n|---|---|\n| True positives | 79 |\n\n"
-        "| Check | Passed |\n|---|---|\n| Tests | 17 |\n\n"
-        "Eighty-one findings; two false positives.\n"
-        "FP rate: 2.5%.\n"
-        "I kept the guard for Juju 3.5 and expected 2 tests to fail for @reviewer.\n"
-        "See <notes> at https://evil.example/ and Fixes #99.\n\n"
-        "Still open:\n\n- Possible miss, not flagged: charm/src/a.py:32: guard may miss an alias.\n"
-        "- Not reviewed for correctness: the reviewer produced no readable output.\n"
+        "| Rule | TP | FP |\n|---|---|---|\n| FEATURES-009 | 79 | 2 |\n\n"
+        "Every alert was a false alarm.\n"
+        "I kept the guard for Juju 3.5.\n\n"
+        "Still open: check the alias in \x60src/a.py:32\x60.\n"
     )
     args = argparse.Namespace(agent=tmp_path, agent_result="success", repo_dir=tmp_path)
     trig = {"issue": 323, "mode": "revise", "pr": 534}
     calls = []
     state = {"body": BEFORE_REPORT + OLD_REPORT + AFTER_REPORT}
 
-    def api(*args: str) -> dict | None:
+    def api(*args: str, stdin: str | None = None) -> dict | None:
         calls.append(args)
         if args[0] == "-X":
             assert args[:2] == ("-X", "PATCH")
-            state["body"] = args[-1].removeprefix("body=")
+            assert args[3:] == ("--input", "-")
+            assert stdin is not None
+            payload = json.loads(stdin)
+            assert set(payload) == {"body"}
+            state["body"] = payload["body"]
             return None
         if args[0].endswith("/pulls/534"):
             return state.copy()
@@ -389,7 +391,7 @@ def revision(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> Revisio
 
 def test_revision_uses_the_same_report_for_the_pr_and_comment(revision: Revision) -> None:
     args, trig, calls, state = revision
-    publish.publish(args, trig)
+    assert publish.publish(args, trig) == 0
     assert [c[0].rsplit("/", 1)[-1] for c in calls] == ["534", "push", "534", "-X", "comments"]
     body = state["body"]
     report = body.removeprefix(BEFORE_REPORT).removesuffix(AFTER_REPORT)
@@ -400,19 +402,15 @@ def test_revision_uses_the_same_report_for_the_pr_and_comment(revision: Revision
     reply = calls[-1][-1].removeprefix("body=")
     assert reply.startswith(trigger.REVISION_MARKER)
     assert reply.count(report) == 1
-    assert "79 | 2 | 0" not in reply
-    assert "| True positives | 79 |" not in reply
-    assert "| Tests | 17 |" in reply
-    assert "662 charms, 1 FATAL" not in reply
-    assert "two false positives" not in reply
-    assert "2.5%" not in reply
-    assert "Juju 3.5 and expected 2 tests to fail for @\u200breviewer" in reply
-    assert "&lt;notes>" in reply
-    assert "evil.example" not in reply
-    assert "Fixes #99" not in reply
-    assert "Possible miss, not flagged: charm/src/a.py:32" in reply
-    assert "Not reviewed for correctness" in reply
-    assert "<details><summary>Agent run</summary>" in reply
+    assert "79 | 2" not in reply
+    assert "Every alert was a false alarm." not in reply
+    assert "Every hit was spurious." not in reply
+    assert "`revision-comment.md` in the run's `agent-out` artifact" in reply
+    assert "There are open review or evaluation points" in reply
+    assert "Run log and stage outputs" in reply
+    replies = (args.agent / "revision-comment.md").read_text()
+    assert "I kept the guard for Juju 3.5." in replies
+    assert "Still open: check the alias" in replies
 
     calls.clear()
     publish.publish(args, trig)
@@ -441,16 +439,17 @@ def test_revision_includes_body_edits_made_while_pushing(
 ) -> None:
     args, trig, calls, state = revision
 
+    # This is within GitHub's text limit but too large for one Linux argv entry.
+    maintainer_edit = "\nA late maintainer edit.\n" + "\U0001f4dd" * 36_000 + "\n"
+
     def edit_during_push(*args: object) -> bool:
-        state["body"] = (state["body"] + "\nA late maintainer edit.\n").replace("\n", "\r\n")
+        state["body"] = (state["body"] + maintainer_edit).replace("\n", "\r\n")
         return False
 
     monkeypatch.setattr(publish, "apply", edit_during_push)
     publish.publish(args, trig)
     assert state["body"].startswith(BEFORE_REPORT.replace("\n", "\r\n"))
-    assert state["body"].endswith(
-        (AFTER_REPORT + "\nA late maintainer edit.\n").replace("\n", "\r\n")
-    )
+    assert state["body"].endswith((AFTER_REPORT + maintainer_edit).replace("\n", "\r\n"))
     assert "\r\n| FEATURES-009 | 81 | 0 | 0 | 0 | 81 |\r\n" in state["body"]
     assert "\n\nNo code changed in this revision." in calls[-1][-1]
 
@@ -462,8 +461,10 @@ def test_revision_includes_body_edits_made_while_pushing(
         BEFORE_REPORT + AFTER_REPORT,
         OLD_REPORT.replace("**Totals:", "**Numbers:"),
         OLD_REPORT + "\n\n" + OLD_REPORT,
+        OLD_REPORT + "\n\n" + OLD_REPORT.replace("**Totals:", "**Numbers:"),
         "~~~markdown\n\n" + OLD_REPORT + "\n~~~",
         "<!--\n\n" + OLD_REPORT + "\n-->",
+        "<textarea>\n\n" + OLD_REPORT + "\n</textarea>",
     ],
 )
 def test_revision_refuses_to_replace_an_unrecognized_body(revision: Revision, body: str) -> None:
@@ -473,6 +474,14 @@ def test_revision_refuses_to_replace_an_unrecognized_body(revision: Revision, bo
         publish.publish(args, trig)
     assert len(calls) == 1
     assert state["body"] == body
+
+
+def test_revision_refuses_an_oversize_body_before_pushing(revision: Revision) -> None:
+    args, trig, calls, state = revision
+    state["body"] += "\n\n" + "x" * publish.MAX_BODY
+    with pytest.raises(RuntimeError, match="updated PR body exceeds the publication size limit"):
+        publish.publish(args, trig)
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -527,20 +536,23 @@ def test_rejected_patch_leaves_the_pr_body_and_revision_marker_alone(
     assert state["body"] == BEFORE_REPORT + OLD_REPORT + AFTER_REPORT
 
 
+@pytest.mark.parametrize("malformed_response", [False, True])
 def test_revision_marks_the_review_addressed_if_body_edit_fails_after_push(
-    revision: Revision, monkeypatch: pytest.MonkeyPatch
+    revision: Revision, monkeypatch: pytest.MonkeyPatch, malformed_response: bool
 ) -> None:
     args, trig, calls, state = revision
     api = publish.gh
 
-    def fail_edit(*args: str) -> dict | None:
+    def fail_edit(*args: str, stdin: str | None = None) -> dict | None:
         if args[0] == "-X":
             raise subprocess.CalledProcessError(1, "gh", stderr="PATCH failed")
-        return api(*args)
+        if malformed_response and args[0].endswith("/pulls/534") and ("push",) in calls:
+            return None
+        return api(*args, stdin=stdin)
 
     monkeypatch.setattr(publish, "gh", fail_edit)
-    with pytest.raises(subprocess.CalledProcessError):
-        publish.publish(args, trig)
+    assert publish.publish(args, trig) == 1
+    assert sum(c[0].endswith("/comments") for c in calls) == 1
     assert ("push",) in calls
     assert state["body"] == BEFORE_REPORT + OLD_REPORT + AFTER_REPORT
     reply = calls[-1][-1].removeprefix("body=")

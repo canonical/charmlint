@@ -712,7 +712,7 @@ class Pipeline:
             + [f"- charmlint crashes on {c['charm']}: {c['message']}" for c in self.crashes]
         )
         if self.feedback:
-            # The publisher adds the report from the final classification.
+            # The publisher links to these detailed answers from its corpus report.
             (self.work / "revision-comment.md").write_text(
                 self.revision_response.strip()
                 + ("\n\nStill open:\n\n" + "\n".join(remaining) if remaining else "")
@@ -722,6 +722,7 @@ class Pipeline:
             self.write_publish_diff()
             self.write_meta(
                 outcome="revision",
+                crashes=bool(self.crashes),
                 unreviewed=self.unreviewed,
                 blocking=blocking,
                 misses=self.misses,
