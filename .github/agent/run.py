@@ -712,12 +712,9 @@ class Pipeline:
             + [f"- charmlint crashes on {c['charm']}: {c['message']}" for c in self.crashes]
         )
         if self.feedback:
-            # The PR body is the maintainer's to edit by now; a revision reports in a comment.
+            # The publisher adds the report from the final classification.
             (self.work / "revision-comment.md").write_text(
-                "Updated for the review.\n\n"
-                + self.revision_response.strip()
-                + "\n\nCorpus results now:\n\n"
-                + counts_md.read_text()
+                self.revision_response.strip()
                 + ("\n\nStill open:\n\n" + "\n".join(remaining) if remaining else "")
                 + "\n"
             )
@@ -1641,6 +1638,10 @@ def snippet(charm_dir: pathlib.Path, path: str | None, line: int | None, context
     )
 
 
+CORPUS_TABLE_HEADER = "| Rule | TP | Expected to suppress | FP | UNK | Total |"
+CORPUS_TABLE_DIVIDER = "|---|---|---|---|---|---|"
+
+
 def count_labels(classified: list[dict]) -> dict:
     out: dict[str, int] = {}
     for c in classified:
@@ -1673,8 +1674,8 @@ def counts_block(summary: dict, classified: list[dict]) -> str:
     lines = [
         head,
         "",
-        "| Rule | TP | Expected to suppress | FP | UNK | Total |",
-        "|---|---|---|---|---|---|",
+        CORPUS_TABLE_HEADER,
+        CORPUS_TABLE_DIVIDER,
     ]
     for rule_id in sorted({c["rule_id"] for c in current}):
         rows = [c for c in current if c["rule_id"] == rule_id]

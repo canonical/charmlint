@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import subprocess
 
@@ -311,7 +312,245 @@ def test_an_outcome_the_mode_cannot_produce_is_refused(
     assert failed == [((1, "`revision`."), {"issue": True})]
 
 
-def test_a_branch_that_moved_during_the_run_is_refused(tmp_path: pathlib.Path) -> None:
+OLD_REPORT = """\
+662 charms scanned (1 `FATAL`, pre-existing), 36 with findings, 36 findings, all warning.
+
+| Rule | TP | Expected to suppress | FP | UNK | Total |
+|---|---|---|---|---|---|
+| FEATURES-009 | 36 | 0 | 0 | 0 | 36 |
+
+**Totals: 36 findings, 0 FP (0%).**"""
+BEFORE_REPORT = "Maintainer edit for @reviewer.\n\n| Key | Value |\n|---|---|\n| a | b |\n\n"
+AFTER_REPORT = (
+    "\n\n<details><summary>Agent run</summary>\n\n| Stage | Model | Cost |\n"
+    "|---|---|---|\n| review | model | $1 |\n\n</details>\n\n"
+    "Fixes #323\n\n[Maintainer link](https://example.com/notes)\n"
+)
+
+
+type Revision = tuple[argparse.Namespace, dict, list[tuple[str, ...]], dict[str, str]]
+
+
+@pytest.fixture
+def revision(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> Revision:
+    (tmp_path / "meta.json").write_text('{"outcome": "revision", "labels": {"TP": 81}}')
+    (tmp_path / "findings.summary.json").write_text('{"charms": 662, "fatal": 1}')
+    rows = [
+        {
+            "rule_id": "FEATURES-009",
+            "label": "TP",
+            "change": "added",
+            "severity": "warning",
+            "charm": f"charm-{i}",
+        }
+        for i in range(81)
+    ]
+    (tmp_path / "classified.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (tmp_path / "publish.diff").write_text("")
+    (tmp_path / "counts.md").write_text(OLD_REPORT)  # The publish job uses classification.
+    (tmp_path / "revision-comment.md").write_text(
+        "**Updated corpus table** (662 charms, 1 FATAL)\n\n"
+        "Rule | TP | FP | UNK | FP rate\n"
+        "--- | --- | --- | --- | ---\n"
+        "FEATURES-009 | 79 | 2 | 0 | 2.5%\n\n"
+        "| Classification | Count |\n|---|---|\n| True positives | 79 |\n\n"
+        "| Check | Passed |\n|---|---|\n| Tests | 17 |\n\n"
+        "Eighty-one findings; two false positives.\n"
+        "FP rate: 2.5%.\n"
+        "I kept the guard for Juju 3.5 and expected 2 tests to fail for @reviewer.\n"
+        "See <notes> at https://evil.example/ and Fixes #99.\n\n"
+        "Still open:\n\n- Possible miss, not flagged: charm/src/a.py:32: guard may miss an alias.\n"
+        "- Not reviewed for correctness: the reviewer produced no readable output.\n"
+    )
+    args = argparse.Namespace(agent=tmp_path, agent_result="success", repo_dir=tmp_path)
+    trig = {"issue": 323, "mode": "revise", "pr": 534}
+    calls = []
+    state = {"body": BEFORE_REPORT + OLD_REPORT + AFTER_REPORT}
+
+    def api(*args: str) -> dict | None:
+        calls.append(args)
+        if args[0] == "-X":
+            assert args[:2] == ("-X", "PATCH")
+            state["body"] = args[-1].removeprefix("body=")
+            return None
+        if args[0].endswith("/pulls/534"):
+            return state.copy()
+        assert args[0].endswith("/issues/534/comments")
+        return None
+
+    def push(*args: object) -> bool:
+        calls.append(("push",))
+        return True
+
+    monkeypatch.setattr(publish, "gh", api)
+    monkeypatch.setattr(publish, "apply", push)
+    return args, trig, calls, state
+
+
+def test_revision_uses_the_same_report_for_the_pr_and_comment(revision: Revision) -> None:
+    args, trig, calls, state = revision
+    publish.publish(args, trig)
+    assert [c[0].rsplit("/", 1)[-1] for c in calls] == ["534", "push", "534", "-X", "comments"]
+    body = state["body"]
+    report = body.removeprefix(BEFORE_REPORT).removesuffix(AFTER_REPORT)
+    assert body == BEFORE_REPORT + report + AFTER_REPORT
+    assert "| FEATURES-009 | 81 | 0 | 0 | 0 | 81 |" in report
+    assert "**Totals: 81 findings, 0 FP (0%).**" in report
+    assert OLD_REPORT not in body
+    reply = calls[-1][-1].removeprefix("body=")
+    assert reply.startswith(trigger.REVISION_MARKER)
+    assert reply.count(report) == 1
+    assert "79 | 2 | 0" not in reply
+    assert "| True positives | 79 |" not in reply
+    assert "| Tests | 17 |" in reply
+    assert "662 charms, 1 FATAL" not in reply
+    assert "two false positives" not in reply
+    assert "2.5%" not in reply
+    assert "Juju 3.5 and expected 2 tests to fail for @\u200breviewer" in reply
+    assert "&lt;notes>" in reply
+    assert "evil.example" not in reply
+    assert "Fixes #99" not in reply
+    assert "Possible miss, not flagged: charm/src/a.py:32" in reply
+    assert "Not reviewed for correctness" in reply
+    assert "<details><summary>Agent run</summary>" in reply
+
+    calls.clear()
+    publish.publish(args, trig)
+    assert state["body"] == body
+    assert not any(c[0] == "-X" for c in calls)
+    assert state["body"].count(publish.CORPUS_TABLE_HEADER) == 1
+
+
+def test_revision_accepts_an_empty_classification(revision: Revision) -> None:
+    args, trig, calls, state = revision
+    (args.agent / "meta.json").write_text('{"outcome": "revision", "labels": {}}')
+    (args.agent / "classified.jsonl").write_text("")
+    publish.publish(args, trig)
+    report = "**Totals: 0 findings, 0 FP (0%).**"
+    assert report in state["body"]
+    assert report in calls[-1][-1]
+    assert "| FEATURES-009 |" not in state["body"]
+
+    calls.clear()
+    publish.publish(args, trig)  # The table with no rule rows is also replaceable.
+    assert not any(c[0] == "-X" for c in calls)
+
+
+def test_revision_includes_body_edits_made_while_pushing(
+    revision: Revision, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args, trig, calls, state = revision
+
+    def edit_during_push(*args: object) -> bool:
+        state["body"] = (state["body"] + "\nA late maintainer edit.\n").replace("\n", "\r\n")
+        return False
+
+    monkeypatch.setattr(publish, "apply", edit_during_push)
+    publish.publish(args, trig)
+    assert state["body"].startswith(BEFORE_REPORT.replace("\n", "\r\n"))
+    assert state["body"].endswith(
+        (AFTER_REPORT + "\nA late maintainer edit.\n").replace("\n", "\r\n")
+    )
+    assert "\r\n| FEATURES-009 | 81 | 0 | 0 | 0 | 81 |\r\n" in state["body"]
+    assert "\n\nNo code changed in this revision." in calls[-1][-1]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        BEFORE_REPORT + AFTER_REPORT,
+        OLD_REPORT.replace("**Totals:", "**Numbers:"),
+        OLD_REPORT + "\n\n" + OLD_REPORT,
+        "~~~markdown\n\n" + OLD_REPORT + "\n~~~",
+        "<!--\n\n" + OLD_REPORT + "\n-->",
+    ],
+)
+def test_revision_refuses_to_replace_an_unrecognized_body(revision: Revision, body: str) -> None:
+    args, trig, calls, state = revision
+    state["body"] = body
+    with pytest.raises(RuntimeError, match="no single recognizable corpus report"):
+        publish.publish(args, trig)
+    assert len(calls) == 1
+    assert state["body"] == body
+
+
+@pytest.mark.parametrize(
+    ("artifact", "replacement"),
+    [
+        ("classified.jsonl", None),
+        ("classified.jsonl", ""),
+        ("classified.jsonl", "invalid json"),
+        ("classified.jsonl", '{"rule_id": "| @mention |"}\n'),
+        ("findings.summary.json", None),
+        ("findings.summary.json", '{"charms": "662", "fatal": 1}'),
+    ],
+)
+def test_revision_refuses_invalid_classification(
+    revision: Revision, artifact: str, replacement: str | None
+) -> None:
+    args, trig, calls, _ = revision
+    path = args.agent / artifact
+    if replacement is None:
+        path.unlink()
+    else:
+        path.write_text(replacement)
+    with pytest.raises(
+        RuntimeError, match=r"revision corpus|classified revision|classified findings"
+    ):
+        publish.publish(args, trig)
+    assert not calls
+
+
+def test_failed_revision_keeps_the_body_even_with_success_metadata(revision: Revision) -> None:
+    args, trig, calls, state = revision
+    args.agent_result = "failure"
+    publish.publish(args, trig)
+    assert len(calls) == 1
+    assert "the agent job didn't finish" in calls[0][-1]
+    assert trigger.REVISION_MARKER not in calls[0][-1]
+    assert state["body"] == BEFORE_REPORT + OLD_REPORT + AFTER_REPORT
+
+
+def test_rejected_patch_leaves_the_pr_body_and_revision_marker_alone(
+    revision: Revision, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args, trig, calls, state = revision
+
+    def reject(*args: object) -> bool:
+        raise RuntimeError("the change failed the publish checks")
+
+    monkeypatch.setattr(publish, "apply", reject)
+    with pytest.raises(RuntimeError, match="failed the publish checks"):
+        publish.publish(args, trig)
+    assert len(calls) == 1
+    assert state["body"] == BEFORE_REPORT + OLD_REPORT + AFTER_REPORT
+
+
+def test_revision_marks_the_review_addressed_if_body_edit_fails_after_push(
+    revision: Revision, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args, trig, calls, state = revision
+    api = publish.gh
+
+    def fail_edit(*args: str) -> dict | None:
+        if args[0] == "-X":
+            raise subprocess.CalledProcessError(1, "gh", stderr="PATCH failed")
+        return api(*args)
+
+    monkeypatch.setattr(publish, "gh", fail_edit)
+    with pytest.raises(subprocess.CalledProcessError):
+        publish.publish(args, trig)
+    assert ("push",) in calls
+    assert state["body"] == BEFORE_REPORT + OLD_REPORT + AFTER_REPORT
+    reply = calls[-1][-1].removeprefix("body=")
+    assert reply.startswith(trigger.REVISION_MARKER)
+    assert "The PR body could not be updated." in reply
+    assert "**Totals: 81 findings, 0 FP (0%).**" in reply
+
+
+@pytest.mark.parametrize("patch", ["", "not applied\n"])
+def test_a_branch_that_moved_during_the_run_is_refused(tmp_path: pathlib.Path, patch: str) -> None:
     origin, repo = tmp_path / "origin.git", tmp_path / "repo"
     git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
     git(tmp_path, "clone", "-q", str(origin), str(repo))
@@ -327,7 +566,7 @@ def test_a_branch_that_moved_during_the_run_is_refused(tmp_path: pathlib.Path) -
     git(repo, "push", "-q", "origin", "agent/issue-1")
     agent = tmp_path / "agent"
     agent.mkdir()
-    (agent / "publish.diff").write_text("not applied\n")
+    (agent / "publish.diff").write_text(patch)
     trig = {"start_sha": start, "branch": "agent/issue-1", "mode": "revise"}
     with pytest.raises(RuntimeError, match="the branch moved"):
         publish.apply(repo, agent, trig, "msg")
