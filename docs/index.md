@@ -44,7 +44,14 @@ uvx charmlint /path/to/charm
 ```
 ````
 
+## How this documentation is organized
+
 This documentation uses the [Diátaxis documentation structure](https://diataxis.fr/).
+
+- {doc}`Tutorial <tutorial/index>`
+- {doc}`How-to guides <how-to/index>`
+- {doc}`Reference <reference/index>`
+- {doc}`Explanation <explanation/index>`
 
 ## Releases
 
