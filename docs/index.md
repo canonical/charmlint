@@ -28,7 +28,7 @@ uvx charmlint /path/to/charm
 
 ## In this documentation
 
-````{domain}
+````{domain} charmlint
 ```{slice} CLI
 {doc}`Command reference <reference/cli>`
 {doc}`Configuration <reference/configuration>`
