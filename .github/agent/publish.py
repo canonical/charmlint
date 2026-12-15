@@ -33,15 +33,7 @@ import urllib.parse
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from run import (  # ruff: ignore[E402]
-    CORPUS_TABLE_DIVIDER,
-    CORPUS_TABLE_HEADER,
-    LABELS,
-    check_tree,
-    count_labels,
-    counts_block,
-    read_jsonl,
-)
+from run import LABELS, check_tree, count_labels, counts_block, read_jsonl  # ruff: ignore[E402]
 from trigger import (  # ruff: ignore[E402]
     BUILT_MARKER,
     FAILED,
@@ -100,25 +92,18 @@ MAX_BODY = 60_000
 # Short enough that a plan comment fits in MAX_BODY with its markers intact.
 MAX_PLAN = 50_000
 
-# The full generated block, including the lead-in and totals, identifies a
-# legacy corpus report without mistaking the footer or a maintainer's table for it.
 RULE_ID = re.compile(r"[A-Z][A-Z0-9]*-[0-9]{3}")
-CORPUS_BLOCK = re.compile(
-    r"(?m)(?:\A|(?<=\n\n)|(?<=\r\n\r\n))"
-    r"[0-9]+ charms scanned \([0-9]+ \x60FATAL\x60, pre-existing\), [0-9]+ with findings, "
-    r"[0-9]+ findings(?:, all (?:error|warning|info))?(?:, [0-9]+ of them new)?\."
-    r"(?: [0-9]+ findings no longer reported(?:, [0-9]+ of them real problems)?\.)?\r?\n\r?\n"
-    rf"{re.escape(CORPUS_TABLE_HEADER)}\r?\n{re.escape(CORPUS_TABLE_DIVIDER)}\r?\n"
-    rf"(?:\| {RULE_ID.pattern}(?: \| [0-9]+){{5}} \|\r?\n)*\r?\n"
-    r"\*\*Totals: [0-9]+ findings, [0-9]+ FP \([0-9]+%\)\.\*\*(?=\r?$)"
+CORPUS_START = "<!-- charmlint-agent:corpus-start -->"
+CORPUS_END = "<!-- charmlint-agent:corpus-end -->"
+CORPUS_MARKERS = re.compile(rf"(?m)^(?:{CORPUS_START}|{CORPUS_END})(?=\r?$)")
+BODY_UNMARKED = "\n\nThe PR body was not updated because it has no corpus report markers."
+BODY_INVALID_MARKERS = "\n\nThe PR body was not updated because its corpus report markers are incomplete or ambiguous."
+BODY_OVERSIZE = (
+    "\n\nThe PR body was not updated because the updated body exceeds the publication size limit."
 )
-LITERAL_BLOCK = re.compile(
-    r"<!--[\s\S]*?(?:-->|\Z)|<!\[CDATA\[[\s\S]*?(?:\]\]>|\Z)"
-    r"|<\?[\s\S]*?(?:\?>|\Z)|<!(?=[A-Z])[\s\S]*?(?:>|\Z)"
-    r"|<(?P<tag>pre|script|style|textarea)(?=[\s/>])[\s\S]*?(?:</(?P=tag)>|\Z)"
-    r"|(?m:^ {0,3}(?P<fence>(?P<marker>[\x60~])(?P=marker){2,})[^\n]*\n"
-    r"[\s\S]*?(?:^ {0,3}(?P=fence)(?P=marker)*[ \t]*\r?$|\Z))",
-    re.I,
+BODY_UPDATE_FAILED = "\n\nThe PR body could not be updated. See the run log for details."
+BODY_NOTICE_SPACE = max(
+    map(len, (BODY_UNMARKED, BODY_INVALID_MARKERS, BODY_OVERSIZE, BODY_UPDATE_FAILED))
 )
 
 
@@ -136,7 +121,14 @@ def git(repo: pathlib.Path, *args: str) -> str:
 
 
 def comment(number: int, body: str) -> None:
-    gh(f"repos/{REPO}/issues/{number}/comments", "-f", f"body={body[:MAX_BODY]}")
+    gh(
+        f"repos/{REPO}/issues/{number}/comments",
+        "-X",
+        "POST",
+        "--input",
+        "-",
+        stdin=json.dumps({"body": body[:MAX_BODY]}),
+    )
 
 
 def set_labels(number: int, *, add: tuple[str, ...] = (), remove: tuple[str, ...] = ()) -> None:
@@ -273,6 +265,7 @@ def apply(repo: pathlib.Path, agent: pathlib.Path, trigger: dict, message: str) 
         git(repo, "checkout", "--quiet", "-B", branch, "FETCH_HEAD")
         if git(repo, "rev-parse", "HEAD").strip() != start:
             raise RuntimeError("the branch moved while the agent was working on it")
+        # A reply without a patch still reports results for the checked-out head.
         if not diff.strip():
             return False
     patch = repo.parent / "publish.diff"
@@ -346,20 +339,29 @@ def pr_body(agent: pathlib.Path, meta: dict, issue: int) -> str:
         if meta.get("unreviewed")
         else ""
     )
-    return body[: MAX_BODY - 2000] + unreviewed + footer(meta) + f"\nFixes #{issue}\n"
+    report = corpus_report(agent, meta)
+    end = (
+        f"\n\n{CORPUS_START}\n{report}\n{CORPUS_END}"
+        + unreviewed
+        + footer(meta)
+        + f"\nFixes #{issue}\n"
+    )
+    if len(end) > MAX_BODY:
+        raise RuntimeError("the PR corpus report exceeds the publication size limit")
+    return body[: MAX_BODY - len(end)].rstrip() + end
 
 
-def revision_corpus(agent: pathlib.Path, meta: dict) -> str:
+def corpus_report(agent: pathlib.Path, meta: dict) -> str:
     """Render the final corpus data after checking all the fields used by the renderer."""
     try:
         summary = json.loads((agent / "findings.summary.json").read_text())
         classified = read_jsonl(agent / "classified.jsonl")
     except (OSError, ValueError) as e:
-        raise RuntimeError("the revision corpus artifacts are missing or unreadable") from e
+        raise RuntimeError("the corpus artifacts are missing or unreadable") from e
     if not isinstance(summary, dict) or any(
         type(summary.get(key)) is not int or summary[key] < 0 for key in ("charms", "fatal")
     ):
-        raise RuntimeError("the revision corpus summary is invalid")
+        raise RuntimeError("the corpus summary is invalid")
     for row in classified:
         if (
             not isinstance(row, dict)
@@ -372,36 +374,35 @@ def revision_corpus(agent: pathlib.Path, meta: dict) -> str:
             or not isinstance(row.get("label"), str)
             or row["label"] not in LABELS
         ):
-            raise RuntimeError("a classified revision finding is invalid")
+            raise RuntimeError("a classified corpus finding is invalid")
     if count_labels(classified) != meta.get("labels"):
-        raise RuntimeError("the revision's classified findings do not match its metadata")
+        raise RuntimeError("the classified findings do not match the run metadata")
     return counts_block(summary, classified).rstrip("\n")
 
 
-def replace_corpus(body: str, report: str) -> str:
-    """Replace the generated block only, with the PR's original line endings."""
-    blocks = list(CORPUS_BLOCK.finditer(body))
-    if (
-        len(blocks) != 1
-        or len(re.findall(rf"(?m)^{re.escape(CORPUS_TABLE_HEADER)}\r?$", body)) != 1
-        or any(m.start() <= blocks[0].start() < m.end() for m in LITERAL_BLOCK.finditer(body))
-    ):
-        raise RuntimeError("the PR body has no single recognizable corpus report")
-    block = blocks[0]
-    if "\r\n" in block[0]:
-        report = report.replace("\n", "\r\n")
-    updated = body[: block.start()] + report + body[block.end() :]
-    if len(updated) > MAX_BODY:
-        raise RuntimeError("the updated PR body exceeds the publication size limit")
-    return updated
+def replace_corpus(body: str, report: str) -> tuple[str, str]:
+    """Return the updated body, or the original body and a publication notice."""
+    markers = list(CORPUS_MARKERS.finditer(body))
+    if not markers:
+        return body, BODY_UNMARKED
+    if [marker[0] for marker in markers] != [CORPUS_START, CORPUS_END]:
+        return body, BODY_INVALID_MARKERS
+    start, end = markers
+    newline = "\r\n" if body.startswith("\r\n", start.end()) else "\n"
+    block = newline + report.replace("\n", newline) + newline
+    updated = body[: start.end()] + block + body[end.start() :]
+    return (body, BODY_OVERSIZE) if len(updated) > MAX_BODY else (updated, "")
 
 
 def pull_body(endpoint: str) -> str:
     pr = gh(endpoint)
-    body = pr.get("body") if isinstance(pr, dict) else None
-    if not isinstance(body, str):
-        raise RuntimeError("the PR has no body to update")
-    return body
+    if isinstance(pr, dict) and "body" in pr:
+        body = pr["body"]
+        if body is None:
+            return ""
+        if isinstance(body, str):
+            return body
+    raise RuntimeError("GitHub did not return the PR body")
 
 
 def publish(args: argparse.Namespace, trigger: dict) -> int:
@@ -462,44 +463,34 @@ def publish(args: argparse.Namespace, trigger: dict) -> int:
         comment(issue, plan)
         gh(
             f"repos/{REPO}/pulls",
-            "-f",
-            f"title={title}",
-            "-f",
-            f"head={trigger['branch']}",
-            "-f",
-            f"base={DEFAULT_BRANCH}",
-            "-f",
-            f"body={body}",
-            "-F",
-            # Always a draft: CONTRIBUTING.md asks for a person to review a
-            # tool-written PR before it leaves draft.
-            "draft=true",
+            "-X",
+            "POST",
+            "--input",
+            "-",
+            stdin=json.dumps({
+                "title": title,
+                "head": trigger["branch"],
+                "base": DEFAULT_BRANCH,
+                "body": body,
+                # CONTRIBUTING.md asks for a person to review it before it leaves draft.
+                "draft": True,
+            }),
         )
         set_labels(issue, remove=(LABEL,))
     else:  # revision
         endpoint = f"repos/{REPO}/pulls/{target}"
-        report = revision_corpus(args.agent, meta)
-        # The artifact keeps the detailed answers. The comment has no model
-        # prose that could give a second account of the corpus results.
-        reply = (
-            f"{REVISION_MARKER}\nUpdated for the review.\n\nCorpus results now:\n\n{report}\n\n"
-            "See `revision-comment.md` in the run's `agent-out` artifact below for the "
-            "review responses and open points."
-        )
-        if any(
-            meta.get(key)
-            for key in ("stopped", "unreviewed", "blocking", "misses", "deferred", "crashes")
-        ):
-            reply += "\n\nThere are open review or evaluation points in the artifact."
+        report = corpus_report(args.agent, meta)
+        intro = f"{REVISION_MARKER}\nUpdated for the review.\n\n"
+        results = f"\n\nCorpus results now:\n\n{report}"
         end = footer(meta)
         unchanged = "\n\nNo code changed in this revision."
-        update_failed = "\n\nThe PR body could not be updated. See the run log for details."
-        if len(reply + end + unchanged + update_failed) > MAX_BODY:
+        space = MAX_BODY - len(intro + results + end + unchanged) - BODY_NOTICE_SPACE
+        if space < 0:
             raise RuntimeError("the revision report exceeds the publication size limit")
+        revision_md = args.agent / "revision-comment.md"
+        prose = clean_text(revision_md.read_text().strip()) if revision_md.exists() else ""
+        reply = intro + prose[:space].rstrip() + results
 
-        # Check that the report is replaceable before pushing, then read the
-        # body again to pick up maintainer edits made during the push.
-        replace_corpus(pull_body(endpoint), report)
         if not apply(
             args.repo_dir, args.agent, trigger, commit_message("chore: address review", meta, None)
         ):
@@ -507,7 +498,7 @@ def publish(args: argparse.Namespace, trigger: dict) -> int:
         status = 0
         try:
             body = pull_body(endpoint)
-            updated = replace_corpus(body, report)
+            updated, notice = replace_corpus(body, report)
             if updated != body:
                 gh("-X", "PATCH", endpoint, "--input", "-", stdin=json.dumps({"body": updated}))
         except (OSError, subprocess.CalledProcessError, RuntimeError, ValueError) as e:
@@ -517,9 +508,9 @@ def publish(args: argparse.Namespace, trigger: dict) -> int:
             print(
                 f"PR body update failed: {SECRET.sub('(removed)', str(detail))}", file=sys.stderr
             )
-            reply += update_failed
+            notice = BODY_UPDATE_FAILED
             status = 1
-        comment(target, reply + end)
+        comment(target, reply + notice + end)
         return status
     return 0
 

@@ -712,7 +712,6 @@ class Pipeline:
             + [f"- charmlint crashes on {c['charm']}: {c['message']}" for c in self.crashes]
         )
         if self.feedback:
-            # The publisher links to these detailed answers from its corpus report.
             (self.work / "revision-comment.md").write_text(
                 self.revision_response.strip()
                 + ("\n\nStill open:\n\n" + "\n".join(remaining) if remaining else "")
@@ -722,7 +721,6 @@ class Pipeline:
             self.write_publish_diff()
             self.write_meta(
                 outcome="revision",
-                crashes=bool(self.crashes),
                 unreviewed=self.unreviewed,
                 blocking=blocking,
                 misses=self.misses,
@@ -771,9 +769,9 @@ class Pipeline:
         except BudgetExceeded as e:
             log(f"no PR stage: {e}")
         if not pr_md.exists():
-            log("PR stage wrote no pr.md; using the counts alone")
+            log("PR stage wrote no pr.md; using the fallback description")
             pr_md.write_text(
-                f"Adds the rule planned in #{self.task['issue']}.\n\n{counts_md.read_text()}\n"
+                f"Adds the rule planned in #{self.task['issue']}.\n"
                 + ("\nStill open:\n\n" + "\n".join(remaining) + "\n" if remaining else "")
             )
         self.restore(before, "the PR stage")
@@ -1639,10 +1637,6 @@ def snippet(charm_dir: pathlib.Path, path: str | None, line: int | None, context
     )
 
 
-CORPUS_TABLE_HEADER = "| Rule | TP | Expected to suppress | FP | UNK | Total |"
-CORPUS_TABLE_DIVIDER = "|---|---|---|---|---|---|"
-
-
 def count_labels(classified: list[dict]) -> dict:
     out: dict[str, int] = {}
     for c in classified:
@@ -1675,8 +1669,8 @@ def counts_block(summary: dict, classified: list[dict]) -> str:
     lines = [
         head,
         "",
-        CORPUS_TABLE_HEADER,
-        CORPUS_TABLE_DIVIDER,
+        "| Rule | TP | Expected to suppress | FP | UNK | Total |",
+        "|---|---|---|---|---|---|",
     ]
     for rule_id in sorted({c["rule_id"] for c in current}):
         rows = [c for c in current if c["rule_id"] == rule_id]

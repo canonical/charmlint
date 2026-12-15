@@ -10,6 +10,7 @@ import re
 import subprocess
 import time
 
+import publish
 import pytest
 import run
 from run import (
@@ -259,7 +260,6 @@ def test_counts_cover_multiple_rules_and_all_current_labels() -> None:
     assert "| R-001 | 1 | 1 | 0 | 0 | 2 |" in report
     assert "| R-002 | 0 | 0 | 1 | 1 | 2 |" in report
     assert "**Totals: 4 findings, 1 FP (25%).**" in report
-    assert "**Totals: 0 findings, 0 FP (0%).**" in counts_block({"charms": 10, "fatal": 0}, [])
 
 
 @pytest.mark.parametrize(
@@ -502,6 +502,10 @@ def test_a_run_that_stops_before_the_rereview_publishes_the_fix_unchecked(
     meta = (pipeline.work / "meta.json").read_text()
     assert '"outcome": "pr"' in meta
     assert "re-reviewed" in meta
+    assert "Totals:" not in body
+    published = publish.pr_body(pipeline.work, json.loads(meta), 7)
+    assert published.count(publish.CORPUS_START) == published.count(publish.CORPUS_END) == 1
+    assert published.count("**Totals: 2 findings, 0 FP (0%).**") == 1
 
 
 def test_a_run_that_stops_before_a_fix_is_classified_leaves_the_fix_out(
