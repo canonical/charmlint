@@ -22,7 +22,7 @@ uv add --dev charmlint
 uv run charmlint
 ```
 
-charmlint doesn't follow SemVer: a minor release can add or tighten rules, so an upgrade may turn a clean run into a failing one. If you set version bounds, see [Versioning](docs/explanation/versioning.md#pinning-charmlint) for how to pin.
+charmlint doesn't follow SemVer: a minor release can add or tighten rules, so an upgrade may turn a clean run into a failing one. If you set version bounds, see [Versioning](https://canonical.com/juju/docs/charmlint/explanation/versioning/#pinning-charmlint) for how to pin.
 
 Common options:
 
@@ -74,18 +74,11 @@ ignore = ["METADATA-002"]
 
 You can also use a standalone `charmlint.toml` or `.charmlint.toml` file, with the same keys at the top level (no `[tool.charmlint]` header).
 
-Individual findings can be suppressed inline with `# charmlint: ignore[SECURITY-001]`. See [Configuration](docs/reference/configuration.md) for all settings and suppression directives.
+Individual findings can be suppressed inline with `# charmlint: ignore[SECURITY-001]`. See [Configuration](https://canonical.com/juju/docs/charmlint/reference/configuration/) for all settings and suppression directives.
 
 ## Documentation
 
-<!-- Link to the published documentation here once its Read the Docs project exists. -->
-
-- [Rules](docs/reference/rules.md) — every rule and what it checks for
-- [Rule ID scheme](docs/reference/id-scheme.md) — rule IDs and the category catalogue
-- [Configuration](docs/reference/configuration.md) — configuration and inline suppression
-- [Command-line interface](docs/reference/cli.md) — options and exit codes
-- [Versioning](docs/explanation/versioning.md) — versioning and compatibility policy
-- [SECURITY.md](SECURITY.md) — reporting vulnerabilities
+The documentation is published at [canonical.com/juju/docs/charmlint](https://canonical.com/juju/docs/charmlint/). For guidance about reporting vulnerabilities, see [SECURITY.md](SECURITY.md).
 
 ## Community and support
 

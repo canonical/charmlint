@@ -47,6 +47,7 @@ charmlint = "charmlint._cli:cli_entry"
 Homepage = "https://github.com/canonical/charmlint"
 Repository = "https://github.com/canonical/charmlint"
 Issues = "https://github.com/canonical/charmlint/issues"
+Documentation = "https://canonical.com/juju/docs/charmlint/"
 
 [tool.uv]
 # Don't resolve a release until it is a week old. This covers every uv
