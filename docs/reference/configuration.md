@@ -1,3 +1,9 @@
+---
+myst:
+  html_meta:
+    description: Reference for charmlint's configuration, including how to select and ignore rules and how to suppress individual findings.
+---
+
 # Configuration
 
 Configure under `[tool.charmlint]` in `pyproject.toml`, or in a standalone `charmlint.toml` / `.charmlint.toml`. Discovery walks up from the charm directory.
@@ -24,17 +30,19 @@ In a standalone file, drop the `tool.charmlint` prefix: the keys sit at the top 
 
 A config can mix rule IDs and rule names.
 
-Case is significant. Rule IDs and categories are upper-case, rule names lower-case; `security-001` names nothing.
+Case is significant. Rule IDs and categories are upper-case, and rule names are lower-case, so `security-001` isn't valid.
 
-When `select` and `ignore` in the config disagree, the more specific spelling wins, whichever list it is in: `select = ["secret-in-plain-config"]` with `ignore = ["SECURITY"]` runs that one rule and no other security rule, and `select = ["SECURITY"]` with `ignore = ["SECURITY-001"]` runs every security rule except SECURITY-001.
+When `select` and `ignore` in the config disagree, the more specific spelling wins, whichever list it's in. For example, `select = ["secret-in-plain-config"]` with `ignore = ["SECURITY"]` runs that one rule and no other security rule, and `select = ["SECURITY"]` with `ignore = ["SECURITY-001"]` runs every security rule except SECURITY-001.
 
-On the command line, `--select` sets the rules to run, and the configuration's `select` and `ignore` no longer apply: with `ignore = ["SECURITY-001"]` in the config, `charmlint --select SECURITY-001 .` runs SECURITY-001. `--ignore` adds to `ignore`, and `--select` and `--ignore` together follow the configuration's rule that the more specific spelling wins: `--select SECURITY --ignore SECURITY-001` runs every security rule except SECURITY-001. A command line that selects and ignores the same rule (`--select X --ignore X`) is an error, as it is in the config file. This is how ruff behaves.
+On the command line, `--select` sets the rules to run, and the configuration's `select` and `ignore` no longer apply. For example, with `ignore = ["SECURITY-001"]` in the config, `charmlint --select SECURITY-001 .` runs SECURITY-001.
+
+`--ignore` adds to `ignore`. `--select` and `--ignore` together follow the configuration's rule that the more specific spelling wins. For example, `--select SECURITY --ignore SECURITY-001` runs every security rule except SECURITY-001. A command line that selects and ignores the same rule, such as `--select SECURITY-001 --ignore SECURITY-001`, is an error, as it is in the config file. This is how ruff behaves.
 
 ## Suppressing findings inline
 
-Individual findings can be silenced from within a charm's YAML and Python files, with ruff-style suppression comments. Codes inside a directive are the same three spellings as `select` and `ignore` accept — rule ID, rule name, or category.
+Individual findings can be silenced from within a charm's YAML and Python files, with ruff-style suppression comments. Codes inside a directive are the same three spellings as `select` and `ignore` accept: rule ID, rule name, or category.
 
-`# charmlint: ignore[...]` suppresses the listed rules on one line. At the end of a line it covers that line; on a line of its own it covers the next line that is not blank or a comment:
+`# charmlint: ignore[...]` suppresses the listed rules on one line. At the end of a line, it covers that line. On a line of its own, it covers the next line that isn't blank or a comment:
 
 ```yaml
 config:
@@ -46,7 +54,7 @@ config:
       type: string
 ```
 
-On a line of its own, the directive must come first; put any explanation after it.
+On a line of its own, the directive must come first. Put any explanation after it.
 
 `# charmlint: file-ignore[...]`, wherever it appears, suppresses the listed rules across the whole file:
 
@@ -54,7 +62,7 @@ On a line of its own, the directive must come first; put any explanation after i
 # charmlint: file-ignore[CORRECTNESS-001]
 ```
 
-Findings that anchor to a whole file rather than a line — a missing metadata field, say — can only be silenced by a file-level directive.
+Findings that anchor to a whole file rather than a line, such as a missing metadata field, can only be silenced by a file-level directive.
 
 ### Suppressing everything
 
@@ -81,4 +89,4 @@ config:
       type: string
 ```
 
-In Python files, charmlint only considers `# charmlint:` directives; `# noqa` is for ruff.
+In Python files, charmlint only considers `# charmlint:` directives. `# noqa` is for ruff.

@@ -540,6 +540,52 @@ class CharmObservesNoEvents(Rule):
         ]
 
 
+class NoAssumesK8sApi(Rule):
+    """Flag a Kubernetes charm that does not declare ``assumes: k8s-api``.
+
+    ``containers:`` declares a Pebble workload, which only runs on a
+    Kubernetes model. ``assumes: [k8s-api]`` is how the charm tells
+    Juju to refuse a deploy onto a machine model; without it, the charm
+    deploys and fails at hook time.
+
+    The feature counts wherever it appears, including nested inside
+    ``any-of`` / ``all-of`` groups, and is matched as a plain string
+    ignoring case and surrounding whitespace. An empty
+    ``containers: {}`` counts as a declaration too.
+
+    Bundles are skipped, and so is a ``containers:`` value that is not
+    a mapping.
+    """
+
+    category = "FEATURES"
+    number = 9
+    name = "no-assumes-k8s-api"
+    description = "Charm declares `containers:` but no `assumes: k8s-api` entry"
+    default_severity = models.Severity.WARNING
+    reference_url = "https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-assumes"
+
+    def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        if context.metadata.get("type").value == "bundle":
+            return []
+        containers = context.metadata.get("containers")
+        if not isinstance(containers.value, dict):
+            return []
+        assumes = context.metadata.get("assumes")
+        if _has_k8s_api(assumes):
+            return []
+        anchor = assumes if assumes.present else containers
+        return [
+            self.diagnostic(
+                "`containers:` needs a Kubernetes model, but no `assumes:` entry "
+                "declares `k8s-api`. The charm deploys onto a machine model "
+                "and fails at hook time",
+                path=anchor.source,
+                line=anchor.line,
+                fix_hint="Add `k8s-api` to `assumes:`",
+            )
+        ]
+
+
 def _passes_self(node: ast.ClassDef) -> bool:
     """Whether *node*'s ``__init__`` passes ``self`` to anything but ``super()``.
 
@@ -730,3 +776,14 @@ def _reads_config(module: models.Module) -> bool:
     observers are not visible here.
     """
     return any(node.attr == "config" for node in module.walk(ast.Attribute))
+
+
+def _has_k8s_api(assumes: models.Yaml) -> bool:
+    """Report whether *assumes* declares ``k8s-api`` anywhere inside it."""
+    for entry in assumes.elements or ():
+        if isinstance(entry.value, str) and entry.value.strip().lower() == "k8s-api":
+            return True
+        for key in _GROUP_KEYS:
+            if key in entry and _has_k8s_api(entry.get(key)):
+                return True
+    return False

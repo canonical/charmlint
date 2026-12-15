@@ -32,7 +32,7 @@ The documentation site is built with [Sphinx Stack](https://github.com/canonical
 
 # Develop in a workshop
 
-[Workshop](https://ubuntu.com/workshop) definitions live in `.workshop/`. The `dev` workshop is a container with `uv`, `make`, and charmlint's development dependencies, so you don't need to install any of them on the host:
+[Workshop](https://ubuntu.com/workshop) definitions live in `.workshop/`. The `dev` workshop is a container with `uv`, `make`, charmlint's development dependencies, and the [Pi](https://pi.dev) coding agent, so you don't need to install any of them on the host:
 
 ```bash
 sudo snap install workshop --classic  # If you don't have it already.
@@ -40,7 +40,9 @@ workshop launch dev
 workshop run dev lint
 ```
 
-The `format`, `lint`, `test`, `rules-doc`, `rules-doc-check`, and `docs` actions run the `make` targets with the same names. The workshop keeps its virtual environments outside the project directory, so it doesn't share or overwrite the `.venv` or `docs/.venv` on your host. The `docs` action writes the built site to `docs/_build` in the project, so you can open it on your host.
+The `format`, `lint`, `test`, `rules-doc`, `rules-doc-check`, and `docs` actions run the `make` targets with the same names. `test` passes any extra arguments to `pytest` through the Makefile's `PYTEST_ARGS`, so `workshop run dev test -k test_cli` runs only the tests that match. A workshop run with extra arguments doesn't enforce the coverage floor, because a filtered run can't reach it. An argument that contains whitespace won't survive, because the `make` recipe expands `PYTEST_ARGS` unquoted. The workshop keeps its virtual environments outside the project directory, so it doesn't share or overwrite the `.venv` or `docs/.venv` on your host. The `docs` action writes the built site to `docs/_build` in the project, so you can open it on your host.
+
+The `pi` action runs Pi in the workshop. Pi's settings and credentials are kept in a mount at `/home/workshop/.pi`, so they survive `workshop refresh`.
 
 The `charmlint` action runs charmlint from your checkout against the charms in `~/charms` in the workshop. That directory is a read-only mount, and it starts out empty. To lint a charm on your host, stop the workshop and point the mount at the charm:
 
