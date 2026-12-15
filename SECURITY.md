@@ -31,4 +31,4 @@ Known vulnerabilities are published as [GitHub Security Advisories for `canonica
 
 ## Security model
 
-See [Security](docs/explanation/security.md) for information about charmlint's architecture, the risks of relying on it, and how to operate charmlint with security in mind.
+See [Security](https://canonical.com/juju/docs/charmlint/explanation/security/) for information about charmlint's architecture, the risks of relying on it, and how to operate charmlint with security in mind.
