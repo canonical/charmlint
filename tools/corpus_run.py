@@ -1,8 +1,9 @@
 """Run one charmlint checkout over the hyrum corpus and write every finding.
 
-Charms are enumerated exactly as charmlint's ``docs/corpus.md`` describes:
-the outermost directory holding a ``charmcraft.yaml``, noise paths skipped,
-deduplicated by declared name.
+Charms are enumerated as the "Measure a rule over the corpus" section of
+CONTRIBUTING.md describes: the outermost directory holding a
+``charmcraft.yaml``, noise paths skipped, deduplicated by declared name.
+``make corpus`` runs it over the working tree; the agent pipeline runs it too.
 
 All rules run, not only the changed ones, so the scorer can see both the
 rule under test and any accidental change to another rule.
@@ -11,7 +12,7 @@ Run it with the checkout's own code and PyYAML, isolated from this
 directory::
 
     uv run --no-project --python 3.14 --with pyyaml \\
-        python -I corpus_run.py --checkout REPO --out findings.jsonl
+        python -I tools/corpus_run.py --checkout REPO --out findings.jsonl
 
 Output: one JSON object per line - ``charm``, ``name``, ``rule_id``,
 ``severity``, ``path``, ``line``, ``message``. A summary line goes to stderr.
@@ -30,7 +31,7 @@ from collections.abc import Iterator
 
 import yaml
 
-# Exactly as docs/corpus.md, so the denominator matches the PR tables.
+# The paths CONTRIBUTING.md lists, so the denominator matches the PR tables.
 NOISE = (".tox", "/tests/", "/.template/", "cookiecutter", "/node_modules/", "/.venv/", "/build/")
 DEFAULT_CORPUS = pathlib.Path.home() / ".cache/hyrum/charms"
 
