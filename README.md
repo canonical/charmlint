@@ -50,14 +50,7 @@ Individual findings can be suppressed inline with `# charmlint: ignore[SECURITY-
 
 ## Documentation
 
-The documentation is published at [canonical.com/juju/docs/charmlint](https://canonical.com/juju/docs/charmlint/):
-
-- [Rules](https://canonical.com/juju/docs/charmlint/reference/rules/) — every rule and what it checks for
-- [Rule ID scheme](https://canonical.com/juju/docs/charmlint/reference/id-scheme/) — rule IDs and the category catalogue
-- [Configuration](https://canonical.com/juju/docs/charmlint/reference/configuration/) — configuration and inline suppression
-- [Command-line interface](https://canonical.com/juju/docs/charmlint/reference/cli/) — options and exit codes
-- [Versioning](https://canonical.com/juju/docs/charmlint/explanation/versioning/) — versioning and compatibility policy
-- [SECURITY.md](SECURITY.md) — reporting vulnerabilities
+The documentation is published at [canonical.com/juju/docs/charmlint](https://canonical.com/juju/docs/charmlint/). For guidance about reporting vulnerabilities, see [SECURITY.md](SECURITY.md).
 
 ## Community and support
 
