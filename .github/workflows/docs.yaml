@@ -38,8 +38,9 @@ jobs:
         check:
           - name: Spelling check
             target: spelling
-          - name: Link check
-            target: linkcheck
+          # This check is experimental. It's an immediate no-op when run on main.
+          - name: Per-branch link check
+            target: linkcheck-diff
           - name: Inclusive language check
             target: woke
     defaults:
