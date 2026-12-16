@@ -12,8 +12,9 @@ Correctness and edge cases:
 - Fail loudly: every `except ...: pass`, `contextlib.suppress`, `or {}`
   fallback or silent skip needs a reason; a file that is present but broken
   is never reported as missing.
-- Rule code only parses: no `eval`, `exec`, `subprocess`, `importlib`, or
-  network access, and nothing from the charm is executed.
+- Rule code only parses: no `eval`, `exec`, `subprocess` or `importlib`, and
+  nothing from the charm is executed. The only network access is through
+  `context.links`, in a rule with `needs_network = True`.
 - Do the corpus FPs (if any) point at a pattern the rule should exclude?
 - Recall: read the "Not flagged" list in the corpus results. A real
   instance of the problem labelled `DEFERRED` (or wrongly `OK`) that this
