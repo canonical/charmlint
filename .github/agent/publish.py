@@ -235,8 +235,11 @@ def fenced(text: str, info: str = "") -> str:
     return f"{fence}{info}\n{text}\n{fence}"
 
 
-def apply(repo: pathlib.Path, agent: pathlib.Path, trigger: dict, message: str) -> bool:
-    """Commit the agent's change and push it. False if it's empty.
+def apply(repo: pathlib.Path, agent: pathlib.Path, trigger: dict, message: str) -> bool | None:
+    """Commit the agent's change and push it.
+
+    Return True if pushed, False for an empty diff, or None for an empty diff on
+    a branch that has moved since the agent evaluated it.
 
     The change is applied and checked on the trigger's start commit, which is what
     the agent worked from. A new branch is then rebased onto the default branch as
@@ -247,7 +250,8 @@ def apply(repo: pathlib.Path, agent: pathlib.Path, trigger: dict, message: str) 
         raise RuntimeError(f"unexpected start commit {start!r}")
     diff_path = agent / "publish.diff"
     diff = diff_path.read_text() if not new or diff_path.exists() else ""
-    if new and not diff.strip():
+    has_patch = bool(diff.strip())
+    if new and not has_patch:
         raise RuntimeError("the change is empty")
     git(repo, "fetch", "--quiet", "origin", DEFAULT_BRANCH)
     if new:
@@ -264,9 +268,10 @@ def apply(repo: pathlib.Path, agent: pathlib.Path, trigger: dict, message: str) 
         git(repo, "fetch", "--quiet", "origin", f"refs/heads/{branch}")
         git(repo, "checkout", "--quiet", "-B", branch, "FETCH_HEAD")
         if git(repo, "rev-parse", "HEAD").strip() != start:
+            if not has_patch:
+                return None
             raise RuntimeError("the branch moved while the agent was working on it")
-        # A reply without a patch still reports results for the checked-out head.
-        if not diff.strip():
+        if not has_patch:
             return False
     patch = repo.parent / "publish.diff"
     patch.write_text(diff)
@@ -489,11 +494,22 @@ def publish(args: argparse.Namespace, trigger: dict) -> int:
             raise RuntimeError("the revision report exceeds the publication size limit")
         revision_md = args.agent / "revision-comment.md"
         prose = clean_text(revision_md.read_text().strip()) if revision_md.exists() else ""
-        reply = intro + prose[:space].rstrip() + results
 
-        if not apply(
+        changed = apply(
             args.repo_dir, args.agent, trigger, commit_message("chore: address review", meta, None)
-        ):
+        )
+        if changed is None:
+            notice = (
+                "\n\nCorpus results and the PR description were not updated because the "
+                "branch moved while the agent was working on the revision."
+            )
+            tail = unchanged + notice + end
+            space = MAX_BODY - len(intro + tail)
+            comment(target, intro + prose[:space].rstrip() + tail)
+            return 0
+
+        reply = intro + prose[:space].rstrip() + results
+        if not changed:
             reply += unchanged
         status = 0
         try:

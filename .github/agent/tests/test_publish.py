@@ -613,7 +613,12 @@ def test_revision_marks_the_review_addressed_if_body_update_fails_after_push(
     assert TOTALS in reply
 
 
-@pytest.mark.parametrize(("moved", "patch"), [(False, ""), (True, ""), (True, "not applied\n")])
+REVISION_PATCH = "--- a/tests/test_b.py\n+++ b/tests/test_b.py\n@@ -1 +1 @@\n-B = 1\n+B = 2\n"
+
+
+@pytest.mark.parametrize(
+    ("moved", "patch"), [(False, ""), (True, ""), (False, REVISION_PATCH), (True, REVISION_PATCH)]
+)
 def test_checks_the_branch_before_publishing_even_without_a_patch(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, moved: bool, patch: str
 ) -> None:
@@ -622,29 +627,67 @@ def test_checks_the_branch_before_publishing_even_without_a_patch(
     head = git(repo_dir, "rev-parse", "origin/main").strip() if moved else start
     git(repo_dir, "push", "-q", "origin", f"{head}:refs/heads/{branch}")
     (agent / "publish.diff").write_text(patch)
+    (agent / "revision-comment.md").write_text(
+        "The <guard> remains in place, @reviewer.\n\nStill open:\n\n"
+        "- Blocking finding: an alias is missing.\n"
+        "- Possible miss: charm/src/a.py:32.\n"
+        "- charmlint crashes on broken-charm.\n"
+    )
     (agent / "meta.json").write_text(json.dumps({"outcome": "revision", **write_corpus(agent)}))
     trig = {"issue": 1, "pr": 534, "mode": "revise", "start_sha": start, "branch": branch}
     args = argparse.Namespace(agent=agent, agent_result="success", repo_dir=repo_dir)
     sent = []
+    pushes = []
+    publish_git = publish.git
+
+    def record_git(repo: pathlib.Path, *args: str) -> str:
+        if args[0] == "push":
+            pushes.append(args)
+        return publish_git(repo, *args)
 
     def api(*args: str, stdin: str | None = None) -> dict | None:
         if stdin is None:
             return {"body": MARKED_PR}
-        sent.append(json.loads(stdin)["body"])
+        sent.append((args[0], json.loads(stdin)["body"]))
         return None
 
+    monkeypatch.setattr(publish, "git", record_git)
     monkeypatch.setattr(publish, "gh", api)
-    if moved:
+    if moved and patch:
         with pytest.raises(RuntimeError, match="the branch moved"):
             publish.publish(args, trig)
         assert not sent
     else:
         assert publish.publish(args, trig) == 0
-        body, reply = sent
-        assert TOTALS in body
+        endpoint, reply = sent[-1]
+        assert endpoint.endswith("/issues/534/comments")
         assert reply.startswith(trigger.REVISION_MARKER)
-        assert "No code changed in this revision." in reply
-    assert git(repo_dir, "ls-remote", "origin", f"refs/heads/{branch}").split()[0] == head
+        if moved:
+            assert len(sent) == 1
+            assert (
+                "The &lt;guard> remains in place, @\u200breviewer.\n\nStill open:\n\n"
+                "- Blocking finding: an alias is missing.\n"
+                "- Possible miss: charm/src/a.py:32.\n"
+                "- charmlint crashes on broken-charm."
+            ) in reply
+            assert "branch moved while the agent was working on the revision" in reply
+            assert "Corpus results now:" not in reply
+            assert "| Rule |" not in reply
+            assert "**Totals:" not in reply
+        else:
+            (_, body), _ = sent
+            assert TOTALS in body
+            assert TOTALS in reply
+        assert ("No code changed in this revision." in reply) == (not patch)
+
+    remote_head = git(repo_dir, "ls-remote", "origin", f"refs/heads/{branch}").split()[0]
+    if patch and not moved:
+        assert len(pushes) == 1
+        assert git(repo_dir, "rev-parse", f"{remote_head}^").strip() == head
+        assert git(repo_dir, "show", f"{remote_head}:tests/test_b.py") == "B = 2\n"
+    else:
+        assert not pushes
+        assert remote_head == head
 
 
 def moved_default(tmp_path: pathlib.Path, later: str) -> tuple[pathlib.Path, pathlib.Path, str]:
