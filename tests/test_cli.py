@@ -12,7 +12,7 @@ import pytest
 import charmlint
 from charmlint._cli import main
 from charmlint._linter import lint
-from tests.conftest import make_full_charm, write_charmcraft_yaml
+from tests.conftest import make_full_charm, write_charm_source, write_charmcraft_yaml
 
 
 class TestCLI:
@@ -44,6 +44,31 @@ class TestCLI:
         data = json.loads(captured.out)
         assert "diagnostics" in data
         assert data["total"] > 0
+
+    @pytest.mark.parametrize("multi_charm", [False, True])
+    def test_text_and_json_report_the_same_path(
+        self,
+        tmp_path: pathlib.Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+        multi_charm: bool,
+    ):
+        root = tmp_path / "repo"
+        charm = root / "charms" / "one" if multi_charm else root
+        for charm_dir in (charm, root / "charms" / "two") if multi_charm else (charm,):
+            (charm_dir / "src").mkdir(parents=True)
+            write_charmcraft_yaml(charm_dir, {"name": charm_dir.name})
+        write_charm_source(charm, "def a(self, event):\n    event.defer()\n    self.more()\n")
+        expected = "charms/one/src/charm.py" if multi_charm else "src/charm.py"
+        # The path doesn't depend on where charmlint is run from.
+        monkeypatch.chdir(tmp_path)
+        args = ["repo", "--select", "CORRECTNESS-001", "--no-colour"]
+
+        main(args)
+        assert capsys.readouterr().out.startswith(f"{expected}:2 CORRECTNESS-001 ")
+        main([*args, "--format", "json"])
+        (diagnostic,) = json.loads(capsys.readouterr().out)["diagnostics"]
+        assert (diagnostic["path"], diagnostic["line"]) == (expected, 2)
 
     def test_select_filter(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"type": "bundle", "name": "test"})
