@@ -89,7 +89,7 @@ config file overrides it per rule.
 | [TESTING-001](#testing-001-no-unit-tests) | `no-unit-tests` | Warning | No unit tests found in tests/unit/ or unit_tests/ |
 | [TESTING-003](#testing-003-uses-harness) | `uses-harness` | Warning | Unit tests use the deprecated ops.testing.Harness |
 | [TESTING-004](#testing-004-uses-ops-scenario) | `uses-ops-scenario` | Warning | Tests depend on ops-scenario instead of ops[testing] |
-| [TESTING-005](#testing-005-integration-tests-only-deploy) | `integration-tests-only-deploy` | Warning | Integration tests only deploy the charm |
+| [TESTING-005](#testing-005-no-day-two-integration-tests) | `no-day-two-integration-tests` | Warning | Integration tests never scale, remove, refresh or run an action |
 
 ## ACTIONS
 
@@ -1231,15 +1231,15 @@ the declaration to change is in the file it was compiled from.
 
 Reference: <https://canonical.com/juju/docs/ops/latest/explanation/state-transition-testing/>
 
-### TESTING-005 integration-tests-only-deploy
+### TESTING-005 no-day-two-integration-tests
 
-**Warning** — Integration tests only deploy the charm
+**Warning** — Integration tests never scale, remove, refresh or run an action
 
 Detect integration suites that never exercise a day-two operation.
 
-A suite that builds the charm, deploys it and waits for `active`
-proves only that the charm installs. Everything an operator does
-afterwards is untested: scaling units up or down, removing and
+A suite that deploys the charm and waits for `active`, even one that
+goes on to add relations and set config, leaves out much of what an
+operator does afterwards: scaling units up or down, removing and
 redeploying the application, refreshing to a new revision, and running
 its actions. Those are the operations whose breakage an integration
 suite exists to catch.
@@ -1264,12 +1264,14 @@ is usually reached through a subscript such as
 `jubilant`, any `.run(...)` with at least two positional arguments
 counts as an action, since the instance is not always named `juju`,
 and `subprocess.run` and `asyncio.run` take only one. One call
-anywhere in the suite clears the finding. The finding is one for the
-whole suite, anchored at its first module.
+anywhere in the suite clears the finding, even if it acts on another
+charm in the model, because the rule can't reliably tell which
+application is the charm under test. The finding is one for the whole
+suite, anchored at its first module.
 
 Deliberately passed over: a charm with no integration tests at all;
 the Juju CLI run through `subprocess`; and model changes made only
 inside a helper defined outside `tests/integration/`. The rule does
-not follow calls across modules, so such a suite reads as deploy-only.
+not follow calls across modules, so such a suite is still reported.
 
 Reference: <https://canonical.com/juju/docs/ops/latest/howto/write-integration-tests-for-a-charm/>

@@ -37,7 +37,7 @@ _HARNESS_TEST = """\
 """
 
 
-def _deploy_only_findings(charm_dir: pathlib.Path, files: dict[str, str]):
+def _day_two_findings(charm_dir: pathlib.Path, files: dict[str, str]):
     """Lint a charm made of *files*, returning its TESTING-005 findings."""
     write_charmcraft_yaml(charm_dir, {"name": "test-charm"})
     for relative, source in files.items():
@@ -567,11 +567,11 @@ async def test_build_and_deploy(ops_test):
 """
 
 
-class TestIntegrationTestsOnlyDeploy:
+class TestNoDayTwoIntegrationTests:
     """TESTING-005 — integration suites must exercise a day-two operation."""
 
     def test_jubilant_deploy_only_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm, {"tests/integration/test_charm.py": _JUBILANT_DEPLOY_ONLY}
         )
         assert len(findings) == 1
@@ -579,14 +579,43 @@ class TestIntegrationTestsOnlyDeploy:
         assert findings[0].path == "tests/integration/test_charm.py"
         assert "day-two" in " ".join([findings[0].message, findings[0].fix_hint or ""])
 
+    def test_relations_and_config_still_flagged(self, tmp_charm: pathlib.Path):
+        findings = _day_two_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_charm.py": """\
+                def test_relate(juju):
+                    juju.integrate("test-charm", "database")
+                    juju.config("test-charm", {"log-level": "debug"})
+                """,
+            },
+        )
+        assert len(findings) == 1
+        assert "only deploy" not in findings[0].message
+
+    def test_action_on_another_charm_not_flagged(self, tmp_charm: pathlib.Path):
+        findings = _day_two_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_ingress.py": """\
+                import jubilant
+
+
+                def test_ingress(juju: jubilant.Juju):
+                    juju.run("traefik/0", "show-external-endpoints")
+                """,
+            },
+        )
+        assert not findings
+
     def test_libjuju_deploy_only_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm, {"tests/integration/test_charm.py": _LIBJUJU_DEPLOY_ONLY}
         )
         assert len(findings) == 1
 
     def test_helper_outside_integration_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_charm.py": """\
@@ -605,13 +634,13 @@ class TestIntegrationTestsOnlyDeploy:
         assert len(findings) == 1
 
     def test_no_integration_tests_no_diagnostic(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm, {"tests/unit/test_charm.py": "def test_x(): pass\n"}
         )
         assert not findings
 
     def test_scale_up_not_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_charm.py": _JUBILANT_DEPLOY_ONLY,
@@ -624,7 +653,7 @@ class TestIntegrationTestsOnlyDeploy:
         assert not findings
 
     def test_destroy_units_not_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_ha.py": """\
@@ -636,7 +665,7 @@ class TestIntegrationTestsOnlyDeploy:
         assert not findings
 
     def test_remove_application_not_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_teardown.py": """\
@@ -648,7 +677,7 @@ class TestIntegrationTestsOnlyDeploy:
         assert not findings
 
     def test_refresh_not_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_upgrade.py": """\
@@ -660,7 +689,7 @@ class TestIntegrationTestsOnlyDeploy:
         assert not findings
 
     def test_run_action_not_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_action.py": """\
@@ -674,7 +703,7 @@ class TestIntegrationTestsOnlyDeploy:
         assert not findings
 
     def test_jubilant_run_action_not_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_action.py": """\
@@ -689,7 +718,7 @@ class TestIntegrationTestsOnlyDeploy:
         assert not findings
 
     def test_helper_module_under_integration_not_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_charm.py": """\
@@ -710,7 +739,7 @@ class TestIntegrationTestsOnlyDeploy:
         assert not findings
 
     def test_bare_run_without_jubilant_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_charm.py": """\
@@ -734,7 +763,7 @@ class TestIntegrationTestsOnlyDeploy:
         ],
     )
     def test_cli_day_two_not_flagged(self, tmp_charm: pathlib.Path, call: str):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_charm.py": f"async def test_it(ops_test, juju):\n    {call}\n"
@@ -743,7 +772,7 @@ class TestIntegrationTestsOnlyDeploy:
         assert not findings
 
     def test_cli_other_command_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_charm.py": """\
@@ -755,7 +784,7 @@ class TestIntegrationTestsOnlyDeploy:
         assert len(findings) == 1
 
     def test_application_scale_not_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_scale.py": """\
@@ -776,14 +805,14 @@ class TestIntegrationTestsOnlyDeploy:
         ],
     )
     def test_libjuju_spellings_not_flagged(self, tmp_charm: pathlib.Path, call: str):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {"tests/integration/test_charm.py": f"async def test_it(app, charm):\n    {call}\n"},
         )
         assert not findings
 
     def test_jubilant_run_on_other_name_not_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_action.py": """\
@@ -798,7 +827,7 @@ class TestIntegrationTestsOnlyDeploy:
         assert not findings
 
     def test_single_argument_run_with_jubilant_flagged(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/test_charm.py": """\
@@ -816,7 +845,7 @@ class TestIntegrationTestsOnlyDeploy:
         assert len(findings) == 1
 
     def test_one_finding_per_suite_at_first_module(self, tmp_charm: pathlib.Path):
-        findings = _deploy_only_findings(
+        findings = _day_two_findings(
             tmp_charm,
             {
                 "tests/integration/conftest.py": "import pytest\n",

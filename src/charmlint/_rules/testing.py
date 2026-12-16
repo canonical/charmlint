@@ -147,12 +147,12 @@ class UsesOpsScenario(Rule):
         )
 
 
-class IntegrationTestsOnlyDeploy(Rule):
+class NoDayTwoIntegrationTests(Rule):
     """Detect integration suites that never exercise a day-two operation.
 
-    A suite that builds the charm, deploys it and waits for ``active``
-    proves only that the charm installs. Everything an operator does
-    afterwards is untested: scaling units up or down, removing and
+    A suite that deploys the charm and waits for ``active``, even one that
+    goes on to add relations and set config, leaves out much of what an
+    operator does afterwards: scaling units up or down, removing and
     redeploying the application, refreshing to a new revision, and running
     its actions. Those are the operations whose breakage an integration
     suite exists to catch.
@@ -177,19 +177,21 @@ class IntegrationTestsOnlyDeploy(Rule):
     ``jubilant``, any ``.run(...)`` with at least two positional arguments
     counts as an action, since the instance is not always named ``juju``,
     and ``subprocess.run`` and ``asyncio.run`` take only one. One call
-    anywhere in the suite clears the finding. The finding is one for the
-    whole suite, anchored at its first module.
+    anywhere in the suite clears the finding, even if it acts on another
+    charm in the model, because the rule can't reliably tell which
+    application is the charm under test. The finding is one for the whole
+    suite, anchored at its first module.
 
     Deliberately passed over: a charm with no integration tests at all;
     the Juju CLI run through ``subprocess``; and model changes made only
     inside a helper defined outside ``tests/integration/``. The rule does
-    not follow calls across modules, so such a suite reads as deploy-only.
+    not follow calls across modules, so such a suite is still reported.
     """
 
     category = "TESTING"
     number = 5
-    name = "integration-tests-only-deploy"
-    description = "Integration tests only deploy the charm"
+    name = "no-day-two-integration-tests"
+    description = "Integration tests never scale, remove, refresh or run an action"
     default_severity = models.Severity.WARNING
     reference_url = (
         "https://canonical.com/juju/docs/ops/latest/howto/write-integration-tests-for-a-charm/"
@@ -208,8 +210,7 @@ class IntegrationTestsOnlyDeploy(Rule):
             return []
         return [
             self.diagnostic(
-                "Integration tests only deploy the charm: nothing in "
-                "tests/integration/ scales, removes, refreshes or runs an action",
+                "Integration tests never scale, remove or refresh an application, or run an action",
                 path=first.path,
                 fix_hint="Exercise a day-two operation: add_unit or remove_unit, "
                 "remove_application, refresh, or an action via run_action or juju.run",
