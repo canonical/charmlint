@@ -228,6 +228,65 @@ class Module:
         yield from self.walk(ast.FunctionDef, ast.AsyncFunctionDef)
 
 
+@dataclasses.dataclass(frozen=True)
+class TerraformBlock:
+    """A block in a Terraform file, such as ``output "provides" { ... }``.
+
+    ``type`` is ``output`` and ``labels`` is ``("provides",)``. ``arguments`` is
+    a mapping of the ``name = value`` lines directly inside the block, and
+    each value has its own file and line, down to the keys of a nested object::
+
+        output.arguments.get("value").items()
+
+    A value that Terraform has to work out is the text of the expression in
+    ``${...}``, so ``value = juju_application.app`` is
+    ``"${juju_application.app}"``. ``source`` is the file's path relative to the
+    charm, and ``line`` is the line the block starts on.
+    """
+
+    type: str
+    labels: tuple[str, ...]
+    arguments: Yaml
+    blocks: "tuple[TerraformBlock, ...]"
+    source: str
+    line: int | None
+
+
+@dataclasses.dataclass(frozen=True)
+class TerraformModule:
+    """A directory with a ``main.tf``, and the blocks in all of its ``.tf`` files.
+
+    ``path`` is the directory, relative to the charm.
+    """
+
+    path: str
+    blocks: tuple[TerraformBlock, ...]
+
+    def find(self, block_type: str, *labels: str) -> Iterator[TerraformBlock]:
+        """Yield the top-level blocks of a type whose labels start with *labels*.
+
+        For example, ``find("resource", "juju_secret")`` yields every
+        ``juju_secret`` resource.
+        """
+        for block in self.blocks:
+            if block.type == block_type and block.labels[: len(labels)] == labels:
+                yield block
+
+    @property
+    def is_charm_module(self) -> bool:
+        """Whether this module deploys a charm, rather than a whole product.
+
+        A charm module has a ``juju_application`` resource, and no ``juju_model``
+        resource or ``module`` block. It isn't necessarily for the charm being
+        linted: a product module may keep modules for other charms beside it.
+        """
+        return (
+            any(self.find("resource", "juju_application"))
+            and not any(self.find("resource", "juju_model"))
+            and not any(self.find("module"))
+        )
+
+
 @dataclasses.dataclass
 class CharmContext:
     """All the data a rule needs, loaded once by the linter engine."""
@@ -265,6 +324,9 @@ class CharmContext:
     readme_content: str = ""
     has_tests_unit: bool = False
     has_tests_integration: bool = False
+    # The charm's Terraform modules. Only loaded for rules in the TERRAFORM
+    # category, so a rule in another category always sees an empty list.
+    terraform_modules: list[TerraformModule] = dataclasses.field(default_factory=list)
 
     def modules(self, *scopes: Scope) -> Iterator[Module]:
         """Yield the parsed modules, restricted to *scopes*.
@@ -294,13 +356,19 @@ class LintReport:
     by_severity: dict[Severity, list[Diagnostic]] = dataclasses.field(
         default_factory=lambda: {s: [] for s in Severity}
     )
+    # The IDs of the enabled rules that didn't run because there are Terraform
+    # modules to check but the ``terraform`` extra isn't installed.
+    skipped_terraform: list[str] = dataclasses.field(default_factory=list)
 
     @classmethod
     def from_diagnostics(
-        cls, charm_dir: pathlib.Path, diagnostics: list[Diagnostic]
+        cls,
+        charm_dir: pathlib.Path,
+        diagnostics: list[Diagnostic],
+        skipped_terraform: list[str] | None = None,
     ) -> "LintReport":
         """Build a report from a flat list of diagnostics."""
-        report = cls(charm_dir=charm_dir)
+        report = cls(charm_dir=charm_dir, skipped_terraform=skipped_terraform or [])
         for d in diagnostics:
             report.by_severity[d.severity].append(d)
         return report

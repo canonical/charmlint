@@ -299,6 +299,14 @@ def main(argv: list[str] | None = None) -> int:
                 # Empty-state message goes to stderr; exit code stays zero.
                 print(summary, file=sys.stderr)
 
+    # To stderr, so that it's seen with every format without changing the output.
+    if report.skipped_terraform and not args.quiet:
+        print(
+            f"Skipped {', '.join(report.skipped_terraform)}: install charmlint[terraform] "
+            "to check the charm's Terraform modules.",
+            file=sys.stderr,
+        )
+
     # Exit codes.
     if report.error_count > 0:
         return 1
