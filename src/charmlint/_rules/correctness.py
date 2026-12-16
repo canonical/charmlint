@@ -10,24 +10,32 @@ from ._base import Rule
 
 
 class DeferWithoutReturn(Rule):
-    """Flag ``event.defer()`` not immediately followed by ``return``."""
+    """Flag ``event.defer()`` not followed by ``return``.
+
+    Logging and status updates between the ``defer()`` and the ``return``
+    are allowed, since running them twice is harmless, and so is a
+    ``break`` out of a loop with nothing after it.
+    """
 
     category = "CORRECTNESS"
     number = 1
     name = "defer-without-return"
-    description = "event.defer() not immediately followed by return"
+    description = "event.defer() not followed by return"
     default_severity = models.Severity.WARNING
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
-        def is_non_return(following: ast.stmt | None) -> bool:
-            # A following `raise` is a defer that never persists; that case
-            # is reported by CORRECTNESS-002, so exclude it here rather than
-            # emit a second diagnostic on the same line.
+        def is_non_return(
+            following: ast.stmt | None, _guarded: set[int], _reraises: set[int]
+        ) -> bool:
+            # A following `raise` is either reported by CORRECTNESS-002,
+            # caught by an enclosing `with` or `except`, or a new exception
+            # that a guard in a caller may catch. Exclude it here in every
+            # case, rather than emit a second diagnostic or a false positive.
             return following is not None and not isinstance(following, ast.Return | ast.Raise)
 
         return [
             self.diagnostic(
-                "event.defer() is not immediately followed by "
+                "event.defer() is not followed by "
                 "`return` — the handler keeps "
                 "executing after deferring, so any subsequent "
                 "side effects run both now and on the "
@@ -35,8 +43,9 @@ class DeferWithoutReturn(Rule):
                 path=path,
                 line=line,
                 fix_hint=(
-                    "Add `return` immediately after "
-                    "`event.defer()` so the handler exits "
+                    "Add `return` after `event.defer()` "
+                    "(logging and status updates in between "
+                    "are fine) so the handler exits "
                     "cleanly and the deferred retry is the "
                     "only execution that performs follow-up "
                     "work"
@@ -47,30 +56,47 @@ class DeferWithoutReturn(Rule):
 
 
 class DeferBeforeRaise(Rule):
-    """Flag ``event.defer()`` immediately followed by ``raise``.
+    """Flag ``event.defer()`` followed by a re-raise.
 
-    An uncaught exception during a hook aborts the framework commit, so
-    the ``defer()`` never persists — the event will not be re-emitted.
-    Either raise without deferring (if the failure should propagate) or
-    defer and return (if the event should be retried).
+    An uncaught exception fails the hook, so the framework never commits
+    and the ``defer()`` is never saved. Juju retries the failed hook by
+    default instead, which makes the ``defer()`` redundant. Either re-raise
+    without deferring (if the failure should propagate) or defer and return
+    (if the event should be retried later).
+
+    Only a re-raise is reported: a bare ``raise``, or ``raise e`` in an
+    ``except ... as e`` clause. Raising a new exception after ``defer()`` is
+    a common way to hand a status to a guard
+    (``sunbeam_guard.WaitingExceptionError``, ``StopCharm``) that catches it
+    and lets the hook succeed, and the guard is often in a caller, where
+    this rule can't see it. A re-raise inside a ``with`` body, or inside the
+    body of a ``try`` that has an ``except`` clause, in the same function
+    isn't reported either, because a context manager such as a status guard,
+    or that ``except`` clause, may catch it.
     """
 
     category = "CORRECTNESS"
     number = 2
     name = "defer-before-raise"
-    description = "event.defer() immediately followed by raise"
+    description = "event.defer() followed by a re-raise"
     default_severity = models.Severity.WARNING
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
-        def is_raise(following: ast.stmt | None) -> bool:
-            return isinstance(following, ast.Raise)
+        def is_uncaught_reraise(
+            following: ast.stmt | None, guarded: set[int], reraises: set[int]
+        ) -> bool:
+            return (
+                isinstance(following, ast.Raise)
+                and (following.exc is None or id(following) in reraises)
+                and id(following) not in guarded
+            )
 
         return [
             self.diagnostic(
-                "event.defer() is immediately followed by "
-                "`raise` — the exception aborts the framework "
-                "commit, so the defer never persists and the "
-                "event will not be re-emitted",
+                "event.defer() is followed by a re-raise "
+                "— the exception fails the hook, so the "
+                "defer is never saved, and Juju retries the "
+                "failed hook instead, making the defer redundant",
                 path=path,
                 line=line,
                 fix_hint=(
@@ -80,7 +106,7 @@ class DeferBeforeRaise(Rule):
                     "should be retried)"
                 ),
             )
-            for path, line in _find_defers_followed_by(context, match_next=is_raise)
+            for path, line in _find_defers_followed_by(context, match_next=is_uncaught_reraise)
         ]
 
 
@@ -149,22 +175,127 @@ class ExecResultNotConsumed(Rule):
 
 def _find_defers_followed_by(
     context: models.CharmContext,
-    match_next: Callable[[ast.stmt | None], bool],
+    match_next: Callable[[ast.stmt | None, set[int], set[int]], bool],
 ) -> list[tuple[str, int]]:
     """Find each ``event.defer()`` whose continuation matches ``match_next``.
 
-    ``match_next`` receives the statement that executes immediately after
-    the ``event.defer()`` — its next sibling in the same block, or, when the
-    ``defer()`` is the last statement in its block, whatever runs once that
-    block completes (``None`` if control then leaves the function/module).
-    Returns ``(path, lineno)`` for each matching ``event.defer()``.
+    ``match_next`` receives the first statement after the ``event.defer()``
+    that isn't harmless to run twice (see :func:`_is_harmless`) — or
+    ``None`` if control then leaves the function/module — together with the
+    ids of the statements that something may catch an exception around (see
+    :func:`_guarded_statements`), and the ids of the ``raise <name>``
+    statements that re-raise the exception being handled (see
+    :func:`_handler_reraises`). Returns ``(path, lineno)`` for each
+    matching ``event.defer()``.
     """
-    return [
-        (str(module.file), statement.lineno)
-        for module in context.charm_sources()
-        for statement, following in _ast.walk_statements(module.tree.body)
-        if _is_event_defer(statement) and match_next(following)
-    ]
+    found: list[tuple[str, int]] = []
+    for module in context.charm_sources():
+        continuations = list(_ast.walk_statements(module.tree.body))
+        following_of = {id(statement): following for statement, following in continuations}
+        guarded: set[int] | None = None
+        reraises: set[int] = set()
+        for statement, following in continuations:
+            if not _is_event_defer(statement):
+                continue
+            if guarded is None:
+                guarded = _guarded_statements(module.tree)
+                reraises = _handler_reraises(module.tree)
+            if match_next(_skip_harmless(following, following_of), guarded, reraises):
+                found.append((str(module.file), statement.lineno))
+    return found
+
+
+def _skip_harmless(
+    statement: ast.stmt | None, following_of: dict[int, ast.stmt | None]
+) -> ast.stmt | None:
+    """Follow the continuations from *statement* past harmless statements."""
+    seen: set[int] = set()
+    while statement is not None and _is_harmless(statement) and id(statement) not in seen:
+        seen.add(id(statement))
+        statement = following_of.get(id(statement))
+    return statement
+
+
+def _is_harmless(statement: ast.stmt) -> bool:
+    """Whether running *statement* both now and on the deferred retry is fine.
+
+    That's logging, a status assignment (``self.unit.status = ...``), an
+    ``add_status`` call, ``pass``, and ``break``, whose continuation is
+    whatever follows the loop.
+    """
+    if isinstance(statement, ast.Pass | ast.Break):
+        return True
+    if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
+        call = statement.value
+        if _ast.is_logging_call(call):
+            return True
+        return isinstance(call.func, ast.Attribute) and call.func.attr == "add_status"
+    if isinstance(statement, ast.Assign):
+        targets = statement.targets
+    elif isinstance(statement, ast.AnnAssign):
+        targets = [statement.target]
+    else:
+        return False
+    return all(isinstance(target, ast.Attribute) and target.attr == "status" for target in targets)
+
+
+def _guarded_statements(tree: ast.Module) -> set[int]:
+    """Return the ids of statements where a raised exception may be caught.
+
+    That's the body of any ``with``, since the context manager may swallow
+    the exception, and the body of a ``try`` that has an ``except`` clause.
+    A ``try`` with only a ``finally`` catches nothing. Only the enclosing
+    function counts: a ``with`` around a nested ``def``
+    doesn't guard the statements in it, since they run later, somewhere
+    else. ``except``, ``else`` and ``finally`` clauses aren't guarded by
+    their own ``try``.
+    """
+    guarded: set[int] = set()
+    stack: list[tuple[ast.AST, bool]] = [(tree, False)]
+    while stack:
+        node, inside = stack.pop()
+        if inside and isinstance(node, ast.stmt):
+            guarded.add(id(node))
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
+            inside = False
+        if isinstance(node, ast.With | ast.AsyncWith) or (
+            isinstance(node, ast.Try | ast.TryStar) and node.handlers
+        ):
+            body = {id(child) for child in node.body}
+            stack.extend(
+                (child, inside or id(child) in body) for child in ast.iter_child_nodes(node)
+            )
+            continue
+        stack.extend((child, inside) for child in ast.iter_child_nodes(node))
+    return guarded
+
+
+def _handler_reraises(tree: ast.Module) -> set[int]:
+    """Return the ids of ``raise <name>`` statements that re-raise the handled exception.
+
+    That's a ``raise`` of the name an enclosing ``except ... as <name>:``
+    clause binds. A nested function or class in the clause doesn't count,
+    since it runs later, somewhere else.
+    """
+    found: set[int] = set()
+    for handler in ast.walk(tree):
+        if not isinstance(handler, ast.ExceptHandler) or handler.name is None:
+            continue
+        stack: list[ast.AST] = list(handler.body)
+        while stack:
+            node = stack.pop()
+            if isinstance(
+                node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda
+            ):
+                continue
+            if (
+                isinstance(node, ast.Raise)
+                and isinstance(node.exc, ast.Name)
+                and node.exc.id == handler.name
+            ):
+                found.add(id(node))
+            stack.extend(ast.iter_child_nodes(node))
+    return found
 
 
 def _is_event_defer(node: ast.AST) -> bool:

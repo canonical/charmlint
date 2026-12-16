@@ -4,9 +4,17 @@ import pathlib
 import textwrap
 from typing import Any
 
+import pytest
+
 from charmlint._linter import lint
 from charmlint._models import Severity
 from tests.conftest import write_charm_source, write_charmcraft_yaml
+
+
+def _hits(tmp_charm: pathlib.Path, source: str, rule_id: str) -> list[Any]:
+    write_charmcraft_yaml(tmp_charm, {"name": "x"})
+    write_charm_source(tmp_charm, textwrap.dedent(source))
+    return [d for d in list(lint(tmp_charm)) if d.rule_id == rule_id]
 
 
 class TestDeferWithoutReturn:
@@ -97,6 +105,83 @@ class TestDeferWithoutReturn:
         report = lint(tmp_charm)
         assert not [d for d in list(report) if d.rule_id == "CORRECTNESS-001"]
 
+    @pytest.mark.parametrize(
+        "between",
+        [
+            "logger.info('waiting')",
+            "self._logger.warning('waiting')",
+            "self.unit.status = ops.WaitingStatus('waiting')",
+            "event.add_status(ops.WaitingStatus('waiting'))",
+        ],
+    )
+    def test_harmless_statement_before_return_not_flagged(
+        self, tmp_charm: pathlib.Path, between: str
+    ):
+        source = f"def handler(self, event):\n    event.defer()\n    {between}\n    return\n"
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
+    def test_logging_at_end_of_function_not_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                if not self.ready:
+                    event.defer()
+                    logger.info('not ready')
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
+    def test_logging_then_work_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                event.defer()
+                logger.info('deferring')
+                self.do_more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
+    def test_break_with_nothing_after_loop_not_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                for relation in self.model.relations['db']:
+                    if not relation.app:
+                        event.defer()
+                        break
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
+    def test_break_then_work_after_loop_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                for relation in self.model.relations['db']:
+                    if not relation.app:
+                        event.defer()
+                        break
+                self.do_more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
+    def test_defer_in_match_case_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                match self.state:
+                    case 'waiting':
+                        event.defer()
+                        self.do_more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
+    def test_defer_at_end_of_try_runs_into_else_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                try:
+                    event.defer()
+                except ValueError:
+                    return
+                else:
+                    self.do_more_work()
+                return
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
     def test_ignores_lib_directory(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x"})
         lib = tmp_charm / "lib" / "charms" / "other" / "v0"
@@ -107,15 +192,60 @@ class TestDeferWithoutReturn:
         report = lint(tmp_charm)
         assert not [d for d in list(report) if d.rule_id == "CORRECTNESS-001"]
 
+    def test_annotated_status_then_return_not_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                event.defer()
+                self.unit.status: ops.StatusBase = ops.WaitingStatus('waiting')
+                return
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
+    def test_defer_in_except_star_then_work_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                try:
+                    self.work()
+                except* ValueError:
+                    event.defer()
+                    self.more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
+    def test_defer_in_async_with_then_work_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            async def handler(self, event):
+                async with self.session():
+                    event.defer()
+                    self.more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
+    def test_break_out_of_async_for_then_work_flagged(self, tmp_charm: pathlib.Path):
+        # The `break` continues after the loop, where there's more work.
+        source = """
+            async def handler(self, event):
+                async for item in self.items():
+                    event.defer()
+                    break
+                self.more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
 
 class TestDeferBeforeRaise:
-    """Tests for CORRECTNESS-002 — event.defer() followed by raise."""
+    """Tests for CORRECTNESS-002 — event.defer() followed by a re-raise."""
 
     def test_defer_then_raise_flagged(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x"})
         write_charm_source(
             tmp_charm,
-            "def handler(self, event):\n    event.defer()\n    raise RuntimeError('x')\n",
+            "def handler(self, event):\n"
+            "    try:\n"
+            "        self.work()\n"
+            "    except ValueError:\n"
+            "        event.defer()\n"
+            "        raise\n",
         )
         report = lint(tmp_charm)
         hits = [d for d in list(report) if d.rule_id == "CORRECTNESS-002"]
@@ -127,9 +257,12 @@ class TestDeferBeforeRaise:
         write_charm_source(
             tmp_charm,
             "def handler(self, event):\n"
-            "    if not self.ready:\n"
-            "        event.defer()\n"
-            "        raise RuntimeError('nope')\n",
+            "    try:\n"
+            "        self.work()\n"
+            "    except ValueError:\n"
+            "        if not self.ready:\n"
+            "            event.defer()\n"
+            "            raise\n",
         )
         report = lint(tmp_charm)
         hits = [d for d in list(report) if d.rule_id == "CORRECTNESS-002"]
@@ -140,9 +273,12 @@ class TestDeferBeforeRaise:
         write_charm_source(
             tmp_charm,
             "def handler(self, event):\n"
-            "    if not self.ready:\n"
-            "        event.defer()\n"
-            "    raise RuntimeError('nope')\n",
+            "    try:\n"
+            "        self.work()\n"
+            "    except ValueError:\n"
+            "        if not self.ready:\n"
+            "            event.defer()\n"
+            "        raise\n",
         )
         report = lint(tmp_charm)
         hits = [d for d in list(report) if d.rule_id == "CORRECTNESS-002"]
@@ -166,12 +302,134 @@ class TestDeferBeforeRaise:
         report = lint(tmp_charm)
         assert not [d for d in list(report) if d.rule_id == "CORRECTNESS-002"]
 
+    def test_raise_inside_with_not_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                with sunbeam_guard.guard(self, 'Bootstrapping'):
+                    try:
+                        self.work()
+                    except ValueError:
+                        event.defer()
+                        raise
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-002")
+
+    def test_raise_inside_try_not_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                try:
+                    try:
+                        self.work()
+                    except ValueError:
+                        event.defer()
+                        raise
+                except ValueError:
+                    return
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-002")
+
+    def test_raise_inside_try_finally_flagged(self, tmp_charm: pathlib.Path):
+        # A `try` with only a `finally` can't catch the re-raise.
+        source = """
+            def handler(self, event):
+                try:
+                    try:
+                        self.work()
+                    except ValueError:
+                        event.defer()
+                        raise
+                finally:
+                    self.cleanup()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
+
+    def test_bare_reraise_in_handler_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                try:
+                    self.work()
+                except ValueError:
+                    event.defer()
+                    raise
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
+
+    def test_reraise_by_handler_name_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                try:
+                    self.work()
+                except ValueError as e:
+                    event.defer()
+                    raise e
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
+    def test_raise_of_other_name_not_flagged(self, tmp_charm: pathlib.Path):
+        # An exception built earlier is a new one, as far as the rule can tell.
+        source = """
+            def handler(self, event):
+                error = RuntimeError('not ready')
+                try:
+                    self.work()
+                except ValueError as e:
+                    event.defer()
+                    raise error
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-002")
+
+    def test_with_around_nested_function_does_not_guard_it(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                with self.lock:
+                    def inner():
+                        try:
+                            self.work()
+                        except ValueError:
+                            event.defer()
+                            raise
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
+
+    def test_logging_then_raise_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                try:
+                    self.work()
+                except ValueError:
+                    event.defer()
+                    logger.error('giving up')
+                    raise
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
+    @pytest.mark.parametrize(
+        "exception",
+        ["RuntimeError('x')", "sunbeam_guard.WaitingExceptionError('not ready')"],
+    )
+    def test_raising_new_exception_not_flagged(self, tmp_charm: pathlib.Path, exception: str):
+        # The guard that catches it may be in a caller, which the rule can't see.
+        source = f"""
+            def handler(self, event):
+                event.defer()
+                raise {exception}
+        """
+        assert not _hits(tmp_charm, source, "CORRECTNESS-002")
+        assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
     def test_ignores_lib_directory(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x"})
         lib = tmp_charm / "lib" / "charms" / "other" / "v0"
         lib.mkdir(parents=True)
         (lib / "thing.py").write_text(
-            "def handler(self, event):\n    event.defer()\n    raise RuntimeError('x')\n",
+            "def handler(self, event):\n"
+            "    try:\n"
+            "        self.work()\n"
+            "    except ValueError:\n"
+            "        event.defer()\n"
+            "        raise\n",
         )
         report = lint(tmp_charm)
         assert not [d for d in list(report) if d.rule_id == "CORRECTNESS-002"]
@@ -182,7 +440,12 @@ class TestDeferBeforeRaise:
         src_lib = tmp_charm / "src" / "lib"
         src_lib.mkdir(parents=True)
         (src_lib / "helper.py").write_text(
-            "def handler(self, event):\n    event.defer()\n    raise RuntimeError('x')\n",
+            "def handler(self, event):\n"
+            "    try:\n"
+            "        self.work()\n"
+            "    except ValueError:\n"
+            "        event.defer()\n"
+            "        raise\n",
         )
         report = lint(tmp_charm)
         assert len([d for d in list(report) if d.rule_id == "CORRECTNESS-002"]) == 1

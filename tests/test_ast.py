@@ -343,6 +343,105 @@ class TestWalkStatements:
         """)
         assert result["a()"] is None
 
+    def test_try_body_continues_into_else(self):
+        result = self.continuations("""
+            try:
+                a()
+            except ValueError:
+                pass
+            else:
+                b = 1
+            c()
+        """)
+        assert result["a()"] == "Assign"
+
+    def test_try_body_and_handler_continue_into_finally(self):
+        result = self.continuations("""
+            try:
+                a()
+            except ValueError:
+                b()
+            finally:
+                c = 1
+            d()
+        """)
+        assert result["a()"] == "Assign"
+        assert result["b()"] == "Assign"
+
+    def test_match_case_resumes_after_the_match(self):
+        result = self.continuations("""
+            match x:
+                case 1:
+                    a()
+                case _:
+                    b()
+            c = 1
+        """)
+        assert result["a()"] == "Assign"
+        assert result["b()"] == "Assign"
+
+    def test_loop_body_continues_into_its_else(self):
+        result = self.continuations("""
+            for x in y:
+                a()
+            else:
+                b = 1
+            c()
+        """)
+        assert result["a()"] == "Assign"
+
+    def test_break_continues_after_the_loop_skipping_else(self):
+        tree = ast.parse(
+            textwrap.dedent("""
+            for x in y:
+                break
+            else:
+                pass
+            a()
+        """)
+        )
+        pairs = list(_ast.walk_statements(tree.body))
+        breaks = [following for statement, following in pairs if isinstance(statement, ast.Break)]
+        assert len(breaks) == 1
+        assert breaks[0] is not None
+        assert ast.unparse(breaks[0]) == "a()"
+
+    def test_continue_has_no_continuation(self):
+        tree = ast.parse("for x in y:\n    continue\n    a()")
+        pairs = list(_ast.walk_statements(tree.body))
+        assert [f for s, f in pairs if isinstance(s, ast.Continue)] == [None]
+
+    def test_statements_are_walked_in_source_order(self):
+        tree = ast.parse(
+            textwrap.dedent("""
+            a()
+            if c:
+                b()
+            elif d:
+                e()
+            else:
+                f()
+            try:
+                g()
+            except ValueError:
+                h()
+            else:
+                i()
+            finally:
+                j()
+            k()
+        """)
+        )
+        names = [
+            ast.unparse(s) for s, _ in _ast.walk_statements(tree.body) if isinstance(s, ast.Expr)
+        ]
+        assert names == ["a()", "b()", "e()", "f()", "g()", "h()", "i()", "j()", "k()"]
+
+    def test_long_elif_chain_does_not_hit_the_recursion_limit(self):
+        branches = "".join(f"elif x == {i}:\n    pass\n" for i in range(3000))
+        tree = ast.parse(f"if x:\n    pass\n{branches}")
+        assert sum(1 for _ in _ast.walk_statements(tree.body)) > 3000
+
     def test_lambda_body_is_not_a_statement_list(self):
         assert self.continuations("f = lambda: a()") == {}
 
