@@ -39,6 +39,7 @@ CATEGORIES = frozenset({
     "STATUS",
     "STRUCTURE",
     "SUPPLYCHAIN",
+    "TERRAFORM",
     "TESTING",
 })
 
