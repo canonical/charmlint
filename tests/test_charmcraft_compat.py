@@ -511,19 +511,23 @@ class TestUnknownTopLevelField:
         assert len(diags) == 1
         assert diags[0].fix_hint is None
 
-    def test_legacy_fields_accepted(self, tmp_charm: pathlib.Path):
-        """Legacy fields like 'series' and 'min-juju-version' are not unknown fields."""
-        write_charmcraft_yaml(
-            tmp_charm,
-            {
-                "name": "test",
-                "series": ["focal"],
-                "min-juju-version": "2.9",
-            },
-        )
+    @pytest.mark.parametrize(
+        ("key", "value", "hint"),
+        [
+            ("series", ["focal"], "Remove it; 'base' or 'platforms' sets where the charm runs"),
+            ("min-juju-version", "2.9", "Use an 'assumes' entry of 'juju >= <version>' instead"),
+            ("contact", "me@example.com", "Use 'links.contact' instead"),
+        ],
+    )
+    def test_replaced_fields_get_their_replacement(
+        self, tmp_charm: pathlib.Path, key: str, value: object, hint: str
+    ):
+        """Charmcraft rejects these here, and moving them to metadata.yaml isn't the fix."""
+        write_charmcraft_yaml(tmp_charm, {"name": "test", key: value})
         report = lint(tmp_charm)
-        # CHARMCRAFT-001 fires for deprecated series, but CHARMCRAFT-004 must not.
-        assert "CHARMCRAFT-004" not in {d.rule_id for d in list(report)}
+        [diag] = [d for d in list(report) if d.rule_id == "CHARMCRAFT-004"]
+        assert diag.message == f"Field '{key}' isn't valid in charmcraft.yaml"
+        assert diag.fix_hint == hint
 
     def test_path_is_charmcraft_yaml(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test", "sumary": "oops"})
@@ -706,15 +710,29 @@ class TestUnknownTopLevelField:
             "Field 'platforms' is valid in charmcraft.yaml but not metadata.yaml"
         )
 
-    def test_series_and_min_juju_version_stay_valid_in_metadata_yaml(
-        self, tmp_charm: pathlib.Path
-    ):
+    def test_legacy_fields_stay_valid_in_metadata_yaml(self, tmp_charm: pathlib.Path):
         """The keys next to bases/platforms in the tables do belong in metadata.yaml."""
         (tmp_charm / "metadata.yaml").write_text(
             "name: test\nseries:\n  - focal\nmin-juju-version: '2.9'\n"
         )
         report = lint(tmp_charm)
         assert "CHARMCRAFT-004" not in {d.rule_id for d in list(report)}
+
+    @pytest.mark.parametrize("filename", ["charmcraft.yaml", "metadata.yaml"])
+    def test_version_is_valid_in_either_file(self, tmp_charm: pathlib.Path, filename: str):
+        """Charmcraft accepts 'version' in charmcraft.yaml, though it does nothing with it."""
+        (tmp_charm / filename).write_text("name: test\nversion: '1.0'\n")
+        report = lint(tmp_charm)
+        assert "CHARMCRAFT-004" not in {d.rule_id for d in list(report)}
+
+    def test_contact_in_metadata_yaml_points_at_maintainers(self, tmp_charm: pathlib.Path):
+        """Nothing reads a metadata.yaml 'contact'; its equivalent there is 'maintainers'."""
+        (tmp_charm / "metadata.yaml").write_text("name: test\ncontact: me@example.com\n")
+        report = lint(tmp_charm)
+        [diag] = [d for d in list(report) if d.rule_id == "CHARMCRAFT-004"]
+        assert diag.path == "metadata.yaml"
+        assert diag.message == "Field 'contact' isn't valid in metadata.yaml"
+        assert diag.fix_hint == "Use 'maintainers' instead"
 
 
 class TestUnknownResourceField:
