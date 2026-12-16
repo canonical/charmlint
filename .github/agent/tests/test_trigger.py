@@ -508,3 +508,35 @@ def test_a_closed_issue_or_a_pull_request_is_not_run(tmp_path: pathlib.Path, iss
     approved = {"issue": {"labels": [], **issue}, "at": "2026-01-01", "by": "m"}
     with pytest.raises(trigger.Skip, match="not an open issue"):
         trigger.issue_run(1, "full", tmp_path, approved=approved)
+
+
+@pytest.mark.parametrize(
+    ("prs", "expected", "unexpected"),
+    [
+        ([{"number": 20}], "#20 is already open", "left from an earlier run"),
+        ([], "left from an earlier run", "already open"),
+    ],
+)
+def test_an_existing_branch_is_only_called_left_over_without_an_open_pr(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    prs: list[dict],
+    expected: str,
+    unexpected: str,
+) -> None:
+    def gh(path: str, **_: object) -> list[dict]:
+        assert path == "repos/canonical/charmlint/pulls?state=open&head=canonical:agent/issue-1"
+        return prs
+
+    monkeypatch.setattr(trigger, "REPO", "canonical/charmlint")
+    monkeypatch.setattr(trigger, "gh", gh)
+    monkeypatch.setattr(trigger, "branch_exists", lambda n: True)
+    monkeypatch.setattr(trigger, "check_not_edited", lambda *a, **k: None)
+    approved = {"issue": {"state": "open", "labels": []}, "at": "2026-01-01", "by": "m"}
+    with pytest.raises(trigger.Skip) as e:
+        trigger.issue_run(1, "full", tmp_path, approved=approved)
+    notice = e.value.notice or {}
+    assert notice["number"] == 1
+    assert expected in notice["body"]
+    assert unexpected not in notice["body"]
+    assert notice["remove"] == [trigger.LABEL]
