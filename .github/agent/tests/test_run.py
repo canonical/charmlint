@@ -593,3 +593,179 @@ def test_stage_models_refuses_what_isnt_valid(overrides: object) -> None:
     text = overrides if isinstance(overrides, str) else json.dumps(overrides)
     with pytest.raises(ValueError):
         run.stage_models(text)
+
+
+def test_a_listed_or_known_reference_url_is_confirmed() -> None:
+    current = {
+        "A-001": "https://docs.example/a/page/#section",
+        "A-002": "https://docs.example/a/other",
+        "A-003": "https://docs.example/from-the-issue/",
+    }
+    pages = ["https://docs.example/a/page/", "https://docs.example/a/other/"]
+    # Another rule's URL, with the anchor, and one from the issue.
+    known = [
+        *pages,
+        "https://docs.example/a/page/#section",
+        "https://docs.example/from-the-issue",
+    ]
+    assert run.unconfirmed_urls(current, known, pages, "pages.txt") == ""
+
+
+def test_an_unlisted_reference_url_is_refused_with_nearby_pages() -> None:
+    jubilant = "https://canonical.com/juju/docs/jubilant/"
+    pages = [
+        f"{jubilant}reference/jubilant/",
+        f"{jubilant}howto/",
+        "https://canonical.com/juju/docs/juju-cli/latest/howto/",
+    ]
+    feedback = run.unconfirmed_urls(
+        {
+            "T-005": f"{jubilant}latest/",
+            "T-001": pages[2],
+            "T-002": "https://elsewhere.example/x/",
+        },
+        pages,
+        pages,
+        "/srv/agent/in/reference-pages.txt",
+    )
+    assert f"T-005: {jubilant}latest/" in feedback
+    assert "T-001" not in feedback
+    assert "T-002: https://elsewhere.example/x/\n  (not on a docs site" in feedback
+    assert "/srv/agent/in/reference-pages.txt" in feedback
+    nearby = [line.split(": ", 1)[1] for line in feedback.splitlines() if "nearby:" in line]
+    # Only pages on the rule's own site, nearest first.
+    assert sorted(nearby) == sorted(pages[:2])
+
+
+def test_only_the_issue_and_review_confirm_a_url(tmp_path: pathlib.Path) -> None:
+    pipeline = object.__new__(run.Pipeline)
+    pipeline.work = tmp_path
+    pipeline.task = {
+        "issue": 1,
+        "title": "t",
+        "body": "See https://docs.example/from-the-issue/ for this.",
+        "comments": [],
+    }
+    feedback = tmp_path / "feedback.md"
+    feedback.write_text("Use https://docs.example/from-the-review/ instead.")
+    pipeline.feedback = feedback
+    # Both are in the work directory, which the models can write to.
+    (tmp_path / "plan.md").write_text("https://docs.example/from-the-plan/")
+    (tmp_path / "task.md").write_text("https://docs.example/added-to-task-md/")
+    pipeline.task_md = tmp_path / "task.md"
+    assert pipeline.given_urls() == [
+        "https://docs.example/from-the-issue/",
+        "https://docs.example/from-the-review/",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "length"),
+    [
+        ("https://a/howto/x", "https://a/howto/xyz", 17),
+        ("https://a/howto/", "https://a/reference/", 10),
+        ("abc", "abc", 3),
+        ("", "abc", 0),
+    ],
+)
+def test_shared_prefix_length(a: str, b: str, length: int) -> None:
+    assert run.shared_prefix_length(a, b) == length
+
+
+def test_an_anchor_is_only_confirmed_by_a_known_url_with_it() -> None:
+    page = "https://canonical.com/juju/docs/jubilant/howto/"
+    feedback = run.unconfirmed_urls(
+        {
+            "T-001": f"{page}#invented-heading",
+            "T-002": f"{page}#from-another-rule",
+            "T-003": page,
+        },
+        [page, f"{page}#from-another-rule"],
+        [page],
+        "pages.txt",
+    )
+    assert f"T-001: {page}#invented-heading" in feedback
+    assert "anchor" in feedback
+    assert "T-002" not in feedback
+    assert "T-003" not in feedback
+    # The page exists, so it isn't listed as a page that may not exist.
+    assert "nearby:" not in feedback
+
+
+def test_base_rule_urls_joins_split_literals(tmp_path: pathlib.Path) -> None:
+    def sh(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    sh("init", "-q")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "rules.py").write_text(
+        "class A:\n"
+        '    reference_url = "https://docs.example/a/"\n'
+        "class B:\n"
+        "    reference_url = (\n"
+        '        "https://docs.example/b/"\n'
+        '        "#an-anchor"\n'
+        "    )\n"
+    )
+    sh("add", "-A")
+    sh("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
+    # A change after the base doesn't count.
+    (tmp_path / "src" / "rules.py").write_text('reference_url = "https://docs.example/new/"\n')
+    assert sorted(run.base_rule_urls(tmp_path, "HEAD")) == [
+        "https://docs.example/a/",
+        "https://docs.example/b/#an-anchor",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "urls"),
+    [
+        ("See https://docs.example/x/.", ["https://docs.example/x/"]),
+        (
+            "At https://docs.example/x, or https://docs.example/y;",
+            ["https://docs.example/x", "https://docs.example/y"],
+        ),
+        ("Is it https://docs.example/x/#a-b?", ["https://docs.example/x/#a-b"]),
+        ("<https://docs.example/x/>", ["https://docs.example/x/"]),
+    ],
+)
+def test_urls_in_drops_sentence_punctuation(text: str, urls: list[str]) -> None:
+    assert run.urls_in(text) == urls
+
+
+def test_a_url_on_a_site_with_no_pages_listed_isnt_checked() -> None:
+    jubilant = "https://canonical.com/juju/docs/jubilant/"
+    pebble = "https://ubuntu.com/docs/pebble/"
+    # Pebble's page list couldn't be fetched; Jubilant's could.
+    pages = [f"{jubilant}howto/"]
+    feedback = run.unconfirmed_urls(
+        {"T-001": f"{pebble}reference/#x", "T-002": f"{jubilant}invented/"}, pages, pages, "p"
+    )
+    assert "T-001" not in feedback
+    assert f"T-002: {jubilant}invented/" in feedback
+    assert run.unconfirmed_urls({"T-001": f"{pebble}reference/"}, [], [], "p") == ""
+
+
+def test_each_failing_check_is_headed_by_its_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    pipeline = object.__new__(run.Pipeline)
+    pipeline.config = run.Config(check_rounds=1)
+    failures = {"make lint": "E501", "make -C docs spelling": "teh", "reference URLs": "T-001"}
+    monkeypatch.setattr(pipeline, "checks", lambda: failures)
+    prompts = []
+    monkeypatch.setattr(pipeline, "pi", lambda _stage, _model, prompt, **_: prompts.append(prompt))
+    assert not pipeline.checks_until_green()
+    headings = [line for line in prompts[0].splitlines() if line.startswith("## ")]
+    assert headings == ["## make lint", "## make -C docs spelling", "## reference URLs"]
+
+
+def test_nearby_pages_come_nearest_first() -> None:
+    jubilant = "https://canonical.com/juju/docs/jubilant/"
+    pages = [
+        f"{jubilant}reference/",
+        f"{jubilant}howto/",
+        f"{jubilant}howto/manage-secrets/",
+        f"{jubilant}howto/manage-units/",
+    ]
+    feedback = run.unconfirmed_urls({"T-001": f"{jubilant}howto/manage-x/"}, pages, pages, "p")
+    nearby = [line.split(": ", 1)[1] for line in feedback.splitlines() if "nearby:" in line]
+    assert nearby == [pages[2], pages[3], pages[1], pages[0]]
