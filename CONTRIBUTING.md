@@ -101,7 +101,7 @@ make corpus                                   # writes corpus-findings.jsonl
 make corpus CORPUS_ARGS="--limit 20"          # a quick smoke test
 ```
 
-A charm is the outermost directory holding a `charmcraft.yaml`, ignoring build and vendor noise (`.tox`, `tests/`, Cookiecutter templates, and so on), and deduplicated by the `name` it declares. That gives around 650 charms; counting every `charmcraft.yaml` in the cache gives around 1970. The enumeration is `charm_dirs()` in `tools/corpus_run.py`.
+A charm is the outermost directory holding a `charmcraft.yaml`, ignoring build and vendor noise (`.tox`, `tests/`, Cookiecutter templates, and so on) and bundles (a `charmcraft.yaml` with `type: bundle`, which at a repository root would otherwise hide every charm below it), and deduplicated by the `name` it declares. That gives around 665 charms; counting every `charmcraft.yaml` in the cache gives around 1970. The enumeration is `charm_dirs()` in `tools/corpus_run.py`.
 
 Each line of the output is one finding: `charm`, `name`, `rule_id`, `severity`, `path`, `line` and `message`. Filter it to the rule you're measuring (`jq 'select(.rule_id == "MY-001")'`) and check each finding against the charm's source. A `FATAL` finding is a file charmlint couldn't read: count those separately, as they're neither true nor false positives, and they're usually not caused by your change.
 
