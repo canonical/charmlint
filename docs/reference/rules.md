@@ -65,6 +65,7 @@ config file overrides it per rule.
 | [FEATURES-007](#features-007-no-config-changed-observer) | `no-config-changed-observer` | Warning | Charm declares config options but does not observe config-changed |
 | [FEATURES-008](#features-008-charm-observes-no-events) | `charm-observes-no-events` | Warning | Charm class never observes any event |
 | [FEATURES-009](#features-009-no-assumes-k8s-api) | `no-assumes-k8s-api` | Warning | Charm declares `containers:` but no `assumes: k8s-api` entry |
+| [JUJU-001](#juju-001-no-secret-changed-observer) | `no-secret-changed-observer` | Warning | Charm reads Juju secrets but does not observe secret-changed |
 | [LIBRARY-001](#library-001-fetch-libs-has-pypi) | `fetch-libs-has-pypi` | Warning | Deprecated Charmhub library has PyPI replacement |
 | [METADATA-001](#metadata-001-missing-name) | `missing-name` | Error | Empty or missing `name` field in charm metadata |
 | [METADATA-002](#metadata-002-missing-display-name) | `missing-display-name` | Warning | Empty or missing `display-name`/`title` field |
@@ -840,6 +841,51 @@ Bundles are skipped, and so is a `containers:` value that is not
 a mapping.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-assumes>
+
+## JUJU
+
+Juju-ness / idiomatic ops.
+
+### JUJU-001 no-secret-changed-observer
+
+**Warning** — Charm reads Juju secrets but does not observe secret-changed
+
+Flag a charm that reads Juju secrets but never observes `secret-changed`.
+
+`secret-changed` fires when the content of a tracked secret changes.
+A charm that reads secret content and never handles the event keeps
+working with the old value until some other event fires, so an operator
+who updates a secret sees no effect, possibly for a long time.
+
+A charm matches when its own source, or a library it publishes, reads
+secret content anywhere. A read is `get_content` or `peek_content`
+called on one of these:
+
+* a secret fetched from the model, as in
+  `self.model.get_secret(...).get_content()`;
+* a name that was assigned a secret fetched from the model;
+* a variable or attribute with `secret` or `secrets` as one of the
+  `_`-separated words of its name;
+* the result of a method on `self` whose name has `secret` as a
+  word, such as `self._get_secret(label)`;
+* `Secret`, imported from `ops`.
+
+A `get_secret` on something other than the model is a different API,
+and a handle that is only removed or updated never goes stale, so
+neither is a read on its own. The finding is one for the whole charm,
+anchored at its first read.
+
+The rule stays quiet wherever the charm might already handle the event:
+a literal `secret-changed` observer; any `<...>.on.secret_changed`
+reference; an observer whose event could not be decoded; or a helper
+whose name starts with `observe` that may wire it dynamically. It's
+also quiet when the class handed to `ops.main()` inherits from one
+that isn't in the charm's source or its vendored libraries, because
+shared base classes such as those in `ops_sunbeam` and `paas_charm`
+observe the event for the charm. Reads in vendored libraries and tests
+are outside the charm's own source.
+
+Reference: <https://canonical.com/juju/docs/ops/latest/howto/manage-secrets/>
 
 ## LIBRARY
 
