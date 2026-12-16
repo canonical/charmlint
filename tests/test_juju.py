@@ -309,3 +309,58 @@ class TestNoSecretChangedObserver:
         findings = _hits(tmp_charm)
         assert len(findings) == 1
         assert findings[0].path == "src/reader.py"
+
+    @staticmethod
+    def _with_base(charm_dir: pathlib.Path, imports: str, base: str) -> list[Diagnostic]:
+        """Lint a charm that reads a secret and whose class inherits from *base*."""
+        source = _charm("content = self.model.get_secret(id=x).get_content()")
+        source = source.replace("import ops\n", f"import ops\n{imports}\n", 1)
+        return _lint_source(charm_dir, source.replace("(ops.CharmBase)", f"({base})"))
+
+    def test_base_class_from_a_package_suppresses(self, tmp_charm: pathlib.Path):
+        assert not self._with_base(tmp_charm, "import paas_charm.go", "paas_charm.go.Charm")
+
+    def test_package_base_of_a_local_base_suppresses(self, tmp_charm: pathlib.Path):
+        write_charm_source(
+            tmp_charm,
+            "import ops_sunbeam.charm as sunbeam_charm\n\n\n"
+            "class Base(sunbeam_charm.OSBaseOperatorCharm):\n    pass\n",
+            "base.py",
+            executable=False,
+        )
+        assert not self._with_base(tmp_charm, "from base import Base", "Base")
+
+    def test_same_named_class_elsewhere_is_not_the_base(self, tmp_charm: pathlib.Path):
+        write_charm_source(tmp_charm, "class Charm:\n    pass\n", "unrelated.py", executable=False)
+        assert not self._with_base(tmp_charm, "import paas_charm.go", "paas_charm.go.Charm")
+
+    def test_base_class_in_the_charm_flagged(self, tmp_charm: pathlib.Path):
+        write_charm_source(
+            tmp_charm,
+            "import abc\n\nimport ops\n\n\nclass Base(ops.CharmBase, abc.ABC):\n    pass\n",
+            "state.py",
+            executable=False,
+        )
+        assert len(self._with_base(tmp_charm, "from state import Base", "Base")) == 1
+
+    def test_base_class_in_a_vendored_library_flagged(self, tmp_charm: pathlib.Path):
+        self._vendored_base(tmp_charm, "pass")
+        imports = "from charms.data_platform_libs.v0.data_models import TypedCharmBase"
+        assert len(self._with_base(tmp_charm, imports, "TypedCharmBase[dict]")) == 1
+
+    def test_vendored_base_class_that_observes_suppresses(self, tmp_charm: pathlib.Path):
+        self._vendored_base(tmp_charm, "self.framework.observe(self.on.secret_changed, self._x)")
+        imports = "from charms.data_platform_libs.v0.data_models import TypedCharmBase"
+        assert not self._with_base(tmp_charm, imports, "TypedCharmBase[dict]")
+
+    @staticmethod
+    def _vendored_base(charm_dir: pathlib.Path, statement: str) -> None:
+        lib_dir = charm_dir / "lib" / "charms" / "data_platform_libs" / "v0"
+        lib_dir.mkdir(parents=True)
+        (lib_dir / "data_models.py").write_text(
+            "from typing import Generic, TypeVar\n\nimport ops\n\nT = TypeVar('T')\n\n\n"
+            "class TypedCharmBase(ops.CharmBase, Generic[T]):\n"
+            "    def __init__(self, *args):\n"
+            "        super().__init__(*args)\n"
+            f"        {statement}\n"
+        )

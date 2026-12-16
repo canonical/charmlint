@@ -877,8 +877,12 @@ anchored at its first read.
 The rule stays quiet wherever the charm might already handle the event:
 a literal `secret-changed` observer; any `<...>.on.secret_changed`
 reference; an observer whose event could not be decoded; or a helper
-whose name starts with `observe` that may wire it dynamically. Reads
-in vendored libraries and tests are outside the charm's own source.
+whose name starts with `observe` that may wire it dynamically. It's
+also quiet when the class handed to `ops.main()` inherits from one
+that isn't in the charm's source or its vendored libraries, because
+shared base classes such as those in `ops_sunbeam` and `paas_charm`
+observe the event for the charm. Reads in vendored libraries and tests
+are outside the charm's own source.
 
 Reference: <https://canonical.com/juju/docs/ops/latest/howto/manage-secrets/>
 

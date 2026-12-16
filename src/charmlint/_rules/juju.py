@@ -1,6 +1,8 @@
 """Juju-ness rules: using Juju's and ops' own APIs the way they expect."""
 
 import ast
+import pathlib
+from collections.abc import Iterable
 
 from .. import _ast
 from .. import _models as models
@@ -12,6 +14,9 @@ _CHANGED_EVENT = "secret_changed"
 # gives the two that ops also offers as class methods on ``Secret``.
 _CONTENT_READS = frozenset({"get_content", "peek_content"})
 _OPS_SECRET_CALLS = frozenset({"ops.Secret.get_content", "ops.Secret.peek_content"})
+
+# Top-level modules whose classes observe nothing for the charms built on them.
+_PLAIN_BASE_MODULES = frozenset({"abc", "object", "ops", "typing"})
 
 
 class NoSecretChangedObserver(Rule):
@@ -43,8 +48,12 @@ class NoSecretChangedObserver(Rule):
     The rule stays quiet wherever the charm might already handle the event:
     a literal ``secret-changed`` observer; any ``<...>.on.secret_changed``
     reference; an observer whose event could not be decoded; or a helper
-    whose name starts with ``observe`` that may wire it dynamically. Reads
-    in vendored libraries and tests are outside the charm's own source.
+    whose name starts with ``observe`` that may wire it dynamically. It's
+    also quiet when the class handed to ``ops.main()`` inherits from one
+    that isn't in the charm's source or its vendored libraries, because
+    shared base classes such as those in ``ops_sunbeam`` and ``paas_charm``
+    observe the event for the charm. Reads in vendored libraries and tests
+    are outside the charm's own source.
     """
 
     category = "JUJU"
@@ -70,7 +79,7 @@ class NoSecretChangedObserver(Rule):
             for call in sorted(module.walk(ast.Call), key=lambda c: (c.lineno, c.col_offset)):
                 if first is None and _reads_content(call, imports, variables):
                     first = (module, call)
-        if first is None:
+        if first is None or _base_may_observe(context):
             return []
         module, call = first
         return [
@@ -131,6 +140,70 @@ def _has_opaque_observe(module: models.Module) -> bool:
         if name is not None and name.startswith("observe") and id(call) not in decoded:
             return True
     return False
+
+
+def _base_may_observe(context: models.CharmContext) -> bool:
+    """Whether the charm class may inherit a ``secret-changed`` observer.
+
+    Follows the bases of each class handed to ``ops.main()``. One that
+    isn't in the charm's files comes from a package charmlint can't read,
+    so it may observe the event. One in a vendored library can be read.
+    """
+    modules = list(
+        context.modules(models.Scope.SRC, models.Scope.OWNED_LIB, models.Scope.VENDORED_LIB)
+    )
+    pending: list[tuple[models.Module, ast.ClassDef]] = []
+    for module in context.charm_sources():
+        imports = _ast.Imports.of(module)
+        for call in module.walk(ast.Call):
+            if _ast.call_target(call, imports) in _ast.OPS_MAIN_TARGETS and call.args:
+                name = imports.resolve(call.args[0])
+                if name is not None:
+                    pending.extend(_find_class(name, module, modules))
+    seen: set[int] = set()
+    while pending:
+        module, node = pending.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if module.scope is models.Scope.VENDORED_LIB and _mentions_secret_changed(module):
+            return True
+        imports = _ast.Imports.of(module)
+        for base in node.bases:
+            # ``TypedCharmBase[CharmConfig]`` inherits from ``TypedCharmBase``.
+            name = imports.resolve(base.value if isinstance(base, ast.Subscript) else base)
+            if name is not None and name.partition(".")[0] in _PLAIN_BASE_MODULES:
+                continue
+            found = _find_class(name, module, modules) if name is not None else []
+            if not found:
+                return True
+            pending.extend(found)
+    return False
+
+
+def _find_class(
+    name: str, module: models.Module, modules: Iterable[models.Module]
+) -> list[tuple[models.Module, ast.ClassDef]]:
+    """The definitions that *name*, as resolved in *module*, may refer to.
+
+    A dotted name has to be in a file or package named like the module it
+    was imported from, so that ``paas_charm.go.Charm`` doesn't match an
+    unrelated ``Charm``. A bare one is in *module* itself, or else came from
+    a relative import, which could be any of *modules*.
+    """
+    parent, _, class_name = name.rpartition(".")
+    if not parent:
+        own = [(module, node) for node in module.walk(ast.ClassDef) if node.name == class_name]
+        if own:
+            return own
+    package = parent.rpartition(".")[2]
+    return [
+        (candidate, node)
+        for candidate in modules
+        if not package or package in pathlib.PurePosixPath(candidate.path).with_suffix("").parts
+        for node in candidate.walk(ast.ClassDef)
+        if node.name == class_name
+    ]
 
 
 def _secret_variables(module: models.Module) -> set[str]:
