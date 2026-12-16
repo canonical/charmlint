@@ -218,6 +218,45 @@ class TestDocumentationRules:
         report = lint(tmp_charm)
         assert "DOCUMENTATION-001" in {d.rule_id for d in report}
 
+    def test_readme_at_repo_root(self, tmp_path: pathlib.Path):
+        charm = _monorepo_charm(tmp_path)
+        (tmp_path / "README.md").write_text("# Hello\n")
+        report = lint(charm)
+        assert "DOCUMENTATION-001" not in {d.rule_id for d in report}
+
+    def test_readme_above_charm_outside_a_repo_flagged(self, tmp_path: pathlib.Path):
+        charm = tmp_path / "charms" / "app"
+        charm.mkdir(parents=True)
+        write_charmcraft_yaml(charm, {"name": "app"})
+        (tmp_path / "README.md").write_text("# Hello\n")
+        report = lint(charm)
+        assert "DOCUMENTATION-001" in {d.rule_id for d in report}
+
+    def test_readme_in_reactive_layer(self, tmp_charm: pathlib.Path):
+        _reactive_charm(tmp_charm)
+        (tmp_charm / "src" / "README.md").write_text("# Hello\n")
+        report = lint(tmp_charm)
+        assert "DOCUMENTATION-001" not in {d.rule_id for d in report}
+
+
+def _monorepo_charm(repo: pathlib.Path) -> pathlib.Path:
+    """Make *repo* a git repository holding one charm under ``charms/``."""
+    (repo / ".git").mkdir()
+    charm = repo / "charms" / "app"
+    charm.mkdir(parents=True)
+    write_charmcraft_yaml(charm, {"name": "app"})
+    return charm
+
+
+def _reactive_charm(charm_dir: pathlib.Path) -> None:
+    """Make *charm_dir* a reactive charm built from its ``src/`` layer."""
+    write_charmcraft_yaml(
+        charm_dir,
+        {"name": "test", "parts": {"charm": {"plugin": "reactive", "source": "src"}}},
+    )
+    (charm_dir / "src").mkdir(exist_ok=True)
+    (charm_dir / "src" / "layer.yaml").write_text("includes: ['layer:basic']\n")
+
 
 # A documentation host may throttle or hiccup; that is not a broken
 # reference. Only a settled non-2xx answer counts as a failure.
@@ -279,6 +318,16 @@ class TestStructureRules:
         str001 = [d for d in report if d.rule_id == "STRUCTURE-001"]
         assert len(str001) == 1
         assert "both" in str001[0].message.lower()
+        assert str001[0].path == "LICENCE"
+
+    def test_both_licence_spellings_at_repo_root_flagged(self, tmp_path: pathlib.Path):
+        charm = _monorepo_charm(tmp_path)
+        (tmp_path / "LICENSE").write_text("Apache-2.0\n")
+        (tmp_path / "LICENCE").write_text("Apache-2.0\n")
+        report = lint(charm)
+        [str001] = [d for d in report if d.rule_id == "STRUCTURE-001"]
+        assert "both" in str001.message.lower()
+        assert str001.path == "../../LICENCE"
 
     def test_empty_licence_flagged(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test"})
@@ -289,6 +338,98 @@ class TestStructureRules:
     def test_licence_directory_flagged(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test"})
         (tmp_charm / "LICENSE").mkdir()
+        report = lint(tmp_charm)
+        assert "STRUCTURE-001" in {d.rule_id for d in report}
+
+    @pytest.mark.parametrize("name", ["LICENSE.md", "LICENSE.MD", "LICENCE.txt", "COPYING.txt"])
+    def test_licence_with_extension_accepted(self, tmp_charm: pathlib.Path, name: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / name).write_text("Apache-2.0\n")
+        report = lint(tmp_charm)
+        assert "STRUCTURE-001" not in {d.rule_id for d in report}
+
+    @pytest.mark.parametrize("name", ["LICENSE.rst", "license.md", "LICENSE.md.bak"])
+    def test_licence_with_other_name_flagged(self, tmp_charm: pathlib.Path, name: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / name).write_text("Apache-2.0\n")
+        report = lint(tmp_charm)
+        assert "STRUCTURE-001" in {d.rule_id for d in report}
+
+    def test_licence_md_at_repo_root(self, tmp_path: pathlib.Path):
+        charm = _monorepo_charm(tmp_path)
+        (tmp_path / "LICENSE.md").write_text("Apache-2.0\n")
+        report = lint(charm)
+        assert "STRUCTURE-001" not in {d.rule_id for d in report}
+
+    def test_both_spellings_with_an_extension_not_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / "LICENSE").write_text("Apache-2.0\n")
+        (tmp_charm / "LICENCE.md").write_text("Apache-2.0\n")
+        report = lint(tmp_charm)
+        assert "STRUCTURE-001" not in {d.rule_id for d in report}
+
+    def test_empty_licence_md_reported_as_empty(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / "LICENSE.md").write_text("")
+        report = lint(tmp_charm)
+        [str001] = [d for d in report if d.rule_id == "STRUCTURE-001"]
+        assert str001.message == "LICENSE.md file is empty"
+        assert str001.path == "LICENSE.md"
+
+    def test_copying_accepted(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / "COPYING").write_text("GPL-3.0\n")
+        report = lint(tmp_charm)
+        assert "STRUCTURE-001" not in {d.rule_id for d in report}
+
+    @pytest.mark.parametrize("name", ["LICENSE", "LICENCE", "COPYING"])
+    def test_empty_licence_reported_as_empty(self, tmp_charm: pathlib.Path, name: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / name).write_text("")
+        report = lint(tmp_charm)
+        [str001] = [d for d in report if d.rule_id == "STRUCTURE-001"]
+        assert str001.message == f"{name} file is empty"
+        assert str001.path == name
+
+    def test_empty_licence_in_reactive_layer_reported_as_empty(self, tmp_charm: pathlib.Path):
+        _reactive_charm(tmp_charm)
+        (tmp_charm / "src" / "LICENSE").write_text("")
+        report = lint(tmp_charm)
+        [str001] = [d for d in report if d.rule_id == "STRUCTURE-001"]
+        assert str001.message == "LICENSE file is empty"
+        assert str001.path == "src/LICENSE"
+
+    def test_empty_licence_at_repo_root_reported_as_empty(self, tmp_path: pathlib.Path):
+        charm = _monorepo_charm(tmp_path)
+        (tmp_path / "LICENSE").write_text("")
+        report = lint(charm)
+        [str001] = [d for d in report if d.rule_id == "STRUCTURE-001"]
+        assert str001.message == "LICENSE file is empty"
+        assert str001.path == "../../LICENSE"
+
+    def test_licence_at_repo_root(self, tmp_path: pathlib.Path):
+        charm = _monorepo_charm(tmp_path)
+        (tmp_path / "LICENSE").write_text("Apache-2.0\n")
+        report = lint(charm)
+        assert "STRUCTURE-001" not in {d.rule_id for d in report}
+
+    def test_licence_above_charm_outside_a_repo_flagged(self, tmp_path: pathlib.Path):
+        charm = tmp_path / "charms" / "app"
+        charm.mkdir(parents=True)
+        write_charmcraft_yaml(charm, {"name": "app"})
+        (tmp_path / "LICENSE").write_text("Apache-2.0\n")
+        report = lint(charm)
+        assert "STRUCTURE-001" in {d.rule_id for d in report}
+
+    def test_licence_in_reactive_layer(self, tmp_charm: pathlib.Path):
+        _reactive_charm(tmp_charm)
+        (tmp_charm / "src" / "LICENSE").write_text("Apache-2.0\n")
+        report = lint(tmp_charm)
+        assert "STRUCTURE-001" not in {d.rule_id for d in report}
+
+    def test_licence_in_src_of_non_reactive_charm_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / "src" / "LICENSE").write_text("Apache-2.0\n")
         report = lint(tmp_charm)
         assert "STRUCTURE-001" in {d.rule_id for d in report}
 
@@ -313,6 +454,43 @@ class TestStructureRules:
         write_charmcraft_yaml(tmp_charm, {"name": "test"})
         (tmp_charm / "icon.svg").mkdir()
         report = lint(tmp_charm)
+        assert "STRUCTURE-002" in {d.rule_id for d in report}
+
+    def test_icon_in_reactive_layer(self, tmp_charm: pathlib.Path):
+        _reactive_charm(tmp_charm)
+        (tmp_charm / "src" / "icon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>\n')
+        report = lint(tmp_charm)
+        assert "STRUCTURE-002" not in {d.rule_id for d in report}
+
+    def test_icon_in_layer_built_by_override_build(self, tmp_charm: pathlib.Path):
+        # Some charms run charm-tools themselves from a nil part rather than
+        # through the reactive plugin, and the layer is packed all the same.
+        write_charmcraft_yaml(
+            tmp_charm,
+            {
+                "name": "test",
+                "parts": {"charm": {"plugin": "nil", "override-build": "charm build"}},
+            },
+        )
+        (tmp_charm / "src").mkdir(exist_ok=True)
+        (tmp_charm / "src" / "layer.yaml").write_text("includes: ['layer:basic']\n")
+        (tmp_charm / "src" / "icon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>\n')
+        report = lint(tmp_charm)
+        assert "STRUCTURE-002" not in {d.rule_id for d in report}
+
+    def test_icon_in_src_without_layer_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / "src").mkdir(exist_ok=True)
+        (tmp_charm / "src" / "icon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>\n')
+        report = lint(tmp_charm)
+        assert "STRUCTURE-002" in {d.rule_id for d in report}
+
+    def test_icon_at_repo_root_flagged(self, tmp_path: pathlib.Path):
+        # charmcraft packs icon.svg from the charm directory, so one at the
+        # top of a monorepo never reaches the charm.
+        charm = _monorepo_charm(tmp_path)
+        (tmp_path / "icon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>\n')
+        report = lint(charm)
         assert "STRUCTURE-002" in {d.rule_id for d in report}
 
     def test_no_type_annotations(self, tmp_charm: pathlib.Path):

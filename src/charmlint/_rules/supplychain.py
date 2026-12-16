@@ -312,7 +312,7 @@ class OciImageMissingUpstreamSource(Rule):
         # `upstream-source` names the image the resource is built from, so
         # it has nothing to say about an image this repository builds
         # itself: for those the build recipe is the record of provenance.
-        local = _locally_built_images(context.charm_dir)
+        local = _locally_built_images(context.charm_dir, context.repo_root())
         diagnostics: list[models.Diagnostic] = []
         for name, resource in candidates:
             stem = _normalise_image_name(name)
@@ -396,7 +396,7 @@ def _normalise_image_name(name: object) -> str:
     return str(name).replace("_", "-").lower()
 
 
-def _locally_built_images(charm_dir: pathlib.Path) -> set[str]:
+def _locally_built_images(charm_dir: pathlib.Path, repo_root: pathlib.Path) -> set[str]:
     """Return the names of images this repository builds for itself.
 
     A rock or Dockerfile in the charm directory, or up to two levels
@@ -410,7 +410,7 @@ def _locally_built_images(charm_dir: pathlib.Path) -> set[str]:
     """
     charm_dir = charm_dir.resolve()
     names: set[str] = set()
-    for root in {charm_dir, _repo_root(charm_dir)}:
+    for root in {charm_dir, repo_root}:
         for depth in ("", "*/", "*/*/"):
             for rockcraft in root.glob(f"{depth}rockcraft.yaml"):
                 try:
@@ -427,15 +427,3 @@ def _locally_built_images(charm_dir: pathlib.Path) -> set[str]:
             for dockerfile in root.glob(f"{depth}Dockerfile"):
                 names.add(_normalise_image_name(dockerfile.parent.name))
     return names
-
-
-def _repo_root(charm_dir: pathlib.Path) -> pathlib.Path:
-    """Return the root of the git repository holding the charm.
-
-    Falls back to the charm directory itself when it is not in a git
-    repository, so the search never wanders further than it would have.
-    """
-    for directory in (charm_dir, *charm_dir.parents):
-        if (directory / ".git").exists():
-            return directory
-    return charm_dir
