@@ -58,16 +58,51 @@ class _OpsDependency:
     #: ``tomllib`` discards positions, so a finding there anchors to
     #: the file.
     line: int | None
+    # Whether it is a direct reference (``ops @ git+https://...``, or a
+    # Poetry ``git``, ``url``, ``path`` or ``file`` table) rather than a version
+    # specifier. There is no ``==`` to replace in one, so it is never
+    # exactly pinned.
+    direct: bool = False
+    # Whether it is a direct reference that follows a branch rather than a
+    # revision: a git URL with no ``@<ref>`` or with a usual branch name
+    # such as ``@main``, a branch archive URL, or a Poetry ``git`` table
+    # with no ``tag`` and no ``rev`` other than a usual branch name (a
+    # ``branch`` moves). It installs whatever the branch holds on the day,
+    # which is as unpinned as a dependency gets.
+    floating_git: bool = False
 
     @property
     def is_unpinned(self) -> bool:
         """Whether it carries no version constraint at all."""
+        if self.direct:
+            return self.floating_git
         return not self.specifier or self.specifier == "*"
 
     @property
     def is_exact(self) -> bool:
-        """Whether it is pinned to a single version with ``==``."""
-        return self.specifier.startswith("==")
+        """Whether it is pinned to a single version with ``==`` or ``===``.
+
+        A wildcard such as ``==2.*`` is a prefix match, which is a
+        range, not a pin, and a Poetry ``||`` union allows more than one
+        version.
+        """
+        if self.direct or "||" in self.specifier:
+            return False
+        return any(
+            clause.strip().startswith("==") and not clause.strip().endswith(".*")
+            for clause in self.specifier.split(",")
+        )
+
+    @property
+    def is_runtime(self) -> bool:
+        """Whether it was declared where the charm's build installs from.
+
+        That is ``project.dependencies``, Poetry's main
+        ``dependencies`` table, or a requirements file the build plugin
+        reads (whose section is the file itself). Optional dependencies
+        and dependency groups are where test and lint tooling lives.
+        """
+        return self.section in _RUNTIME_SECTIONS or self.section == self.source
 
     @property
     def is_test_only(self) -> bool:
@@ -78,8 +113,12 @@ class _OpsDependency:
         rule has anything useful to say about it: a test harness wants
         the version the tests were written against, not a range chosen
         so security fixes flow into production.
+
+        The extra only means that outside the runtime sections, though.
+        ``ops[tracing,testing]`` in ``project.dependencies`` still
+        ships ``ops`` in the charm, so it is the runtime declaration.
         """
-        return "testing" in self.extras
+        return "testing" in self.extras and not self.is_runtime
 
     @property
     def where(self) -> str:
@@ -104,9 +143,26 @@ def _parse_pep508(
     match = _PEP508_RE.match(entry)
     if match is None or _dependencies.normalise(match.group("name")) != "ops":
         return None
+    rest = match.group("rest").strip()
+    if rest.startswith("@"):
+        # A direct reference. Its URL can itself contain a `;`, so a marker
+        # only starts at whitespace, which a URL can't contain.
+        url = rest[1:].split(maxsplit=1)[:1]
+        return _OpsDependency(
+            specifier=rest,
+            extras=_split_extras(match.group("extras")),
+            source=source,
+            section=section,
+            line=line,
+            direct=True,
+            floating_git=bool(url) and _is_floating_git_url(url[0]),
+        )
     # Drop any environment marker: `ops>=2.23; python_version < "3.12"`
     # constrains when the dependency applies, not which versions satisfy it.
-    specifier = match.group("rest").split(";", 1)[0].strip()
+    specifier = rest.split(";", 1)[0].strip()
+    # PEP 508 still allows the old parenthesised form, `ops (==2.17.0)`.
+    if specifier.startswith("(") and specifier.endswith(")"):
+        specifier = specifier[1:-1].strip()
     return _OpsDependency(
         specifier=specifier,
         extras=_split_extras(match.group("extras")),
@@ -116,22 +172,83 @@ def _parse_pep508(
     )
 
 
+# Refs that are almost always a branch. A branch can't be told from a tag
+# by its name in general, so any other ref is taken as a revision.
+_BRANCH_REFS = frozenset({"main", "master", "HEAD", "develop"})
+
+_ARCHIVE_REF = re.compile(r"/archive/(?:refs/heads/)?(?P<ref>[^/]+?)\.(?:zip|tar\.gz)$")
+
+
+def _is_floating_git_url(url: str) -> bool:
+    """Whether a PEP 508 direct-reference URL follows a branch.
+
+    ``git+https://github.com/canonical/operator@2.17.0`` names a ref;
+    ``git+https://github.com/canonical/operator`` follows the default
+    branch, and so does ``...@main``. The ``user@`` of an SSH URL sits
+    before the path, so only an ``@`` in the path counts. A GitHub
+    archive URL follows a branch when it says ``refs/heads/``, or names
+    one of the usual branches.
+    """
+    url = url.split("#", 1)[0]
+    if not url.startswith("git+"):
+        if "/archive/refs/heads/" in url:
+            return True
+        match = _ARCHIVE_REF.search(url)
+        return match is not None and match.group("ref") in _BRANCH_REFS
+    _, _, rest = url.partition("://")
+    _, _, path = rest.partition("/")
+    if "@" not in path:
+        return True
+    return path.rsplit("@", 1)[1] in _BRANCH_REFS
+
+
+# Keys of a Poetry dependency table that make it a direct reference
+# rather than a version requirement.
+_POETRY_DIRECT_KEYS = frozenset({"git", "url", "path", "file"})
+
+
 def _parse_poetry(value: Any, source: str, section: str) -> _OpsDependency:
     """Parse a Poetry dependency value (bare string, or table with ``version``)."""
+    direct = floating_git = False
     if isinstance(value, dict):
         specifier = str(value.get("version", ""))
         extras = value.get("extras")
         extras = tuple(str(e) for e in extras) if isinstance(extras, list) else ()
+        direct = not specifier and any(key in value for key in _POETRY_DIRECT_KEYS)
+        floating_git = direct and _is_floating_poetry_table(value)
     else:
         specifier = str(value)
         extras = ()
+    specifier = specifier.strip()
+    # Poetry reads a bare version, `ops = "2.17.0"`, and `=2.17.0` as an
+    # exact pin. Normalise both to the PEP 440 spelling so `is_exact` sees
+    # them. A `||` union allows more than one version, so it is left alone.
+    if "||" not in specifier:
+        if specifier[:1].isdigit():
+            specifier = f"=={specifier}"
+        elif specifier.startswith("=") and not specifier.startswith("=="):
+            specifier = f"=={specifier[1:].strip()}"
     return _OpsDependency(
-        specifier=specifier.strip(),
+        specifier=specifier,
         extras=extras,
         source=source,
         section=section,
         line=None,
+        direct=direct,
+        floating_git=floating_git,
     )
+
+
+def _is_floating_poetry_table(value: dict[str, Any]) -> bool:
+    """Whether a Poetry direct-reference table follows a branch.
+
+    A ``git`` table does unless it names a ``tag``, or a ``rev`` that
+    isn't one of the usual branches (a ``branch`` moves). A ``url`` table
+    does when the URL is a branch's archive.
+    """
+    if "git" in value:
+        return "tag" not in value and str(value.get("rev", "HEAD")) in _BRANCH_REFS
+    return _is_floating_git_url(str(value.get("url", "")))
 
 
 def _split_extras(extras: str | None) -> tuple[str, ...]:
@@ -142,13 +259,25 @@ def _split_extras(extras: str | None) -> tuple[str, ...]:
     return tuple(part for part in stripped if part)
 
 
-def _find_ops_in_pyproject(data: dict[str, Any]) -> _OpsDependency | None:
+# The ``pyproject.toml`` sections a charm's build installs from.
+_RUNTIME_SECTIONS = frozenset({"project.dependencies", "tool.poetry.dependencies"})
+
+
+def _find_ops_in_pyproject(
+    data: dict[str, Any], *, runtime: bool | None = None
+) -> _OpsDependency | None:
     """Look for an ``ops`` dependency across the common pyproject.toml layouts.
 
     *data* is the charm's parsed ``pyproject.toml``, read once by the
     linter core. ``None`` means no ``ops`` dependency appears in any
-    known location.
+    known location. *runtime* restricts the search to the runtime
+    sections (``True``) or to the rest (``False``); ``None`` searches
+    both, runtime sections first.
     """
+    if runtime is None:
+        return _find_ops_in_pyproject(data, runtime=True) or _find_ops_in_pyproject(
+            data, runtime=False
+        )
     source = "pyproject.toml"
     for declaration in _dependencies.pyproject_declarations(data):
         if declaration.name != "ops":
@@ -157,8 +286,9 @@ def _find_ops_in_pyproject(data: dict[str, Any]) -> _OpsDependency | None:
             dep = _parse_pep508(declaration.requirement, source, declaration.section)
         else:
             dep = _parse_poetry(declaration.poetry_value, source, declaration.section)
-        if dep is not None and not dep.is_test_only:
-            return dep
+        if dep is None or dep.is_runtime != runtime or dep.is_test_only:
+            continue
+        return dep
     return None
 
 
@@ -171,15 +301,12 @@ def _find_ops_in_requirements(
     ``requirements.txt`` because that is the file almost every charm
     uses, but the ``python`` plugin lets a charm name its requirements
     files itself, and a finding should point at the file the charm
-    actually declared rather than at one it does not have.
+    actually declared rather than at one it does not have. ``-r``
+    includes are followed, and a finding in one names the included file.
     """
-    try:
-        text = requirements.read_text()
-    except OSError:
-        return None
-    for lineno, requirement in _dependencies.requirement_lines(text):
-        dep = _parse_pep508(requirement, name, name, lineno)
-        if dep is not None and not dep.is_test_only:
+    for source, lineno, requirement in _dependencies.walk_requirements(requirements, name):
+        dep = _parse_pep508(requirement, source, source, lineno)
+        if dep is not None:
             return dep
     return None
 
@@ -227,6 +354,30 @@ def _dependency_part(metadata: models.Yaml) -> tuple[str, models.Yaml] | None:
     return None
 
 
+# The charm plugin's keys for packages it installs by name, listed in
+# ``charmcraft.yaml`` itself rather than in a requirements file. The
+# plugin installs these before the requirements files.
+_CHARM_PLUGIN_PACKAGE_KEYS = ("charm-binary-python-packages", "charm-python-packages")
+
+
+def _find_ops_in_charm_plugin_packages(context: models.CharmContext) -> _OpsDependency | None:
+    """Look for ``ops`` among the packages the charm plugin installs by name."""
+    found = _dependency_part(context.metadata)
+    if found is None:
+        return None
+    plugin, part = found
+    if plugin != "charm":
+        return None
+    for key in _CHARM_PLUGIN_PACKAGE_KEYS:
+        for entry in part.get(key).elements or ():
+            if not isinstance(entry.value, str):
+                continue
+            dep = _parse_pep508(entry.value, entry.source, entry.source, entry.line)
+            if dep is not None:
+                return dep
+    return None
+
+
 def _requirements_files(context: models.CharmContext) -> tuple[tuple[pathlib.Path, str], ...]:
     """Return the requirements files the charm's build plugin actually reads.
 
@@ -242,12 +393,14 @@ def _requirements_files(context: models.CharmContext) -> tuple[tuple[pathlib.Pat
     plugin, part = found
     if plugin in _LOCKFILE_PLUGINS:
         return ()
-    if plugin == "python":
-        # The python plugin names its own requirements files, and a
-        # charm using it need not call them requirements.txt.
+    # The python plugin names its own requirements files, as does the
+    # charm plugin, and a charm using either need not call them
+    # requirements.txt.
+    key = {"python": "python-requirements", "charm": "charm-requirements"}.get(plugin)
+    if key is not None:
         declared = tuple(
             (context.charm_dir / str(entry.value), str(entry.value))
-            for entry in part.get("python-requirements").elements or ()
+            for entry in part.get(key).elements or ()
             if entry.value
         )
         if declared:
@@ -278,17 +431,40 @@ def _find_ops_dep(context: models.CharmContext) -> _OpsDependency | None:
     declare it at all do so twice or more, almost always runtime
     ``ops`` alongside ``ops[testing]`` in a test group — so
     :attr:`_OpsDependency.is_test_only` declarations are stepped over
-    rather than returned. ``pyproject.toml`` wins over the requirements
-    files when both are present, and which requirements files those are
-    is decided by the charm's build plugin — see
-    :func:`_requirements_files`.
+    rather than returned.
+
+    The search runs from the places the built charm installs ``ops``
+    from to the places it does not: the runtime sections of
+    ``pyproject.toml``, then the charm plugin's named packages, then
+    the requirements files the charm's build plugin reads (see
+    :func:`_requirements_files`), and only then the optional
+    dependencies and groups of ``pyproject.toml``. A ``==`` pin in a
+    ``unit`` group therefore doesn't hide the range in
+    ``requirements.txt`` that actually ships.
+
+    A named package with no specifier is only kept as a fallback. Listing
+    ``ops`` in ``charm-binary-python-packages`` is usually about getting a
+    wheel, and the plugin installs the requirements files after the named
+    packages, so a version there is the one the charm ends up with.
     """
     if context.pyproject is not None:
-        dep = _find_ops_in_pyproject(context.pyproject)
+        dep = _find_ops_in_pyproject(context.pyproject, runtime=True)
         if dep is not None:
             return dep
 
-    return _find_ops_requirements(_requirements_files(context))
+    plugin_dep = _find_ops_in_charm_plugin_packages(context)
+    if plugin_dep is not None and not plugin_dep.is_unpinned:
+        return plugin_dep
+
+    dep = _find_ops_requirements(_requirements_files(context))
+    if dep is not None:
+        return dep
+
+    if plugin_dep is not None:
+        return plugin_dep
+    if context.pyproject is not None:
+        return _find_ops_in_pyproject(context.pyproject, runtime=False)
+    return None
 
 
 class OciImageMissingUpstreamSource(Rule):
@@ -339,7 +515,7 @@ class OciImageMissingUpstreamSource(Rule):
 
 
 class OpsDependencyUnpinned(Rule):
-    """Flag an ``ops`` dependency with no version specifier."""
+    """Flag an ``ops`` dependency with no version specifier, or a direct reference that follows a branch."""
 
     category = "SUPPLYCHAIN"
     number = 5
@@ -351,6 +527,20 @@ class OpsDependencyUnpinned(Rule):
         dep = _find_ops_dep(context)
         if dep is None or not dep.is_unpinned:
             return []
+        if dep.floating_git:
+            return [
+                self.diagnostic(
+                    f"ops dependency follows a branch rather than a revision{dep.where} — "
+                    "it installs whatever the branch holds at build time",
+                    path=dep.source,
+                    line=dep.line,
+                    fix_hint=(
+                        "Pin a commit (`@<sha>` on a git URL, the commit's archive URL, "
+                        "or `rev = ...` in Poetry), "
+                        "or depend on a released range, e.g. `ops>=2.23,<4`"
+                    ),
+                )
+            ]
         return [
             self.diagnostic(
                 f"ops dependency has no version specifier{dep.where} — "
@@ -364,12 +554,12 @@ class OpsDependencyUnpinned(Rule):
 
 
 class OpsDependencyExactlyPinned(Rule):
-    """Flag an ``ops`` dependency pinned with ``==``."""
+    """Flag an ``ops`` dependency that is pinned to a single version."""
 
     category = "SUPPLYCHAIN"
     number = 6
     name = "ops-dependency-exactly-pinned"
-    description = "ops dependency pinned with `==`"
+    description = "ops dependency is exactly pinned"
     default_severity = models.Severity.INFO
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
@@ -378,12 +568,12 @@ class OpsDependencyExactlyPinned(Rule):
             return []
         return [
             self.diagnostic(
-                f"ops dependency is exactly pinned (`==`){dep.where} — "
+                f"ops dependency is exactly pinned{dep.where} — "
                 "prefer a version range so security fixes flow in "
                 "without a manual bump",
                 path=dep.source,
                 line=dep.line,
-                fix_hint="Replace the `==` pin with a range, e.g. `ops>=2.23,<4`",
+                fix_hint="Replace the exact pin with a range, e.g. `ops>=2.23,<4`",
             )
         ]
 
