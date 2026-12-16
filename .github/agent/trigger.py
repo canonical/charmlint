@@ -350,6 +350,13 @@ def branch_exists(number: int) -> bool:
     return proc.returncode == 0
 
 
+def open_pr(number: int) -> int | None:
+    """The open PR from the issue's agent branch, whoever opened it, if there is one."""
+    owner = REPO.split("/")[0]
+    prs = gh(f"repos/{REPO}/pulls?state=open&head={owner}:agent/issue-{number}")
+    return prs[0]["number"] if prs else None
+
+
 def default_head() -> str:
     return gh(f"repos/{REPO}/commits/{DEFAULT_BRANCH}")["sha"]
 
@@ -378,12 +385,24 @@ def issue_run(number: int, mode: str, out: pathlib.Path, *, approved: dict | Non
     check_not_edited(number, approved["at"], f"Remove and re-apply `{label}` to approve it.")
     if mode == "full":
         if branch_exists(number):
+            if pr := open_pr(number):
+                raise Skip(
+                    f"#{number} already has an open PR, #{pr}",
+                    {
+                        "number": number,
+                        "body": f"#{pr} is already open for this issue, so the agent didn't run. "
+                        "To have the agent revise it, submit a review there that requests "
+                        "changes. To start again from the issue, close that PR, delete its "
+                        f"branch `agent/issue-{number}` and label the issue `{LABEL}` again.",
+                        "remove": [LABEL],
+                    },
+                )
             raise Skip(
                 f"agent/issue-{number} already exists",
                 {
                     "number": number,
-                    "body": f"The branch `agent/issue-{number}` is left from an earlier run, so "
-                    f"the agent didn't run. Delete it and label the issue `{LABEL}` again.",
+                    "body": f"The branch `agent/issue-{number}` is left from an earlier run and "
+                    f"has no open PR, so the agent didn't run. Delete it and label the issue `{LABEL}` again.",
                     "remove": [LABEL],
                 },
             )
