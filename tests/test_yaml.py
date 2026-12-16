@@ -3,6 +3,7 @@
 import pathlib
 
 import pytest
+import yaml
 
 from charmlint import _yaml
 from charmlint._models import Yaml
@@ -63,6 +64,8 @@ class TestLoad:
             ("just a string\n", "top-level YAML value is not a mapping"),
             ("? [a, b]\n: c\n", "invalid mapping key"),
             ("links: &a\n  - *a\n", "recursive node"),
+            ("base: &s 1\nb:\n  <<: *s\n", "expected a mapping or list of mappings for merging"),
+            ("a: &a {x: 1}\nb:\n  <<: [*a, 3]\n", "expected a mapping for merging"),
         ],
     )
     def test_broken_file_raises(self, tmp_path: pathlib.Path, content: str, reason: str):
@@ -127,6 +130,82 @@ class TestLoad:
         elements = node["parts"].elements or []
         assert [e["plugin"].value for e in elements] == ["dump", "nil"]
         assert [e["plugin"].line for e in elements] == [3, 4]
+
+    _MERGE_KEYS = """\
+actions:
+  backup: &act
+    description: Back up.
+    params:
+      target: {type: string}
+  restore:
+    <<: *act
+    description: Restore.
+  both:
+    <<: [*act, {extra: 1}]
+"""
+
+    def test_merge_keys_load_as_pyyaml_does(self, tmp_path: pathlib.Path):
+        node = _yaml.load(_write(tmp_path, "charmcraft.yaml", self._MERGE_KEYS))
+        assert node.value == yaml.safe_load(self._MERGE_KEYS)
+
+    def test_merge_keys_keep_provenance(self, tmp_path: pathlib.Path):
+        # A merged-in key points at where it is written (under the anchor);
+        # a key the mapping sets itself points at its own line, and wins.
+        node = _yaml.load(_write(tmp_path, "charmcraft.yaml", self._MERGE_KEYS))
+        restore = node["actions"]["restore"]
+        assert (restore["description"].value, restore["description"].line) == ("Restore.", 8)
+        assert restore["params"].line == 4
+        assert "<<" not in restore
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param(
+                "one: &one {port: 1, host: a}\ntwo: &two {port: 2, path: /}\n"
+                "both:\n  <<: [*one, *two]\n",
+                id="conflicting-anchors-in-a-list",
+            ),
+            pytest.param(
+                "base: &base {port: 1}\nsvc:\n  port: 2\n  <<: *base\n",
+                id="own-key-before-the-merge",
+            ),
+            pytest.param(
+                "base: &base {port: 1}\nmid: &mid\n  <<: *base\n  host: a\n"
+                "svc:\n  <<: *mid\n  path: /\n",
+                id="merge-of-a-merge",
+            ),
+            pytest.param(
+                "base: &base {port: 1}\nitems:\n  - <<: *base\n    host: a\n  - host: b\n",
+                id="in-a-sequence-item",
+            ),
+            pytest.param(
+                "base: &base\n  summary: From the anchor.\n<<: *base\nname: test\n",
+                id="at-the-top-level",
+            ),
+            pytest.param(
+                "base: &base {port: 1}\nsvc:\n  '<<': *base\n",
+                id="quoted-key-is-not-a-merge",
+            ),
+        ],
+    )
+    def test_merge_key_forms_load_as_pyyaml_does(self, tmp_path: pathlib.Path, content: str):
+        node = _yaml.load(_write(tmp_path, "charmcraft.yaml", content))
+        assert node.value == yaml.safe_load(content)
+
+    def test_merge_of_a_merge_keeps_provenance(self, tmp_path: pathlib.Path):
+        content = """\
+base: &base
+  port: 1
+mid: &mid
+  <<: *base
+  host: a
+items:
+  - <<: *mid
+    path: /
+"""
+        node = _yaml.load(_write(tmp_path, "charmcraft.yaml", content))
+        (item,) = node["items"].elements or []
+        assert [(key, item[key].line) for key in item] == [("port", 2), ("host", 5), ("path", 8)]
 
 
 class TestMerge:
