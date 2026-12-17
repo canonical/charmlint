@@ -391,8 +391,8 @@ def issue_run(number: int, mode: str, out: pathlib.Path, *, approved: dict | Non
                     {
                         "number": number,
                         "body": f"#{pr} is already open for this issue, so the agent didn't run. "
-                        "To have the agent revise it, submit a review there that requests "
-                        "changes. To start again from the issue, close that PR, delete its "
+                        "If the agent opened it, you can ask for a revision by submitting a "
+                        "review there that requests changes. To start again from the issue, close that PR, delete its "
                         f"branch `agent/issue-{number}` and label the issue `{LABEL}` again.",
                         "remove": [LABEL],
                     },
