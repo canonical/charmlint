@@ -103,6 +103,11 @@ class LinkChecker:
             hops.append((url, status))
             if status not in _REDIRECTS or location is None:
                 return Link(tuple(hops))
+            fragment = urllib.parse.urldefrag(url).fragment
+            if fragment and not urllib.parse.urldefrag(location).fragment:
+                # A browser keeps the fragment when the redirect doesn't give
+                # one of its own (RFC 9110, section 10.2.2).
+                location = f"{location}#{fragment}"
             url = location
         # Most likely a loop, so there is no final answer.
         hops.append((url, None))

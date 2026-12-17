@@ -121,6 +121,19 @@ class TestLinkChecker:
         assert link.moved_to == f"{site.base}/b"
         assert link.final_url == f"{site.base}/c"
 
+    @pytest.mark.parametrize(
+        ("location", "expected"),
+        [("/b", "/c#install"), ("/b#other", "/c#other")],
+    )
+    def test_moved_to_keeps_the_fragment(
+        self, site: _Server, checker: _network.LinkChecker, location: str, expected: str
+    ):
+        site.replies["/a"] = [(301, location)]
+        site.replies["/b"] = [(301, "/c")]
+        site.replies["/c"] = [(200, None)]
+        link = _check(checker, f"{site.base}/a#install")
+        assert link.moved_to == f"{site.base}{expected}"
+
     def test_moved_to_a_missing_page(self, site: _Server, checker: _network.LinkChecker):
         site.replies["/a"] = [(301, "/gone")]
         link = _check(checker, f"{site.base}/a")
