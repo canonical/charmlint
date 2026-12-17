@@ -65,7 +65,7 @@ A lint should give the same answer for the same charm, so keep what a rule reads
 
 - The charm directory, and upwards to the root of the git repository that holds it (a monorepo's shared docs or rocks), but no further. Outside a repository, only the charm directory.
 - git, for tracked state that ends up in the packed charm, such as a file's recorded mode. Fall back to the filesystem when there's no repository or no `git`.
-- The network, but only in a rule that sets `needs_network = True`, and only through `context.links`. These rules are off unless the user turns the network on. Never report a problem that might be temporary, such as a timeout or a 429.
+- The network, but only in a rule that sets `needs_network = True`, and only through `context.links` or the `_pypi_attest.py` helper. These rules are off unless the user turns the network on. Never report a problem that might be temporary, such as a timeout or a 429.
 - Nothing else outside the repository.
 
 ## Security

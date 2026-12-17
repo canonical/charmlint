@@ -18,8 +18,8 @@ Requirements:
   other file, and don't delete any. Do not add dependencies.
 - Rule code only parses charm files. Never import, execute or fetch anything
   from a charm, and no `eval`, `exec`, `subprocess` or `importlib`. The only
-  network access is through `context.links`, in a rule with
-  `needs_network = True`.
+  network access is through `context.links` or the `_pypi_attest.py`
+  helper, in a rule with `needs_network = True`.
 - Lay the module out as AGENTS.md says: rule classes first in ID order, then
   helpers in the order they're first called. Reuse `_ast.py` / `_yaml.py`
   helpers and the charm context rather than re-parsing. A new helper goes in
