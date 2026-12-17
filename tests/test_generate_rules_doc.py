@@ -65,4 +65,6 @@ def test_entry_says_when_a_rule_needs_the_network(
 ):
     rule = get_all_rules()["METADATA-001"]
     monkeypatch.setattr(rule, "needs_network", needs_network)
-    assert ("only runs with `--network`" in generate_rules_doc.entry(rule)) is needs_network
+    assert (
+        "only runs when the network is turned on" in generate_rules_doc.entry(rule)
+    ) is needs_network

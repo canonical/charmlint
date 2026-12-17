@@ -73,7 +73,7 @@ config file overrides it per rule.
 """
 
 _NEEDS_NETWORK = (
-    "This rule needs the network, so it only runs with `--network`. "
+    "This rule needs the network, so it only runs when the network is turned on. "
     "See [Rules that need the network](configuration.md#rules-that-need-the-network)."
 )
 
