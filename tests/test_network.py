@@ -132,6 +132,17 @@ class TestLinkChecker:
         site.replies["/b"] = [(302, "/a")]
         assert _check(checker, f"{site.base}/a").missing is None
 
+    @pytest.mark.parametrize("location", ["/b", "file:///etc/hostname"])
+    def test_no_move_without_a_final_answer(
+        self, site: _Server, checker: _network.LinkChecker, location: str
+    ):
+        # A loop between /a and /b, or a move to a URL that isn't requested.
+        site.replies["/a"] = [(301, location)]
+        site.replies["/b"] = [(301, "/a")]
+        link = _check(checker, f"{site.base}/a")
+        assert link.moved_to is None
+        assert link.missing is None
+
     def test_redirect_to_another_scheme_is_not_followed(
         self, site: _Server, checker: _network.LinkChecker
     ):

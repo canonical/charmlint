@@ -30,9 +30,11 @@ _MAX_HOPS = 10
 class Link:
     """Where a URL leads.
 
-    ``hops`` has each URL requested and the status it returned, starting
-    with the original. A status of ``None`` means there was no usable answer:
-    a timeout, a name that didn't resolve, or a server asking us to wait.
+    ``hops`` has each URL and the status it returned, starting with the
+    original. A status of ``None`` means there was no usable answer: a
+    timeout, a name that didn't resolve, a server asking us to wait, or a URL
+    that wasn't requested, because it isn't HTTP or there were too many
+    redirects.
     """
 
     hops: tuple[tuple[str, int | None], ...]
@@ -62,7 +64,11 @@ class Link:
 
         This stops at the first redirect that isn't permanent. It's where
         the link goes now, which may not be a page about the same thing.
+        It's ``None`` if the redirects didn't end in an answer, such as in a
+        loop.
         """
+        if self.hops[-1][1] is None:
+            return None
         target = None
         for (_, status), (following, _) in zip(self.hops, self.hops[1:], strict=False):
             if status not in _PERMANENT:
