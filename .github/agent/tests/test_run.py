@@ -10,6 +10,7 @@ import re
 import subprocess
 import time
 
+import publish
 import pytest
 import run
 from run import (
@@ -244,6 +245,23 @@ def test_a_changed_rule_is_counted_by_everything_it_still_reports() -> None:
     assert "**Totals: 2 findings, 1 FP (50%).**" in block
 
 
+def test_counts_cover_multiple_rules_and_all_current_labels() -> None:
+    common = {"charm": "c", "severity": "warning"}
+    classified = [
+        dict(common, rule_id="R-001", change="kept", label="EXPECTED"),
+        dict(common, rule_id="R-001", change="added", label="TP"),
+        dict(common, rule_id="R-002", change="added", label="UNK"),
+        dict(common, rule_id="R-002", change="added", label="FP"),
+        dict(common, rule_id="R-002", change="removed", label="FP"),
+    ]
+    report = counts_block({"charms": 10, "fatal": 0}, classified)
+    assert "1 with findings, 4 findings, all warning, 3 of them new." in report
+    assert "1 findings no longer reported, 1 of them real problems." in report
+    assert "| R-001 | 1 | 1 | 0 | 0 | 2 |" in report
+    assert "| R-002 | 0 | 0 | 1 | 1 | 2 |" in report
+    assert "**Totals: 4 findings, 1 FP (25%).**" in report
+
+
 @pytest.mark.parametrize(
     ("plan", "verdict"),
     [
@@ -406,7 +424,9 @@ class Stopping(run.Pipeline):
             }
             for n in range(self.fixes + 1)
         ]
-        (self.work / "classified.jsonl").write_text("")
+        (self.work / "classified.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in classified)
+        )
         return classified
 
     def trim(self, plan_md: pathlib.Path, classified: list[dict]) -> list[dict]:
@@ -436,7 +456,9 @@ def git_out(repo: pathlib.Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def stopping(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, stop_at: str) -> Stopping:
+def stopping(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, stop_at: str, *, revise: bool = False
+) -> Stopping:
     repo, work = tmp_path / "repo", tmp_path / "work"
     (repo / "docs" / "reference").mkdir(parents=True)
     work.mkdir()
@@ -453,7 +475,14 @@ def stopping(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, stop_at: s
     plan = work / "01-plan" / "plan.md"
     plan.parent.mkdir()
     plan.write_text("- ID: `R-001`\n- Name: `a-rule`\n")
-    assert pipeline._evaluate_and_review(plan, trim=True) == 0
+    if revise:
+        pipeline.feedback = work / "feedback.md"
+        pipeline.feedback.write_text("Why keep the guard?")
+        monkeypatch.setattr(pipeline, "checks_until_green", lambda: True)
+        monkeypatch.setattr(pipeline, "pi", lambda *a, **kw: "The guard preserves the fallback.")
+        assert pipeline._revise(plan) == 0
+    else:
+        assert pipeline._evaluate_and_review(plan, trim=True) == 0
     assert git_out(repo, "status", "--porcelain") == ""
     return pipeline
 
@@ -473,6 +502,10 @@ def test_a_run_that_stops_before_the_rereview_publishes_the_fix_unchecked(
     meta = (pipeline.work / "meta.json").read_text()
     assert '"outcome": "pr"' in meta
     assert "re-reviewed" in meta
+    assert "Totals:" not in body
+    published = publish.pr_body(pipeline.work, json.loads(meta), 7)
+    assert published.count(publish.CORPUS_START) == published.count(publish.CORPUS_END) == 1
+    assert published.count("**Totals: 2 findings, 0 FP (0%).**") == 1
 
 
 def test_a_run_that_stops_before_a_fix_is_classified_leaves_the_fix_out(
@@ -489,6 +522,25 @@ def test_a_run_that_stops_before_a_fix_is_classified_leaves_the_fix_out(
         in body
     )
     assert "- rule.py: Still wrong." in body
+
+
+def test_revision_keeps_review_prose_and_reports_the_restored_classification(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipeline = stopping(tmp_path, monkeypatch, "classify-2", revise=True)
+    assert git_out(pipeline.repo, "show", "HEAD:rule.py") == "fix = 1"
+    reply = (pipeline.work / "revision-comment.md").read_text()
+    assert "The guard preserves the fallback." in reply
+    assert "Still open:" in reply
+    assert "- rule.py: Still wrong." in reply
+    assert "the agent finished addressing the review" in reply
+    assert "Totals:" not in reply
+
+    classified = run.read_jsonl(pipeline.work / "classified.jsonl")
+    report = counts_block(pipeline.corpus_summary(), classified)
+    assert (pipeline.work / "counts.md").read_text() == report
+    assert "11 charms scanned" in report
+    assert "**Totals: 2 findings, 0 FP (0%).**" in report
 
 
 def test_a_run_that_stops_before_the_review_says_it_wasnt_reviewed(
