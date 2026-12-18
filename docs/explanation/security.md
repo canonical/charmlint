@@ -26,7 +26,7 @@ charmlint treats every charm as hostile input:
 
 - It parses Python with the standard library `ast` module. Charm code, tests, and the `dispatch` script are never imported or run.
 - It loads YAML with PyYAML's safe loader, which builds plain data and can't create arbitrary Python objects. It loads TOML with the standard library `tomllib` module.
-- A file that can't be read or parsed becomes a `FATAL` finding in the report, rather than being skipped. A broken charm can't produce a clean report.
+- If charmlint can't read or parse the charm's YAML metadata, its `pyproject.toml`, or its Python files, it reports a `FATAL` finding and exits with an error. Other files, such as `tox.ini` and `README.md`, are skipped if they can't be read, so a rule that depends on one of them can miss a problem.
 - When charmlint searches a directory for charms, it doesn't follow symbolic links to directories, and it goes no more than three levels deep.
 
 charmlint has one runtime dependency, PyYAML. The charmlint CI checks charmlint's own code and dependencies:
