@@ -15,10 +15,12 @@ charmlint reads a charm's source files and reports what it finds. It runs on a d
 charmlint is a short-lived command, not a daemon. It reads files, prints a report, then exits. Its trust boundaries follow from that position:
 
 - charmlint doesn't trust the charm. It reads the charm's metadata files, such as `charmcraft.yaml` and `metadata.yaml`, its `pyproject.toml`, and the Python files under `src/`, `lib/`, and `tests/`. Some rules also read other files, such as `README.md`, `dispatch`, `tox.ini`, the charm's requirements files, and a `rockcraft.yaml` elsewhere in the same repository. charmlint parses these files. It never imports or runs them.
-- Configuration decides which rules run. charmlint looks for a `charmlint.toml` file, a `.charmlint.toml` file, or a `[tool.charmlint]` table in `pyproject.toml`. It starts in the charm directory and walks up to the root of the file system. The `--config` option skips this search. Suppression comments in the charm's own files also silence findings.
+- Configuration decides which rules run, and whether they can use the network. charmlint looks for a `charmlint.toml` file, a `.charmlint.toml` file, or a `[tool.charmlint]` table in `pyproject.toml`. It starts in the charm directory and walks up to the root of the file system. The `--config` option skips this search. Suppression comments in the charm's own files also silence findings.
 - The report is the output. Findings go to standard output, and errors go to standard error. What happens next, such as failing a CI job on the exit code, is up to whoever runs charmlint.
 
-charmlint opens no network connections, listens on no ports, and writes no files. It needs read access to the charm and nothing more.
+By default, charmlint opens no network connections. Some rules need the network, for example to follow a link. These rules run only if you turn the network on, with `--network` or with `network = true` in the configuration.
+
+charmlint listens on no ports and writes no files. Unless you turn the network on, it needs read access to the charm and nothing more.
 
 ## Secure by design
 
@@ -28,6 +30,7 @@ charmlint treats every charm as hostile input:
 - It loads YAML with PyYAML's safe loader, which builds plain data and can't create arbitrary Python objects. It loads TOML with the standard library `tomllib` module.
 - If charmlint can't read or parse the charm's YAML metadata, its `pyproject.toml`, or its Python files, it reports a `FATAL` finding and exits with an error. Other files, such as `tox.ini` and `README.md`, are skipped if they can't be read, so a rule that depends on one of them can miss a problem.
 - When charmlint searches a directory for charms, it doesn't follow symbolic links to directories, and it goes no more than three levels deep.
+- It skips the rules that need the network unless you turn the network on. When the network is on, it requests only `http` and `https` URLs, and each request has a timeout.
 
 charmlint has one runtime dependency, PyYAML. The charmlint CI checks charmlint's own code and dependencies:
 
@@ -40,9 +43,11 @@ charmlint is open source, so none of its security relies on its design being sec
 
 ## Cryptographic technology
 
-charmlint implements and uses no cryptography.
+charmlint implements no cryptography. By default, it uses none, and it has no data in transit.
 
-charmlint has no data in transit, because it opens no network connections. It has no data at rest of its own, because it writes no files. The confidentiality of the charm files it reads rests on the file system permissions of the machine it runs on, and on any disk encryption you use there.
+If you turn the network on, charmlint requests the URLs that the charm links to. For `https` URLs, it uses the `ssl` module in the Python standard library, which checks the server's certificate. Requests to `http` URLs aren't encrypted. Each request identifies itself as charmlint and gives the version. charmlint doesn't send the contents of the charm's files, but the URLs come from those files.
+
+charmlint has no data at rest of its own, because it writes no files. The confidentiality of the charm files it reads rests on the file system permissions of the machine it runs on, and on any disk encryption you use there.
 
 Cryptography does protect how charmlint reaches you:
 
@@ -60,7 +65,7 @@ See more: [GitHub | Using artifact attestations](https://docs.github.com/en/acti
 
 ## Configuring and operating
 
-charmlint is safe to run with its defaults. Every rule is enabled, and charmlint needs no configuration, no credentials, and no privileges beyond read access to the charm.
+charmlint is safe to run with its defaults. Every rule is enabled, except for the rules that need the network. charmlint needs no configuration, no credentials, and no privileges beyond read access to the charm.
 
 ### Hardening
 
@@ -69,6 +74,7 @@ To harden how you run charmlint:
 - Pin charmlint to an exact version in CI, and update deliberately. See [Pinning charmlint](versioning.md#pinning-charmlint).
 - Add charmlint to the charm's development dependencies and commit the lock file, so that the installed package must match a recorded hash. For example, `uv add --dev charmlint`.
 - Pass `--config` in CI, so that a configuration file in a parent directory can't change which rules run. Add `--verbose` to print which configuration file was loaded.
+- Pass `--no-network` when you lint a charm that you don't trust, so that the charm's own configuration can't turn the network on.
 - Run charmlint as an unprivileged user. It never needs `root`.
 - Review new suppression comments in pull requests like any other code change. See [Suppressing findings inline](../reference/configuration.md#suppressing-findings-inline).
 
@@ -79,6 +85,7 @@ These risks come with how charmlint works, and charmlint can't remove them:
 - A clean report doesn't mean that a charm is secure. charmlint checks a fixed set of practices, and only in the files it reads. Use it alongside general-purpose tools, such as `ruff` and `zizmor`, and a dependency audit.
 - Anyone who can change a charm's files can silence findings. A suppression comment, or a change to `[tool.charmlint]`, can hide a problem from review.
 - A configuration file in any parent directory applies when the charm has none of its own. On a shared machine, another user who can write to a parent directory can change which rules run. Use `--config` to prevent this.
+- A charm's own configuration can turn the network on. charmlint then requests URLs that the charm chooses, which can include addresses on your internal network. Use `--no-network` to prevent this.
 - charmlint follows symbolic links to files. A charm can point charmlint at a file outside the charm directory, and charmlint reads that file with your privileges. It parses the file but never runs it.
 - charmlint sets no limit on the size of the files it reads. A crafted charm can make charmlint slow, or use a lot of memory. Set a timeout on the CI job that runs it.
 
@@ -91,6 +98,7 @@ The output of a run is its record:
 - Findings go to standard output, in the format that `--format` selects. See [](../reference/cli.md).
 - In the default `text` format, a summary line follows. It goes to standard output when there are findings, and to standard error when there are none. `--quiet` drops it. The other formats don't print it.
 - Errors, such as an invalid path, an invalid configuration file, or an unknown rule name, go to standard error. So do the extra details that `--verbose` prints.
+- If charmlint skipped any rules because the network is off, it lists them on standard error. `--quiet` drops this list.
 - The exit code says whether the run passed. See [Exit codes](../reference/cli.md#exit-codes).
 
 To be alerted to new findings, fail the CI job on a non-zero exit code, and use the CI system's own notifications. Add `--strict` to fail on warnings too. To report fewer findings, use `--select`, `--ignore`, or `--min-severity`.
