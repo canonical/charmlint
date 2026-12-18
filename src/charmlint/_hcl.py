@@ -9,6 +9,9 @@ import pathlib
 from typing import Any
 
 import hcl2
+
+# python-hcl2 is built on lark, and raises its exceptions for a file that it
+# can't parse, so lark comes with it rather than being in the terraform extra.
 import lark
 from hcl2 import utils
 from hcl2.rules import base, containers, expressions, literal_rules
