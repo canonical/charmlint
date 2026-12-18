@@ -1,6 +1,6 @@
 [project]
 name = "charmlint"
-version = "0.5.0"
+version = "0.6.0"
 description = "A linter for Juju charms"
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -37,6 +37,7 @@ dev = [
     "ruff==0.17.6",
     "ty==0.0.115",
     "zizmor==1.33.1",
+    "check-jsonschema>=0.39.0",
 ]
 
 [project.scripts]
@@ -46,6 +47,7 @@ charmlint = "charmlint._cli:cli_entry"
 Homepage = "https://github.com/canonical/charmlint"
 Repository = "https://github.com/canonical/charmlint"
 Issues = "https://github.com/canonical/charmlint/issues"
+Documentation = "https://canonical.com/juju/docs/charmlint/"
 
 [tool.uv]
 # Don't resolve a release until it is a week old. This covers every uv

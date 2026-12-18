@@ -33,7 +33,13 @@ import urllib.parse
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from run import check_tree  # ruff: ignore[module-import-not-at-top-of-file]
+from run import (  # ruff: ignore[module-import-not-at-top-of-file]
+    LABELS,
+    check_tree,
+    count_labels,
+    counts_block,
+    read_jsonl,
+)
 from trigger import (  # ruff: ignore[module-import-not-at-top-of-file]
     BUILT_MARKER,
     FAILED,
@@ -92,9 +98,25 @@ MAX_BODY = 60_000
 # Short enough that a plan comment fits in MAX_BODY with its markers intact.
 MAX_PLAN = 50_000
 
+RULE_ID = re.compile(r"[A-Z][A-Z0-9]*-[0-9]{3}")
+CORPUS_START = "<!-- charmlint-agent:corpus-start -->"
+CORPUS_END = "<!-- charmlint-agent:corpus-end -->"
+CORPUS_MARKERS = re.compile(rf"(?m)^(?:{CORPUS_START}|{CORPUS_END})(?=\r?$)")
+BODY_UNMARKED = "\n\nThe PR body was not updated because it has no corpus report markers."
+BODY_INVALID_MARKERS = "\n\nThe PR body was not updated because its corpus report markers are incomplete or ambiguous."
+BODY_OVERSIZE = (
+    "\n\nThe PR body was not updated because the updated body exceeds the publication size limit."
+)
+BODY_UPDATE_FAILED = "\n\nThe PR body could not be updated. See the run log for details."
+BODY_NOTICE_SPACE = max(
+    map(len, (BODY_UNMARKED, BODY_INVALID_MARKERS, BODY_OVERSIZE, BODY_UPDATE_FAILED))
+)
 
-def gh(*args: str) -> Any:
-    out = subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
+
+def gh(*args: str, stdin: str | None = None) -> Any:
+    out = subprocess.run(
+        ["gh", "api", *args], input=stdin, check=True, capture_output=True, text=True
+    ).stdout
     return json.loads(out) if out.strip() else None
 
 
@@ -105,7 +127,14 @@ def git(repo: pathlib.Path, *args: str) -> str:
 
 
 def comment(number: int, body: str) -> None:
-    gh(f"repos/{REPO}/issues/{number}/comments", "-f", f"body={body[:MAX_BODY]}")
+    gh(
+        f"repos/{REPO}/issues/{number}/comments",
+        "-X",
+        "POST",
+        "--input",
+        "-",
+        stdin=json.dumps({"body": body[:MAX_BODY]}),
+    )
 
 
 def set_labels(number: int, *, add: tuple[str, ...] = (), remove: tuple[str, ...] = ()) -> None:
@@ -212,8 +241,11 @@ def fenced(text: str, info: str = "") -> str:
     return f"{fence}{info}\n{text}\n{fence}"
 
 
-def apply(repo: pathlib.Path, agent: pathlib.Path, trigger: dict, message: str) -> bool:
-    """Commit the agent's change and push it. False if it's empty.
+def apply(repo: pathlib.Path, agent: pathlib.Path, trigger: dict, message: str) -> bool | None:
+    """Commit the agent's change and push it.
+
+    Return True if pushed, False for an empty diff, or None for an empty diff on
+    a branch that has moved since the agent evaluated it.
 
     The change is applied and checked on the trigger's start commit, which is what
     the agent worked from. A new branch is then rebased onto the default branch as
@@ -222,11 +254,11 @@ def apply(repo: pathlib.Path, agent: pathlib.Path, trigger: dict, message: str) 
     start, branch, new = trigger["start_sha"], trigger["branch"], trigger["mode"] != "revise"
     if not re.fullmatch(r"[0-9a-f]{40}", start):
         raise RuntimeError(f"unexpected start commit {start!r}")
-    diff = (agent / "publish.diff").read_text() if (agent / "publish.diff").exists() else ""
-    if not diff.strip():
-        if new:
-            raise RuntimeError("the change is empty")
-        return False
+    diff_path = agent / "publish.diff"
+    diff = diff_path.read_text() if not new or diff_path.exists() else ""
+    has_patch = bool(diff.strip())
+    if new and not has_patch:
+        raise RuntimeError("the change is empty")
     git(repo, "fetch", "--quiet", "origin", DEFAULT_BRANCH)
     if new:
         git(repo, "fetch", "--quiet", "origin", start)
@@ -242,7 +274,11 @@ def apply(repo: pathlib.Path, agent: pathlib.Path, trigger: dict, message: str) 
         git(repo, "fetch", "--quiet", "origin", f"refs/heads/{branch}")
         git(repo, "checkout", "--quiet", "-B", branch, "FETCH_HEAD")
         if git(repo, "rev-parse", "HEAD").strip() != start:
+            if not has_patch:
+                return None
             raise RuntimeError("the branch moved while the agent was working on it")
+        if not has_patch:
+            return False
     patch = repo.parent / "publish.diff"
     patch.write_text(diff)
     git(repo, "apply", "--index", str(patch))
@@ -314,10 +350,73 @@ def pr_body(agent: pathlib.Path, meta: dict, issue: int) -> str:
         if meta.get("unreviewed")
         else ""
     )
-    return body[: MAX_BODY - 2000] + unreviewed + footer(meta) + f"\nFixes #{issue}\n"
+    report = corpus_report(agent, meta)
+    end = (
+        f"\n\n{CORPUS_START}\n{report}\n{CORPUS_END}"
+        + unreviewed
+        + footer(meta)
+        + f"\nFixes #{issue}\n"
+    )
+    if len(end) > MAX_BODY:
+        raise RuntimeError("the PR corpus report exceeds the publication size limit")
+    return body[: MAX_BODY - len(end)].rstrip() + end
 
 
-def publish(args: argparse.Namespace, trigger: dict) -> None:
+def corpus_report(agent: pathlib.Path, meta: dict) -> str:
+    """Render the final corpus data after checking all the fields used by the renderer."""
+    try:
+        summary = json.loads((agent / "findings.summary.json").read_text())
+        classified = read_jsonl(agent / "classified.jsonl")
+    except (OSError, ValueError) as e:
+        raise RuntimeError("the corpus artifacts are missing or unreadable") from e
+    if not isinstance(summary, dict) or any(
+        type(summary.get(key)) is not int or summary[key] < 0 for key in ("charms", "fatal")
+    ):
+        raise RuntimeError("the corpus summary is invalid")
+    for row in classified:
+        if (
+            not isinstance(row, dict)
+            or not isinstance(row.get("rule_id"), str)
+            or not RULE_ID.fullmatch(row["rule_id"])
+            or not isinstance(row.get("charm"), str)
+            or not row["charm"]
+            or row.get("severity") not in ("error", "warning", "info")
+            or row.get("change") not in ("added", "kept", "removed")
+            or not isinstance(row.get("label"), str)
+            or row["label"] not in LABELS
+        ):
+            raise RuntimeError("a classified corpus finding is invalid")
+    if count_labels(classified) != meta.get("labels"):
+        raise RuntimeError("the classified findings do not match the run metadata")
+    return counts_block(summary, classified).rstrip("\n")
+
+
+def replace_corpus(body: str, report: str) -> tuple[str, str]:
+    """Return the updated body, or the original body and a publication notice."""
+    markers = list(CORPUS_MARKERS.finditer(body))
+    if not markers:
+        return body, BODY_UNMARKED
+    if [marker[0] for marker in markers] != [CORPUS_START, CORPUS_END]:
+        return body, BODY_INVALID_MARKERS
+    start, end = markers
+    newline = "\r\n" if body.startswith("\r\n", start.end()) else "\n"
+    block = newline + report.replace("\n", newline) + newline
+    updated = body[: start.end()] + block + body[end.start() :]
+    return (body, BODY_OVERSIZE) if len(updated) > MAX_BODY else (updated, "")
+
+
+def pull_body(endpoint: str) -> str:
+    pr = gh(endpoint)
+    if isinstance(pr, dict) and "body" in pr:
+        body = pr["body"]
+        if body is None:
+            return ""
+        if isinstance(body, str):
+            return body
+    raise RuntimeError("GitHub did not return the PR body")
+
+
+def publish(args: argparse.Namespace, trigger: dict) -> int:
     issue, mode = trigger["issue"], trigger["mode"]
     revising = mode == "revise"
     target = trigger["pr"] if revising else issue
@@ -328,12 +427,13 @@ def publish(args: argparse.Namespace, trigger: dict) -> None:
         meta = {}
     meta = meta if isinstance(meta, dict) else {}
     outcome = str(meta.get("outcome") or "")
-    if outcome not in OUTCOMES[mode]:
-        reason = "the agent job didn't finish" if args.agent_result != "success" else "no result"
-        if re.fullmatch(r"[a-z_-]{1,40}", outcome):
+    job_failed = args.agent_result != "success"
+    if outcome not in OUTCOMES[mode] or (revising and job_failed):
+        reason = "the agent job didn't finish" if job_failed else "no result"
+        if re.fullmatch(r"[a-z_-]{1,40}", outcome) and outcome not in OUTCOMES[mode]:
             reason = f"`{outcome}`"
         fail(target, f"{reason}.", issue=not revising)
-        return
+        return 0
     if outcome == "plan-only":
         comment(
             issue,
@@ -374,34 +474,67 @@ def publish(args: argparse.Namespace, trigger: dict) -> None:
         comment(issue, plan)
         gh(
             f"repos/{REPO}/pulls",
-            "-f",
-            f"title={title}",
-            "-f",
-            f"head={trigger['branch']}",
-            "-f",
-            f"base={DEFAULT_BRANCH}",
-            "-f",
-            f"body={body}",
-            "-F",
-            # Always a draft: CONTRIBUTING.md asks for a person to review a
-            # tool-written PR before it leaves draft.
-            "draft=true",
+            "-X",
+            "POST",
+            "--input",
+            "-",
+            stdin=json.dumps({
+                "title": title,
+                "head": trigger["branch"],
+                "base": DEFAULT_BRANCH,
+                "body": body,
+                # CONTRIBUTING.md asks for a person to review it before it leaves draft.
+                "draft": True,
+            }),
         )
         set_labels(issue, remove=(LABEL,))
     else:  # revision
-        text = (
-            (args.agent / "revision-comment.md").read_text()
-            if (args.agent / "revision-comment.md").exists()
-            else "The agent revised the change."
-        )
-        # Everything that could fail is done before the push: a commit without
-        # its marker comment would let the same review be acted on again.
-        text, end = clean_text(text.strip()), footer(meta)
+        endpoint = f"repos/{REPO}/pulls/{target}"
+        report = corpus_report(args.agent, meta)
+        intro = f"{REVISION_MARKER}\nUpdated for the review.\n\n"
+        results = f"\n\nCorpus results now:\n\n{report}"
+        end = footer(meta)
+        unchanged = "\n\nNo code changed in this revision."
+        space = MAX_BODY - len(intro + results + end + unchanged) - BODY_NOTICE_SPACE
+        if space < 0:
+            raise RuntimeError("the revision report exceeds the publication size limit")
+        revision_md = args.agent / "revision-comment.md"
+        prose = clean_text(revision_md.read_text().strip()) if revision_md.exists() else ""
+
         changed = apply(
             args.repo_dir, args.agent, trigger, commit_message("chore: address review", meta, None)
         )
-        note = "" if changed else "\n\nNo code changed in this revision."
-        comment(target, f"{REVISION_MARKER}\n{text}{note}{end}")
+        if changed is None:
+            notice = (
+                "\n\nCorpus results and the PR description were not updated because the "
+                "branch moved while the agent was working on the revision."
+            )
+            tail = unchanged + notice + end
+            space = MAX_BODY - len(intro + tail)
+            comment(target, intro + prose[:space].rstrip() + tail)
+            return 0
+
+        reply = intro + prose[:space].rstrip() + results
+        if not changed:
+            reply += unchanged
+        status = 0
+        try:
+            body = pull_body(endpoint)
+            updated, notice = replace_corpus(body, report)
+            if updated != body:
+                gh("-X", "PATCH", endpoint, "--input", "-", stdin=json.dumps({"body": updated}))
+        except (OSError, subprocess.CalledProcessError, RuntimeError, ValueError) as e:
+            # The revision may already be on the branch. Mark the review as
+            # handled and report the partial publication in the same comment.
+            detail = e.stderr if isinstance(e, subprocess.CalledProcessError) else str(e)
+            print(
+                f"PR body update failed: {SECRET.sub('(removed)', str(detail))}", file=sys.stderr
+            )
+            notice = BODY_UPDATE_FAILED
+            status = 1
+        comment(target, reply + notice + end)
+        return status
+    return 0
 
 
 def fail(number: int, why: str, *, issue: bool) -> None:
@@ -428,7 +561,7 @@ def main() -> int:
     revising = trigger["mode"] == "revise"
     target = trigger["pr"] if revising else trigger["issue"]
     try:
-        publish(args, trigger)
+        return publish(args, trigger)
     except Exception as e:  # ruff: ignore[blind-except] # every failure is reported on the issue
         detail = e.stderr if isinstance(e, subprocess.CalledProcessError) else str(e)
         print(f"publish failed: {type(e).__name__}: {detail}", file=sys.stderr)
@@ -441,7 +574,6 @@ def main() -> int:
         return 1
     finally:
         set_labels(trigger["issue"], remove=(RUNNING,))
-    return 0
 
 
 if __name__ == "__main__":

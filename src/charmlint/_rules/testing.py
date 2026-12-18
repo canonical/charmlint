@@ -147,6 +147,77 @@ class UsesOpsScenario(Rule):
         )
 
 
+class NoDayTwoIntegrationTests(Rule):
+    """Detect integration suites that never exercise a day-two operation.
+
+    A suite that deploys the charm and waits for ``active``, even one that
+    goes on to add relations and set config, leaves out much of what an
+    operator does afterwards: scaling units up or down, removing and
+    redeploying the application, refreshing to a new revision, and running
+    its actions. Those are the operations whose breakage an integration
+    suite exists to catch.
+
+    Reported when ``tests/integration/`` exists but none of its modules,
+    helper modules under it included, drives one of those operations:
+
+    * scale: ``add_unit``, ``add_units``, ``remove_unit``, ``destroy_unit``,
+      ``destroy_units``, ``scale``;
+    * removal: ``remove_application``;
+    * refresh: ``refresh``, ``local_refresh``, ``upgrade_charm``;
+    * actions: ``run_action``, and ``juju.run(unit, action)`` in Jubilant;
+    * the Juju CLI: ``ops_test.juju(...)`` or ``juju.cli(...)`` whose first
+      argument is ``add-unit``, ``remove-unit``, ``scale-application``,
+      ``remove-application``, ``refresh``, ``upgrade-charm``, ``run`` or
+      ``run-action``, or ``ops_test.run("juju", ...)`` with one of those
+      commands next.
+
+    A method counts whatever it is called on, because the application
+    is usually reached through a subscript such as
+    ``ops_test.model.applications[APP].add_unit``. In a module that imports
+    ``jubilant``, any ``.run(...)`` with at least two positional arguments
+    counts as an action, since the instance is not always named ``juju``,
+    and ``subprocess.run`` and ``asyncio.run`` take only one. One call
+    anywhere in the suite clears the finding, even if it acts on another
+    charm in the model, because the rule can't reliably tell which
+    application is the charm under test. The finding is one for the whole
+    suite, anchored at its first module.
+
+    Deliberately passed over: a charm with no integration tests at all;
+    the Juju CLI run through ``subprocess``; and model changes made only
+    inside a helper defined outside ``tests/integration/``. The rule does
+    not follow calls across modules, so such a suite is still reported.
+    """
+
+    category = "TESTING"
+    number = 5
+    name = "no-day-two-integration-tests"
+    description = "Integration tests never scale, remove, refresh or run an action"
+    default_severity = models.Severity.WARNING
+    reference_url = (
+        "https://canonical.com/juju/docs/ops/latest/howto/write-integration-tests-for-a-charm/"
+    )
+
+    def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        if not context.has_tests_integration:
+            return []
+        first: models.Module | None = None
+        for module in context.modules(models.Scope.TESTS_INTEGRATION):
+            if first is None:
+                first = module
+            if _exercises_day_two(module):
+                return []
+        if first is None:
+            return []
+        return [
+            self.diagnostic(
+                "Integration tests never scale, remove or refresh an application, or run an action",
+                path=first.path,
+                fix_hint="Exercise a day-two operation: add_unit or remove_unit, "
+                "remove_application, refresh, or an action via run_action or juju.run",
+            )
+        ]
+
+
 # The deprecated class, spelled canonically. Every spelling a charm might
 # use — ``ops.testing.Harness``, ``from ops.testing import Harness``,
 # ``from ops import testing`` then ``testing.Harness`` — resolves to this
@@ -345,3 +416,87 @@ def _scenario_import_line(module: models.Module) -> int | None:
         if any(name.partition(".")[0] == "scenario" for name in names):
             lines.append(node.lineno)
     return min(lines) if lines else None
+
+
+# The model-changing methods that count as a day-two operation. Matched on
+# the method name alone, whatever the receiver: the application object is
+# usually reached through a subscript, which no dotted name can resolve.
+_DAY_TWO_METHODS = frozenset({
+    "add_unit",
+    "add_units",
+    "remove_unit",
+    "destroy_unit",
+    "destroy_units",
+    "scale",
+    "remove_application",
+    "refresh",
+    "local_refresh",
+    "upgrade_charm",
+    "run_action",
+})
+
+# The same operations through the Juju CLI, as the first argument of
+# ``ops_test.juju(...)`` (pytest-operator) or ``juju.cli(...)`` (Jubilant),
+# or the second of ``ops_test.run("juju", ...)``. ``upgrade-charm`` and
+# ``run-action`` are the Juju 2.9 names.
+_CLI_METHODS = frozenset({"juju", "cli"})
+_DAY_TWO_COMMANDS = frozenset({
+    "add-unit",
+    "remove-unit",
+    "scale-application",
+    "remove-application",
+    "refresh",
+    "upgrade-charm",
+    "run",
+    "run-action",
+})
+
+
+def _exercises_day_two(module: models.Module) -> bool:
+    """Whether any call in *module* drives a day-two model change."""
+    jubilant = _ast.Imports.of(module).imports_module("jubilant")
+    for call in module.walk(ast.Call):
+        if not isinstance(call.func, ast.Attribute):
+            continue
+        method = call.func.attr
+        if method in _DAY_TWO_METHODS:
+            return True
+        if _cli_command(call) in _DAY_TWO_COMMANDS:
+            return True
+        if method == "run" and jubilant and _is_jubilant_action(call):
+            return True
+    return False
+
+
+def _cli_command(call: ast.Call) -> str | None:
+    """The Juju CLI command that *call* runs, if it spells one out.
+
+    ``ops_test.juju("refresh", ...)`` and ``juju.cli("refresh", ...)`` take
+    the command first; ``ops_test.run("juju", "refresh", ...)`` takes it
+    after the binary.
+    """
+    if not isinstance(call.func, ast.Attribute):
+        return None
+    literals: list[str] = []
+    for arg in call.args[:2]:
+        if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):
+            break
+        literals.append(arg.value)
+    if call.func.attr in _CLI_METHODS and literals:
+        return literals[0]
+    if call.func.attr == "run" and literals[:1] == ["juju"] and len(literals) == 2:
+        return literals[1]
+    return None
+
+
+def _is_jubilant_action(call: ast.Call) -> bool:
+    """Whether a ``.run(...)`` call looks like Jubilant's ``run(unit, action)``.
+
+    ``run`` is too common a name to match on its own. The instance is not
+    always named ``juju``, but ``subprocess.run`` and ``asyncio.run`` take a
+    single positional argument, so two or more mean a unit and an action.
+    """
+    if isinstance(call.func, ast.Attribute) and _ast.dotted_name(call.func.value) == "juju":
+        return True
+    positional = [arg for arg in call.args if not isinstance(arg, ast.Starred)]
+    return len(positional) >= 2

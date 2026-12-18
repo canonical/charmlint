@@ -65,6 +65,7 @@ config file overrides it per rule.
 | [FEATURES-007](#features-007-no-config-changed-observer) | `no-config-changed-observer` | Warning | Charm declares config options but does not observe config-changed |
 | [FEATURES-008](#features-008-charm-observes-no-events) | `charm-observes-no-events` | Warning | Charm class never observes any event |
 | [FEATURES-009](#features-009-no-assumes-k8s-api) | `no-assumes-k8s-api` | Warning | Charm declares `containers:` but no `assumes: k8s-api` entry |
+| [JUJU-001](#juju-001-no-secret-changed-observer) | `no-secret-changed-observer` | Warning | Charm reads Juju secrets but does not observe secret-changed |
 | [LIBRARY-001](#library-001-fetch-libs-has-pypi) | `fetch-libs-has-pypi` | Warning | Deprecated Charmhub library has PyPI replacement |
 | [METADATA-001](#metadata-001-missing-name) | `missing-name` | Error | Empty or missing `name` field in charm metadata |
 | [METADATA-002](#metadata-002-missing-display-name) | `missing-display-name` | Warning | Empty or missing `display-name`/`title` field |
@@ -90,6 +91,7 @@ config file overrides it per rule.
 | [TESTING-001](#testing-001-no-unit-tests) | `no-unit-tests` | Warning | No unit tests found in tests/unit/ or unit_tests/ |
 | [TESTING-003](#testing-003-uses-harness) | `uses-harness` | Warning | Unit tests use the deprecated ops.testing.Harness |
 | [TESTING-004](#testing-004-uses-ops-scenario) | `uses-ops-scenario` | Warning | Tests depend on ops-scenario instead of ops[testing] |
+| [TESTING-005](#testing-005-no-day-two-integration-tests) | `no-day-two-integration-tests` | Warning | Integration tests never scale, remove, refresh or run an action |
 
 ## ACTIONS
 
@@ -840,6 +842,51 @@ a mapping.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-assumes>
 
+## JUJU
+
+Juju-ness / idiomatic ops.
+
+### JUJU-001 no-secret-changed-observer
+
+**Warning** — Charm reads Juju secrets but does not observe secret-changed
+
+Flag a charm that reads Juju secrets but never observes `secret-changed`.
+
+`secret-changed` fires when the content of a tracked secret changes.
+A charm that reads secret content and never handles the event keeps
+working with the old value until some other event fires, so an operator
+who updates a secret sees no effect, possibly for a long time.
+
+A charm matches when its own source, or a library it publishes, reads
+secret content anywhere. A read is `get_content` or `peek_content`
+called on one of these:
+
+* a secret fetched from the model, as in
+  `self.model.get_secret(...).get_content()`;
+* a name that was assigned a secret fetched from the model;
+* a variable or attribute with `secret` or `secrets` as one of the
+  `_`-separated words of its name;
+* the result of a method on `self` whose name has `secret` as a
+  word, such as `self._get_secret(label)`;
+* `Secret`, imported from `ops`.
+
+A `get_secret` on something other than the model is a different API,
+and a handle that is only removed or updated never goes stale, so
+neither is a read on its own. The finding is one for the whole charm,
+anchored at its first read.
+
+The rule stays quiet wherever the charm might already handle the event:
+a literal `secret-changed` observer; any `<...>.on.secret_changed`
+reference; an observer whose event could not be decoded; or a helper
+whose name starts with `observe` that may wire it dynamically. It's
+also quiet when the class handed to `ops.main()` inherits from one
+that isn't in the charm's source or its vendored libraries, because
+shared base classes such as those in `ops_sunbeam` and `paas_charm`
+observe the event for the charm. Reads in vendored libraries and tests
+are outside the charm's own source.
+
+Reference: <https://canonical.com/juju/docs/ops/latest/howto/manage-secrets/>
+
 ## LIBRARY
 
 Library management.
@@ -1251,3 +1298,48 @@ it lists `ops-scenario` because `ops[testing]` pulls it in, and
 the declaration to change is in the file it was compiled from.
 
 Reference: <https://canonical.com/juju/docs/ops/latest/explanation/state-transition-testing/>
+
+### TESTING-005 no-day-two-integration-tests
+
+**Warning** — Integration tests never scale, remove, refresh or run an action
+
+Detect integration suites that never exercise a day-two operation.
+
+A suite that deploys the charm and waits for `active`, even one that
+goes on to add relations and set config, leaves out much of what an
+operator does afterwards: scaling units up or down, removing and
+redeploying the application, refreshing to a new revision, and running
+its actions. Those are the operations whose breakage an integration
+suite exists to catch.
+
+Reported when `tests/integration/` exists but none of its modules,
+helper modules under it included, drives one of those operations:
+
+* scale: `add_unit`, `add_units`, `remove_unit`, `destroy_unit`,
+  `destroy_units`, `scale`;
+* removal: `remove_application`;
+* refresh: `refresh`, `local_refresh`, `upgrade_charm`;
+* actions: `run_action`, and `juju.run(unit, action)` in Jubilant;
+* the Juju CLI: `ops_test.juju(...)` or `juju.cli(...)` whose first
+  argument is `add-unit`, `remove-unit`, `scale-application`,
+  `remove-application`, `refresh`, `upgrade-charm`, `run` or
+  `run-action`, or `ops_test.run("juju", ...)` with one of those
+  commands next.
+
+A method counts whatever it is called on, because the application
+is usually reached through a subscript such as
+`ops_test.model.applications[APP].add_unit`. In a module that imports
+`jubilant`, any `.run(...)` with at least two positional arguments
+counts as an action, since the instance is not always named `juju`,
+and `subprocess.run` and `asyncio.run` take only one. One call
+anywhere in the suite clears the finding, even if it acts on another
+charm in the model, because the rule can't reliably tell which
+application is the charm under test. The finding is one for the whole
+suite, anchored at its first module.
+
+Deliberately passed over: a charm with no integration tests at all;
+the Juju CLI run through `subprocess`; and model changes made only
+inside a helper defined outside `tests/integration/`. The rule does
+not follow calls across modules, so such a suite is still reported.
+
+Reference: <https://canonical.com/juju/docs/ops/latest/howto/write-integration-tests-for-a-charm/>
