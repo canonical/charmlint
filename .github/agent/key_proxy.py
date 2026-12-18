@@ -363,6 +363,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.end_with_error(resp.status, error_message(data, resp.reason))
                 cost = self.cost_in(data)
                 if not cost and resp.status < 400 and body is not None:
+                    # A success that isn't a stream shouldn't happen, because the
+                    # first answer was one, but it may have been billed.
                     cost = reserve
                 return "done", cost
             if not self.responded:
