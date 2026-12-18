@@ -521,6 +521,8 @@ def test_is_error(line: bytes, error: bool) -> None:
         (b'data: {"error": {"code": 429, "message": "rate limited"}}', True),
         (b'data: {"error": {"code": "503"}}', True),
         (b'data: {"error": {"message": "no code"}}', True),
+        (b'data: {"error": "overloaded"}', True),
+        (b'data: {"error": null}', False),
         (b'data: {"error": {"code": 400, "message": "too long"}}', False),
         (b'data: {"error": {"code": 401}}', False),
         (b'data: {"choices": []}', False),
