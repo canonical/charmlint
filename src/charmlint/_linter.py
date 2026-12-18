@@ -215,30 +215,32 @@ def _effective_severity(rule: _rules.Rule, config: _config.LintConfig) -> models
     return None
 
 
+def _load_failure(exc: _yaml.FileLoadError, charm_dir: pathlib.Path) -> models.Diagnostic:
+    """Return the diagnostic for a file that couldn't be read or parsed."""
+    return models.Diagnostic(
+        rule_id="FATAL",
+        severity=models.Severity.ERROR,
+        message=f"Could not load {exc.path.name}: {exc.reason}",
+        path=str(exc.path.relative_to(charm_dir))
+        if exc.path.is_relative_to(charm_dir)
+        else str(exc.path),
+    )
+
+
 def _lint_charm(
     charm_dir: pathlib.Path, config: _config.LintConfig, *, terraform: bool
 ) -> list[models.Diagnostic]:
     """Run the enabled rules against one charm, and apply its ``noqa`` directives.
 
-    The rules in the TERRAFORM category only run if *terraform* is true.
+    The rules in the TERRAFORM category only run if *terraform* is true, and
+    the charm's modules can be parsed.
 
     Diagnostic paths are relative to *charm_dir*, as a rule reports them.
     """
     try:
         context = build_context(charm_dir)
-        if terraform:
-            context.terraform_modules = _terraform.load_modules(context.charm_dir)
     except _yaml.FileLoadError as exc:
-        return [
-            models.Diagnostic(
-                rule_id="FATAL",
-                severity=models.Severity.ERROR,
-                message=f"Could not load {exc.path.name}: {exc.reason}",
-                path=str(exc.path.relative_to(charm_dir))
-                if exc.path.is_relative_to(charm_dir)
-                else str(exc.path),
-            )
-        ]
+        return [_load_failure(exc, charm_dir)]
 
     if not context.metadata:
         return [
@@ -248,6 +250,16 @@ def _lint_charm(
                 message="No charmcraft.yaml or metadata.yaml found — is this a charm directory?",
             )
         ]
+
+    # Unlike the files above, only the TERRAFORM rules read the modules, so the
+    # findings of every other rule still hold when one can't be parsed.
+    load_failures: list[models.Diagnostic] = []
+    if terraform:
+        try:
+            context.terraform_modules = _terraform.load_modules(context.charm_dir)
+        except _yaml.FileLoadError as exc:
+            load_failures.append(_load_failure(exc, charm_dir))
+            terraform = False
 
     all_diagnostics: list[models.Diagnostic] = []
 
@@ -278,7 +290,7 @@ def _lint_charm(
 
         all_diagnostics.extend(diagnostics)
 
-    return _apply_noqa(charm_dir, all_diagnostics)
+    return load_failures + _apply_noqa(charm_dir, all_diagnostics)
 
 
 def _prefixed(

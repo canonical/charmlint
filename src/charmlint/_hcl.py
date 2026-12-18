@@ -23,7 +23,8 @@ def load(file: pathlib.Path, source: str) -> list[models.TerraformBlock]:
     Raises :class:`~charmlint._yaml.FileLoadError` if it can't be read or parsed.
     """
     try:
-        tree = hcl2.parses(file.read_text(encoding="utf-8"), discard_comments=True)
+        # Terraform accepts a byte order mark, but the parser doesn't.
+        tree = hcl2.parses(file.read_text(encoding="utf-8-sig"), discard_comments=True)
     except (OSError, UnicodeDecodeError) as exc:
         raise FileLoadError(file, f"could not read: {exc}") from exc
     except lark.exceptions.UnexpectedInput as exc:
