@@ -145,14 +145,19 @@ class TestParse:
         version = providers.arguments.get("juju").get("version")
         assert (version.value, version.line, version.source) == (">= 1.0.0", 5, "main.tf")
 
-    def test_syntax_error_is_fatal(self, tmp_path: pathlib.Path):
+    def test_byte_order_mark(self, tmp_path: pathlib.Path):
+        (tmp_path / "main.tf").write_text('variable "a" {}\n', encoding="utf-8-sig")
+        (block,) = _load_one(tmp_path).blocks
+        assert (block.labels, block.line) == (("a",), 1)
+
+    def test_syntax_error(self, tmp_path: pathlib.Path):
         _write(tmp_path / "terraform", "main.tf", 'variable "a" {\n  = 1\n}\n')
         with pytest.raises(
             _linter._yaml.FileLoadError, match=r"main\.tf: could not parse \(line 2\)"
         ):
             _terraform.load_modules(tmp_path)
 
-    def test_not_utf8_is_fatal(self, tmp_path: pathlib.Path):
+    def test_not_utf8(self, tmp_path: pathlib.Path):
         (tmp_path / "main.tf").write_bytes(b"# \xff\n")
         with pytest.raises(_linter._yaml.FileLoadError, match="could not read"):
             _terraform.load_modules(tmp_path)
@@ -212,12 +217,24 @@ class TestLint:
         _write(tmp_charm / "terraform", "main.tf", 'variable "a" {}\n')
         assert self._messages(tmp_charm, terraform_rule) == ["a"]
 
-    @pytest.mark.usefixtures("terraform_rule")
-    def test_broken_module_is_fatal(self, tmp_charm: pathlib.Path):
+    def test_broken_module_only_stops_the_terraform_rules(
+        self, tmp_charm: pathlib.Path, terraform_rule: str
+    ):
         make_full_charm(tmp_charm)
+        others = [d for d in _linter.lint(tmp_charm) if d.rule_id != terraform_rule]
+        assert others
         _write(tmp_charm / "terraform", "main.tf", "variable {{\n")
-        (diagnostic,) = _linter.lint(tmp_charm)
-        assert (diagnostic.rule_id, diagnostic.path) == ("FATAL", "terraform/main.tf")
+        _write(tmp_charm / "terraform" / "charm", "main.tf", 'variable "a" {}\n')
+        report = _linter.lint(tmp_charm)
+        (fatal,) = [d for d in report if d.rule_id == "FATAL"]
+        assert (fatal.path, fatal.severity) == ("terraform/main.tf", Severity.ERROR)
+        assert [d for d in report if d.rule_id != "FATAL"] == others
+
+    @pytest.mark.usefixtures("terraform_rule")
+    def test_broken_module_cannot_be_suppressed(self, tmp_charm: pathlib.Path):
+        make_full_charm(tmp_charm)
+        _write(tmp_charm / "terraform", "main.tf", "# charmlint: file-ignore\nvariable {{\n")
+        assert "FATAL" in {d.rule_id for d in _linter.lint(tmp_charm)}
 
     def test_not_parsed_without_a_rule_that_needs_it(self, tmp_charm: pathlib.Path):
         make_full_charm(tmp_charm)
