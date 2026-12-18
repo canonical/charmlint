@@ -93,10 +93,29 @@ jobs:
           uv version --no-sync "$VERSION"
           git --no-pager diff --stat
 
-      # There are no exemplars yet: none of charmlint's earlier releases has
-      # notes worth imitating. Once one does, add it to
-      # .github/release/release-note-exemplars.md and pass that file with
-      # --exemplars, headed with the release's title.
+      # What the reference documentation says about the exit codes and the
+      # rules the commits name, which the model treats as fact. Like the
+      # notes, this never blocks the release: if it fails, the file is empty
+      # and the model goes without.
+      - name: List the facts about the rules
+        env:
+          PREVIOUS: ${{ steps.propose.outputs.previous }}
+        run: |
+          set -uo pipefail
+          # The commit messages are the pull request descriptions, which say
+          # what a change means rather than only what it is.
+          git log --reverse --no-merges --name-only --format='%x1e%s%x1f%b%x1f' \
+            "$PREVIOUS..HEAD" > "$RUNNER_TEMP/commits.txt" || exit 1
+          if ! python3 .github/release/release-facts.py "$RUNNER_TEMP/commits.txt" \
+              > "$RUNNER_TEMP/facts.md"; then
+            echo "::warning::Couldn't list the facts about the rules, so the notes are drafted without them."
+            : > "$RUNNER_TEMP/facts.md"
+          fi
+
+      # The exemplars are in .github/release/release-note-exemplars.md, each
+      # headed with the release's title, so that the model sees how our titles
+      # read as well as our notes. Choose them for how they read rather than
+      # for being the most recent, and replace one when a release beats it.
       - name: Draft the release notes
         env:
           VERSION: ${{ steps.propose.outputs.version }}
@@ -109,18 +128,16 @@ jobs:
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
         run: |
           set -euo pipefail
-          # The commit messages are the pull request descriptions, which say
-          # what a change means rather than only what it is.
-          git log --reverse --no-merges --name-only --format='%x1e%s%x1f%b%x1f' \
-            "$PREVIOUS..HEAD" > "$RUNNER_TEMP/commits.txt"
           uvx --from "$DRAFT_RELEASE_NOTES" draft-release-notes \
             --repo "$GITHUB_REPOSITORY" \
             --version "$VERSION" \
             --previous "$PREVIOUS" \
             --branch main \
             --changelog "$RUNNER_TEMP/changes-entry.md" \
+            --exemplars .github/release/release-note-exemplars.md \
             --compare-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$PREVIOUS...v$VERSION" \
             --commits "$RUNNER_TEMP/commits.txt" \
+            --facts "$RUNNER_TEMP/facts.md" \
             --output "$RUNNER_TEMP/release-notes.md" \
             --title-output "$RUNNER_TEMP/release-title.md"
 
