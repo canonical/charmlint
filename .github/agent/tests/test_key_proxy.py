@@ -399,10 +399,11 @@ def test_the_last_error_reaches_pi_and_isnt_charged(monkeypatch: pytest.MonkeyPa
     assert key_proxy.State.reserved == pytest.approx(0.0)
 
 
+@pytest.mark.parametrize("status", [408, 429, 503])
 def test_a_retry_answered_with_an_error_status_is_sent_again(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, status: int
 ) -> None:
-    unavailable = Response(503, "application/json", [b'{"error": {"message": "overloaded"}}'])
+    unavailable = Response(status, "application/json", [b'{"error": {"message": "overloaded"}}'])
     received, sent = proxy_with(
         monkeypatch,
         [
@@ -519,6 +520,7 @@ def test_is_error(line: bytes, error: bool) -> None:
     [
         (b'data: {"error": {"code": 502, "message": "no capacity"}}', True),
         (b'data: {"error": {"code": 429, "message": "rate limited"}}', True),
+        (b'data: {"error": {"code": 408, "message": "timed out"}}', True),
         (b'data: {"error": {"code": "503"}}', True),
         (b'data: {"error": {"message": "no code"}}', True),
         (b'data: {"error": "overloaded"}', True),
