@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 
 import key_proxy
@@ -261,3 +262,274 @@ def test_an_override_that_isnt_valid_is_refused(overrides: object) -> None:
     text = overrides if isinstance(overrides, str) else json.dumps(overrides)
     with pytest.raises(ValueError):
         key_proxy.pins(text)
+
+
+class Response:
+    """An upstream response: a status, headers, and the body in chunks."""
+
+    def __init__(self, status: int, content_type: str, chunks: list[bytes]) -> None:
+        self.status = status
+        self.reason = "OK" if status == 200 else "Error"
+        self.content_type = content_type
+        self.chunks = list(chunks)
+
+    def getheaders(self) -> list[tuple[str, str]]:
+        return [("Content-Type", self.content_type)]
+
+    def getheader(self, name: str) -> str | None:
+        return self.content_type if name.lower() == "content-type" else None
+
+    def read1(self, _: int) -> bytes:
+        return self.chunks.pop(0) if self.chunks else b""
+
+    def read(self) -> bytes:
+        data = b"".join(self.chunks)
+        self.chunks.clear()
+        return data
+
+
+def stream(*events: dict | str) -> list[bytes]:
+    """An SSE stream: a keepalive comment, then each event, split mid-line."""
+    lines = [b": OPENROUTER PROCESSING\n\n"]
+    for event in events:
+        data = event if isinstance(event, str) else json.dumps(event)
+        lines.append(f"data: {data}\n\n".encode())
+    body = b"".join(lines)
+    return [body[:30], body[30:]]
+
+
+ERROR = {
+    "error": {"code": 502, "message": "Upstream error from X: no capacity available"},
+    "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}],
+}
+CONTENT = {"choices": [{"index": 0, "delta": {"content": "hello"}}]}
+USAGE = {"choices": [], "usage": {"cost": 0.25, "prompt_tokens": 10, "completion_tokens": 2}}
+
+
+def proxy_with(
+    monkeypatch: pytest.MonkeyPatch, responses: list[Response | OSError]
+) -> tuple[bytes, list[bytes]]:
+    """POST through the proxy to an upstream giving `responses` in turn.
+
+    An OSError in `responses` is raised by that attempt's `connect()`.
+
+    Returns the body pi gets and the requests that went upstream.
+    """
+    import http.client
+    import http.server
+    import threading
+
+    sent: list[bytes] = []
+
+    class Upstream:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def connect(self) -> None:
+            if isinstance(error := responses[0], OSError):
+                responses.pop(0)
+                raise error
+
+        def request(self, *_: object, body: bytes, **__: object) -> None:
+            sent.append(body)
+
+        def getresponse(self) -> Response:
+            response = responses.pop(0)
+            assert isinstance(response, Response)
+            return response
+
+        def close(self) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), key_proxy.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    client = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+    monkeypatch.setattr(http.client, "HTTPSConnection", Upstream)
+    monkeypatch.setattr(key_proxy, "RETRY_DELAYS", (0.01, 0.01))
+    monkeypatch.setattr(key_proxy, "KEEPALIVE_SECONDS", 0.005)
+    monkeypatch.setattr(key_proxy.State, "budget", 10.0)
+    monkeypatch.setattr(key_proxy.State, "models", frozenset({"a/b"}))
+    monkeypatch.setattr(key_proxy.State, "routing", {})
+    monkeypatch.setattr(key_proxy.State, "spent", 0.0)
+    monkeypatch.setattr(key_proxy.State, "reserved", 0.0)
+    try:
+        client.request(
+            "POST",
+            "/api/v1/chat/completions",
+            body=json.dumps({"model": "a/b", "messages": [], "stream": True}),
+            headers={"Content-Type": "application/json"},
+        )
+        response = client.getresponse()
+        assert response.status == 200
+        received = response.read()
+    finally:
+        client.close()
+        server.shutdown()
+    return received, sent
+
+
+SSE = "text/event-stream"
+
+
+def test_a_stream_that_starts_with_an_error_is_sent_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    received, sent = proxy_with(
+        monkeypatch,
+        [Response(200, SSE, stream(ERROR)), Response(200, SSE, stream(CONTENT, USAGE, "[DONE]"))],
+    )
+    assert len(sent) == 2
+    assert sent[0] == sent[1]
+    assert b"no capacity" not in received
+    assert b'"hello"' in received
+    assert b"[DONE]" in received
+    # Only comments reached pi before the retried stream's events.
+    before = received[: received.index(b"data:")]
+    assert all(not line or line.startswith(b":") for line in before.split(b"\n"))
+    assert b": waiting to retry" in before
+    assert key_proxy.State.spent == pytest.approx(0.25)
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_the_last_error_reaches_pi_and_isnt_charged(monkeypatch: pytest.MonkeyPatch) -> None:
+    received, sent = proxy_with(monkeypatch, [Response(200, SSE, stream(ERROR)) for _ in range(3)])
+    assert len(sent) == 3
+    assert received.count(b"no capacity") == 1
+    assert key_proxy.State.spent == 0.0
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("status", [408, 429, 503])
+def test_a_retry_answered_with_an_error_status_is_sent_again(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    unavailable = Response(status, "application/json", [b'{"error": {"message": "overloaded"}}'])
+    received, sent = proxy_with(
+        monkeypatch,
+        [
+            Response(200, SSE, stream(ERROR)),
+            unavailable,
+            Response(200, SSE, stream(CONTENT, USAGE, "[DONE]")),
+        ],
+    )
+    assert len(sent) == 3
+    assert b"overloaded" not in received
+    assert b'"hello"' in received
+    assert key_proxy.State.spent == pytest.approx(0.25)
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_a_last_retry_answered_with_an_error_status_reaches_pi(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    received, sent = proxy_with(
+        monkeypatch,
+        [
+            Response(200, SSE, stream(ERROR)),
+            Response(429, "application/json", [b'{"error": {"message": "rate limited"}}']),
+            Response(503, "application/json", [b'{"error": {"message": "overloaded"}}']),
+        ],
+    )
+    assert len(sent) == 3
+    events = [line for line in received.split(b"\n") if line.startswith(b"data:")]
+    assert [json.loads(line[5:]) for line in events] == [
+        {"error": {"code": 503, "message": "overloaded"}}
+    ]
+    assert key_proxy.State.spent == 0.0
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_pi_going_away_while_waiting_isnt_charged(monkeypatch: pytest.MonkeyPatch) -> None:
+    def gone(*_: object) -> None:
+        raise BrokenPipeError
+
+    monkeypatch.setattr(key_proxy.Handler, "wait", gone)
+    with pytest.raises(http.client.IncompleteRead):
+        proxy_with(monkeypatch, [Response(200, SSE, stream(ERROR))])
+    assert key_proxy.State.spent == 0.0
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_a_retry_that_cant_connect_ends_with_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    received, sent = proxy_with(
+        monkeypatch, [Response(200, SSE, stream(ERROR)), ConnectionRefusedError()]
+    )
+    assert len(sent) == 1
+    events = [line for line in received.split(b"\n") if line.startswith(b"data:")]
+    assert [json.loads(line[5:]) for line in events] == [
+        {"error": {"code": 502, "message": "couldn't reach OpenRouter"}}
+    ]
+    assert key_proxy.State.spent == 0.0
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_an_error_that_isnt_transient_isnt_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    too_long = {"error": {"code": 400, "message": "context length exceeded"}}
+    received, sent = proxy_with(monkeypatch, [Response(200, SSE, stream(too_long))])
+    assert len(sent) == 1
+    assert b"context length exceeded" in received
+    assert b": waiting to retry" not in received
+    assert key_proxy.State.spent == 0.0
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_an_error_after_content_isnt_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    received, sent = proxy_with(monkeypatch, [Response(200, SSE, stream(CONTENT, ERROR))])
+    assert len(sent) == 1
+    assert b'"hello"' in received
+    assert b"no capacity" in received
+    # Content was streamed, so it may have been billed: the reservation is charged.
+    _, reserve = key_proxy.prepare({"model": "a/b", "messages": [], "stream": True})
+    assert key_proxy.State.spent == pytest.approx(reserve)
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_a_stream_without_an_error_goes_through_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    received, sent = proxy_with(
+        monkeypatch, [Response(200, SSE, stream(CONTENT, USAGE, "[DONE]"))]
+    )
+    assert len(sent) == 1
+    assert received.startswith(b": OPENROUTER PROCESSING")
+    assert key_proxy.State.spent == pytest.approx(0.25)
+
+
+def test_a_plain_json_response_isnt_held_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = json.dumps({"choices": [{"message": {"content": "hi"}}], "usage": {"cost": 0.1}})
+    received, sent = proxy_with(monkeypatch, [Response(200, "application/json", [body.encode()])])
+    assert len(sent) == 1
+    assert json.loads(received)["usage"]["cost"] == 0.1
+    assert key_proxy.State.spent == pytest.approx(0.1)
+
+
+@pytest.mark.parametrize(
+    ("line", "error"),
+    [
+        (b'data: {"error": {"message": "no capacity"}}', True),
+        (b'data: {"error": null, "choices": []}', False),
+        (b'data: {"choices": []}', False),
+        (b"data: [DONE]", False),
+        (b"data: not json", False),
+    ],
+)
+def test_is_error(line: bytes, error: bool) -> None:
+    assert key_proxy.is_error(line) is error
+
+
+@pytest.mark.parametrize(
+    ("line", "retryable"),
+    [
+        (b'data: {"error": {"code": 502, "message": "no capacity"}}', True),
+        (b'data: {"error": {"code": 429, "message": "rate limited"}}', True),
+        (b'data: {"error": {"code": 408, "message": "timed out"}}', True),
+        (b'data: {"error": {"code": "503"}}', True),
+        (b'data: {"error": {"message": "no code"}}', True),
+        (b'data: {"error": "overloaded"}', True),
+        (b'data: {"error": null}', False),
+        (b'data: {"error": {"code": 400, "message": "too long"}}', False),
+        (b'data: {"error": {"code": 401}}', False),
+        (b'data: {"choices": []}', False),
+        (b"data: not json", False),
+    ],
+)
+def test_is_retryable(line: bytes, retryable: bool) -> None:
+    assert key_proxy.is_retryable(line) is retryable
