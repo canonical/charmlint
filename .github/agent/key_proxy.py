@@ -150,11 +150,12 @@ def is_retryable(line: bytes) -> bool:
     with contextlib.suppress(ValueError):
         doc = json.loads(line[5:])
         error = doc.get("error") if isinstance(doc, dict) else None
-        if isinstance(error, dict):
-            code = error.get("code")
-            if isinstance(code, str) and code.isdigit():
-                code = int(code)
-            return code is None or (isinstance(code, int) and (code == 429 or code >= 500))
+        if error is None:
+            return False
+        code = error.get("code") if isinstance(error, dict) else None
+        if isinstance(code, str) and code.isdigit():
+            code = int(code)
+        return code is None or (isinstance(code, int) and (code == 429 or code >= 500))
     return False
 
 
