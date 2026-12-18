@@ -363,6 +363,7 @@ def lint(
 # are honoured only in YAML: in a Python file such a comment is ruff's.
 _NOQA_SUFFIXES = frozenset({".yaml", ".yml", ".py", ".tf"})
 _LEGACY_NOQA_SUFFIXES = frozenset({".yaml", ".yml"})
+_SLASH_COMMENT_SUFFIXES = frozenset({".tf"})
 
 
 def _apply_noqa(
@@ -386,6 +387,7 @@ def _apply_noqa(
                     cache[rel_path] = _noqa.parse(
                         file.read_text(errors="replace"),
                         legacy_noqa=suffix in _LEGACY_NOQA_SUFFIXES,
+                        slash_comments=suffix in _SLASH_COMMENT_SUFFIXES,
                     )
                 except OSError:
                     cache[rel_path] = None

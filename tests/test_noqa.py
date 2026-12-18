@@ -1,4 +1,4 @@
-"""Tests for ruff-style suppression comments on YAML and Python files."""
+"""Tests for ruff-style suppression comments."""
 
 import pathlib
 
@@ -153,6 +153,16 @@ class TestParse:
         # A '#' not preceded by whitespace is not a YAML comment.
         parsed = _noqa.parse('default: "a#noqa"\n')
         assert not parsed.suppresses("SECURITY-001", line=1)
+
+    def test_slashes_are_not_a_comment_by_default(self):
+        parsed = _noqa.parse("x: 1 // charmlint: ignore[SECURITY-001]\n")
+        assert not parsed.suppresses("SECURITY-001", 1)
+
+    def test_slashes_in_a_url_are_not_a_comment(self):
+        parsed = _noqa.parse(
+            'a = "https://charmlint: ignore[SECURITY-001]"\n', slash_comments=True
+        )
+        assert not parsed.suppresses("SECURITY-001", 1)
 
     def test_file_ignore_takes_precedence_over_inline_shape(self):
         parsed = _noqa.parse("# charmlint: file-ignore[SECURITY]\n")

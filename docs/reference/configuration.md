@@ -40,7 +40,7 @@ On the command line, `--select` sets the rules to run, and the configuration's `
 
 ## Suppressing findings inline
 
-Individual findings can be silenced from within a charm's YAML and Python files, with ruff-style suppression comments. Codes inside a directive are the same three spellings as `select` and `ignore` accept: rule ID, rule name, or category.
+Individual findings can be silenced from within a charm's YAML, Python and Terraform files, with ruff-style suppression comments. Codes inside a directive are the same three spellings as `select` and `ignore` accept: rule ID, rule name, or category.
 
 `# charmlint: ignore[...]` suppresses the listed rules on one line. At the end of a line, it covers that line. On a line of its own, it covers the next line that isn't blank or a comment:
 
@@ -89,4 +89,14 @@ config:
       type: string
 ```
 
-In Python files, charmlint only considers `# charmlint:` directives. `# noqa` is for ruff.
+In Python and Terraform files, charmlint only considers `# charmlint:` directives. In Python, `# noqa` is for ruff.
+
+### Terraform files
+
+In a `.tf` file, a directive can start with `//` as well as `#`:
+
+```terraform
+variable "channel" {} // charmlint: ignore[TERRAFORM]
+```
+
+Directives in `/* */` comments aren't recognised.
