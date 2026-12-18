@@ -101,7 +101,8 @@ class _VersionAction(argparse.Action):
         option_strings: list[str],
         dest: str = argparse.SUPPRESS,
         default: str = argparse.SUPPRESS,
-        help: str | None = None,
+        # argparse passes it by this name, so it has to match argparse.Action.
+        help: str | None = None,  # ruff: ignore[builtin-argument-shadowing]
     ):
         super().__init__(
             option_strings=option_strings, dest=dest, default=default, nargs=0, help=help
