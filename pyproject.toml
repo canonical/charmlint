@@ -44,8 +44,8 @@ dev = [
     "ty==0.0.115",
     "zizmor==1.33.1",
     "check-jsonschema>=0.39.0",
-    # Matches the terraform extra, so that the tests cover it.
-    "python-hcl2>=8.2,<9",
+    # The terraform extra, so that the tests cover it.
+    "charmlint[terraform]",
 ]
 
 [project.scripts]

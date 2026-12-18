@@ -66,6 +66,7 @@ terraform = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "charmlint", extra = ["terraform"] },
     { name = "check-jsonschema" },
     { name = "coverage" },
     { name = "hypothesis" },
@@ -73,7 +74,6 @@ dev = [
     { name = "pre-commit-hooks" },
     { name = "pytest" },
     { name = "pytest-cov" },
-    { name = "python-hcl2" },
     { name = "ruff" },
     { name = "ty" },
     { name = "zizmor" },
@@ -88,6 +88,7 @@ provides-extras = ["terraform"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "charmlint", extras = ["terraform"] },
     { name = "check-jsonschema", specifier = ">=0.39.0" },
     { name = "coverage", extras = ["toml"], specifier = ">=7.16.1" },
     { name = "hypothesis", specifier = ">=6.168.1" },
@@ -95,7 +96,6 @@ dev = [
     { name = "pre-commit-hooks", specifier = "==6.0.0" },
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "pytest-cov", specifier = ">=7.0.0" },
-    { name = "python-hcl2", specifier = ">=8.2,<9" },
     { name = "ruff", specifier = "==0.17.6" },
     { name = "ty", specifier = "==0.0.115" },
     { name = "zizmor", specifier = "==1.33.1" },
