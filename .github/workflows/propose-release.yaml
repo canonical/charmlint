@@ -156,6 +156,12 @@ jobs:
                   ' it. If it is wrong, close this, delete the branch, and run the'
                   ' workflow again with an explicit version.'
               )
+              rule_fixes = (temp / 'rule-fixes.md').read_text()
+              if rule_fixes:
+                  version_note += (
+                      '\n\nThese fixes touch a rule. If any of them makes a rule report'
+                      f' more, this should be a minor release:\n\n{rule_fixes.rstrip()}'
+                  )
           template = pathlib.Path('.github/release/release-pr-body.md').read_text()
           body = string.Template(template).substitute(
               version=version,

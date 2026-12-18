@@ -11,7 +11,8 @@ it needs comes from the environment the workflow sets:
     CHANGELOG      The uvx `--from` spec for the team's changelog tool.
 
 It writes the changelog entry for the commits since the last tag to
-`$RUNNER_TEMP/changes-entry.md`, for the later steps, and sets `previous` (the
+`$RUNNER_TEMP/changes-entry.md`, for the later steps, and any fixes to rules to
+`$RUNNER_TEMP/rule-fixes.md`, for the pull request's description. It sets `previous` (the
 last tag, with its `v`) and `version` (without one) as step outputs.
 Every refusal is a workflow error annotation and a non-zero exit.
 """
@@ -24,6 +25,11 @@ import re
 import subprocess
 import sys
 import typing
+
+# A feature that names a rule by its ID, such as "add JUJU-001", is listed under
+# this heading rather than with the other features.
+RULES_HEADING = "New and changed rules"
+RULE_ID = r"\b[A-Z]+-\d{3}\b"
 
 
 def run(*args: str, input: str | None = None) -> str:
@@ -40,6 +46,21 @@ def fail(message: str) -> typing.NoReturn:
     """Report an error annotation on the workflow run, and stop."""
     print(f"::error::{message}")
     sys.exit(1)
+
+
+def rule_fixes(previous: str) -> str:
+    """The fixes since `previous` that touch a rule, as a Markdown list.
+
+    In docs/explanation/versioning.md, a fix that makes a rule report more is a
+    minor release, and the commits can't say whether one does. These are the
+    ones for a person to check.
+    """
+    subjects = run(
+        "git", "log", "--reverse", "--no-merges", "--format=%s", f"{previous}..HEAD",
+        "--", "src/charmlint/_rules",
+    ).splitlines()  # fmt: skip
+    fixes = [subject for subject in subjects if re.match(r"fix(\([^()]*\))?: ", subject)]
+    return "".join(f"* {subject}\n" for subject in fixes)
 
 
 def main() -> None:
@@ -67,6 +88,7 @@ def main() -> None:
         "git", "log", "--reverse", "--no-merges", f"--format={log_format}", f"{previous}..HEAD"
     )
 
+    fixes_to_check = ""
     if version_input:
         # An explicit version is used as it stands, with no inference.
         version = version_input
@@ -90,6 +112,10 @@ def main() -> None:
         except (ValueError, KeyError):
             fail(f"next-version printed something other than version= and size=: {output!r}")
         print(f"The commits since {previous} are a {size} release.")
+        # A minor release is already the bigger bump, so there's nothing to check.
+        if size == "patch":
+            fixes_to_check = rule_fixes(previous)
+    (runner_temp / "rule-fixes.md").write_text(fixes_to_check)
 
     if succeeds("git", "rev-parse", "-q", "--verify", f"refs/tags/v{version}"):
         fail(f"v{version} is already tagged.")
@@ -104,7 +130,18 @@ def main() -> None:
             f"A release-prep-{version} branch already exists. Delete it, or finish the pull request that goes with it, before proposing {version} again."
         )
 
-    entry = run(*tool, "changes-entry", "--repo", repository, "--tag", version, input=log)
+    entry = run(
+        *tool,
+        "changes-entry",
+        "--repo",
+        repository,
+        "--tag",
+        version,
+        "--feature-section",
+        RULES_HEADING,
+        RULE_ID,
+        input=log,
+    )
     (runner_temp / "changes-entry.md").write_text(entry)
     print(entry, end="")
 
