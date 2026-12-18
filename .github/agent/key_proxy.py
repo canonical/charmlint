@@ -141,10 +141,15 @@ def is_error(line: bytes) -> bool:
     return False
 
 
+def is_transient(status: int) -> bool:
+    """Whether a request that failed with this status might succeed if sent again."""
+    return status in (408, 429) or status >= 500
+
+
 def is_retryable(line: bytes) -> bool:
     """Whether an SSE error event is worth sending the request again for.
 
-    A 429 or 5xx is, and so is an error without a code. Anything else, such as
+    A 408, 429 or 5xx is, and so is an error without a code. Anything else, such as
     a 400 for a request that's too long, would only fail again.
     """
     with contextlib.suppress(ValueError):
@@ -155,7 +160,7 @@ def is_retryable(line: bytes) -> bool:
         code = error.get("code") if isinstance(error, dict) else None
         if isinstance(code, str) and code.isdigit():
             code = int(code)
-        return code is None or (isinstance(code, int) and (code == 429 or code >= 500))
+        return code is None or (isinstance(code, int) and is_transient(code))
     return False
 
 
@@ -328,7 +333,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         been forwarded, "failed" if OpenRouter couldn't be reached (nothing is
         sent, so nothing is billed), or, when `retry` is set, "retry" for a
         stream whose first event is a retryable error, of which only comments were
-        forwarded, or for a retry answered with a 429 or 5xx status.
+        forwarded, or for a retry answered with a 408, 429 or 5xx status.
         """
         conn = http.client.HTTPSConnection(
             UPSTREAM, timeout=900, context=ssl.create_default_context()
@@ -353,7 +358,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 # pi has a stream's headers already, so a retry answered with
                 # anything else reaches pi as an error event in that stream.
                 data = resp.read()
-                if retry and (resp.status == 429 or resp.status >= 500):
+                if retry and is_transient(resp.status):
                     return "retry", 0.0
                 self.end_with_error(resp.status, error_message(data, resp.reason))
                 cost = self.cost_in(data)
