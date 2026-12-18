@@ -512,7 +512,7 @@ class Pipeline:
             log(f"budget exceeded: {e}")
             self.write_meta(outcome="budget-exceeded")
             return 1
-        except Exception as e:  # ruff: ignore[blind-except] # recorded for the publish job's failure comment
+        except Exception as e:  # ruff: ignore[blind-except]  # Recorded for the publish job's failure comment.
             log(f"pipeline error: {type(e).__name__}: {e}")
             self.write_meta(outcome="error", error=f"{type(e).__name__}: {str(e)[:500]}")
             return 1
@@ -2098,7 +2098,7 @@ def proxy_spent() -> float:
         return 0.0
     try:
         url = f"{root.scheme}://{root.netloc}/proxy/spent"
-        with urllib.request.urlopen(url, timeout=10) as r:  # ruff: ignore[suspicious-url-open-usage] - scheme checked
+        with urllib.request.urlopen(url, timeout=10) as r:  # ruff: ignore[suspicious-url-open-usage]  # The scheme is checked.
             data = json.loads(r.read())
         return float(data["spent"]) + float(data["reserved"])
     except (OSError, ValueError, KeyError, TypeError):
