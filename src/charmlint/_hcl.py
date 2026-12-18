@@ -11,7 +11,7 @@ from typing import Any
 import hcl2
 import lark
 from hcl2 import utils
-from hcl2.rules import base, containers, expressions
+from hcl2.rules import base, containers, expressions, literal_rules
 
 from . import _models as models
 from ._yaml import FileLoadError
@@ -89,7 +89,11 @@ def _value(rule: Any, source: str, line: int | None) -> models.Yaml:
             line=line,
             elements=elements,
         )
-    return models.Yaml(value=_plain(rule), source=source, line=line)
+    value = _plain(rule)
+    if isinstance(inner, literal_rules.IdentifierRule):
+        # The parser leaves a name on its own bare, which would look like a string.
+        value = f"${{{value}}}"
+    return models.Yaml(value=value, source=source, line=line)
 
 
 def _plain(rule: Any) -> Any:
