@@ -58,8 +58,10 @@ Cryptography does protect how charmlint reaches you:
 To check that a downloaded file was built from the charmlint repository, run:
 
 ```text
-gh attestation verify charmlint-0.4.0-py3-none-any.whl --repo canonical/charmlint
+gh attestation verify charmlint-<version>-py3-none-any.whl --repo canonical/charmlint
 ```
+
+This needs a recent version of the GitHub CLI. The `gh` package in Ubuntu 26.04 doesn't have the `attestation` command.
 
 See more: [GitHub | Using artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations), [PyPI | Attestations](https://docs.pypi.org/attestations/)
 
