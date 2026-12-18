@@ -73,6 +73,55 @@ class TestLoad:
         assert excinfo.value.path == path
         assert reason in str(excinfo.value)
 
+    @pytest.mark.parametrize(
+        ("content", "reason"),
+        [
+            (b"name: test\nsummary: caf\xe9\n", "could not read: not UTF-8 (line 2)"),
+            (
+                "name: café\nsummary: te\x07st\n".encode(),
+                "could not read: character U+0007 isn't allowed in YAML (line 2)",
+            ),
+        ],
+        ids=["latin-1", "control-character"],
+    )
+    def test_file_that_is_not_yaml_text_raises(
+        self, tmp_path: pathlib.Path, content: bytes, reason: str
+    ):
+        path = tmp_path / "charmcraft.yaml"
+        path.write_bytes(content)
+        with pytest.raises(_yaml.FileLoadError) as excinfo:
+            _yaml.load(path)
+        assert excinfo.value.reason == reason
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "name: café\n".encode(),
+            b"\xef\xbb\xbf" + "name: café\n".encode(),
+        ],
+        ids=["utf-8", "utf-8-bom"],
+    )
+    def test_encodings_yaml_allows(self, tmp_path: pathlib.Path, content: bytes):
+        path = tmp_path / "charmcraft.yaml"
+        path.write_bytes(content)
+        assert _yaml.load(path)["name"].value == "café"
+
+    def test_utf16_raises(self, tmp_path: pathlib.Path):
+        # PyYAML would read UTF-16 by its byte order mark, but charmcraft reads
+        # these files as text, so the charm wouldn't build.
+        path = tmp_path / "charmcraft.yaml"
+        path.write_bytes("name: café\n".encode("utf-16"))
+        with pytest.raises(_yaml.FileLoadError) as excinfo:
+            _yaml.load(path)
+        assert excinfo.value.reason == "could not read: not UTF-8 (line 1)"
+
+    def test_not_utf8_gives_the_line(self, tmp_path: pathlib.Path):
+        path = tmp_path / "charmcraft.yaml"
+        path.write_bytes(b"# A comment.\nname: test\nsummary: caf\xe9\n")
+        with pytest.raises(_yaml.FileLoadError) as excinfo:
+            _yaml.load(path)
+        assert excinfo.value.reason == "could not read: not UTF-8 (line 3)"
+
     def test_duplicate_keys_keep_the_last(self, tmp_path: pathlib.Path):
         # Matches PyYAML's own constructor.
         node = _yaml.load(_write(tmp_path, "charmcraft.yaml", "name: first\nname: second\n"))
