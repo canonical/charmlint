@@ -256,7 +256,9 @@ class TerraformBlock:
 class TerraformModule:
     """A directory with a ``main.tf``, and the blocks in all of its ``.tf`` files.
 
-    ``path`` is the directory, relative to the charm.
+    ``path`` is the directory, relative to the charm. ``.tf.json`` files aren't
+    read, and the blocks in an override file are listed as they are, rather than
+    merged into the blocks that they override.
     """
 
     path: str
