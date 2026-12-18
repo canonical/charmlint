@@ -239,6 +239,32 @@ class TestLint:
         )
         assert self._messages(tmp_charm, terraform_rule) == ["c"]
 
+    def test_slash_suppression_comments(self, tmp_charm: pathlib.Path, terraform_rule: str):
+        make_full_charm(tmp_charm)
+        _write(
+            tmp_charm / "terraform",
+            "main.tf",
+            f"""\
+            variable "a" {{}} // charmlint: ignore[{terraform_rule}]
+            // charmlint: ignore[{terraform_rule}]
+            variable "b" {{}}
+            # charmlint: ignore[{terraform_rule}]
+            // The reason for it.
+            variable "c" {{}}
+            variable "d" {{}}
+            """,
+        )
+        assert self._messages(tmp_charm, terraform_rule) == ["d"]
+
+    def test_slash_file_ignore(self, tmp_charm: pathlib.Path, terraform_rule: str):
+        make_full_charm(tmp_charm)
+        _write(
+            tmp_charm / "terraform",
+            "main.tf",
+            f'// charmlint: file-ignore[{terraform_rule}]\nvariable "a" {{}}\n',
+        )
+        assert self._messages(tmp_charm, terraform_rule) == []
+
 
 class TestExtraNotInstalled:
     @pytest.fixture(autouse=True)
