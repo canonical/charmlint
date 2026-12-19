@@ -86,6 +86,9 @@ RULE_URLS = (
     "if r.reference_url}))"
 )
 URL = re.compile(r"https?://[^\s\"'<>()\[\]`]+")
+# The code an inline review comment was left on, as trigger.py's inline_feedback
+# fences it: with more backticks than any run in the code.
+DIFF_BLOCK = re.compile(r"^(`{3,})diff\n.*?^\1$", re.MULTILINE | re.DOTALL)
 
 
 def allowed_path(path: str) -> bool:
@@ -1082,10 +1085,12 @@ class Pipeline:
 
         Not from task.md or plan.md: they're in the work directory, which the
         models can write to, and a model's plan is where an invented URL starts.
+        Not from the code an inline comment was left on either: the models wrote
+        that, and the comment may be there because its URL is wrong.
         """
         texts = [render_task(self.task)]
         if self.feedback and self.feedback.is_file():
-            texts.append(self.feedback.read_text())
+            texts.append(DIFF_BLOCK.sub("", self.feedback.read_text()))
         return [url for text in texts for url in urls_in(text)]
 
     def evaluate(self) -> list[dict]:

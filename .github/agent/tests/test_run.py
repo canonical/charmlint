@@ -13,6 +13,7 @@ import time
 import publish
 import pytest
 import run
+import trigger
 from run import (
     allowed_path,
     counts_block,
@@ -708,6 +709,28 @@ def test_only_the_issue_and_review_confirm_a_url(tmp_path: pathlib.Path) -> None
     assert pipeline.given_urls() == [
         "https://docs.example/from-the-issue/",
         "https://docs.example/from-the-review/",
+    ]
+
+
+@pytest.mark.parametrize("code", ["x = 1", "# A ````fence```` in the code."])
+def test_the_code_a_comment_was_left_on_confirms_no_url(tmp_path: pathlib.Path, code: str) -> None:
+    pipeline = object.__new__(run.Pipeline)
+    pipeline.task = {"issue": 1, "title": "t", "body": "b", "comments": []}
+    comments = [
+        {
+            "path": "src/charmlint/_rules/new.py",
+            "line": line,
+            "diff_hunk": f'@@ -0,0 +1,2 @@\n+{code}\n+reference_url = "https://docs.example/invented-{line}/"',
+            "body": "This page doesn't exist.\n\n```suggestion\n"
+            f'reference_url = "https://docs.example/suggested-{line}/"\n```',
+        }
+        for line in (2, 9)
+    ]
+    pipeline.feedback = tmp_path / "feedback.md"
+    pipeline.feedback.write_text("\n\n---\n\n".join(map(trigger.inline_feedback, comments)))
+    assert pipeline.given_urls() == [
+        "https://docs.example/suggested-2/",
+        "https://docs.example/suggested-9/",
     ]
 
 
