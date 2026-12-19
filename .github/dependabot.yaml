@@ -70,6 +70,9 @@ updates:
           - "minor"
           - "patch"
   # The pi version the agent workflow runs (.github/agent/pi/package-lock.json).
+  # pi pins exact versions of cross-spawn, minimatch and semver. Dependabot
+  # doesn't bump a version that is only in `overrides`, so package.json lists
+  # the three as dependencies too, and the overrides refer to those.
   - package-ecosystem: "npm"
     directory: "/.github/agent/pi"
     schedule:
@@ -85,6 +88,15 @@ updates:
       agent-pi:
         patterns:
           - "*"
+    ignore:
+      # A new major version may not work with pi. This doesn't hold back
+      # security updates.
+      - dependency-name: "cross-spawn"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "minimatch"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "semver"
+        update-types: ["version-update:semver-major"]
   # The hyrum version the agent's weekly corpus job installs, with hashes
   # (.github/agent/hyrum-requirements.txt).
   - package-ecosystem: "pip"

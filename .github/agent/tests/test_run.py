@@ -358,6 +358,14 @@ def test_loose_words(pattern: str, words: list[str]) -> None:
     assert run.loose_words(pattern) == words
 
 
+def test_loose_words_on_a_run_of_backslashes_is_fast() -> None:
+    # If a backslash in a character class could also match on its own, this
+    # would backtrack exponentially: about two seconds at 36, and days at 60.
+    start = time.perf_counter()
+    assert run.loose_words("[" + "\\" * 36) == []
+    assert time.perf_counter() - start < 0.5
+
+
 def test_a_loosened_pattern_matches_the_words_in_any_order() -> None:
     patterns = run.recall_patterns("## Recall patterns\n```\nlevel=.*\\bALIVE\\b\n```\n")
     assert patterns[1].startswith(run.LOOSE_PREFIX)
