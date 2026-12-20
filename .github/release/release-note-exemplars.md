@@ -27,16 +27,16 @@ In both formats, paths are relative to the repository root, not to the directory
 
 Several of the new rules catch problems that would otherwise only appear at `charmcraft pack` or `juju deploy`.
 
-`charmcraft pack` does not check the `storage` block. CHARMCRAFT-012 (`invalid-storage`) is now an error for any storage definition that Juju refuses, including `shared: true`. Juju has never implemented shared storage. CHARMCRAFT-014 (`unknown-storage-field`) is a warning for keys that Juju silently ignores. For example, a charm with `directory:` deploys, but its storage is not mounted where the charm expects.
+`charmcraft pack` does not check the `storage` block. [CHARMCRAFT-012](https://canonical.com/juju/docs/charmlint/reference/rules/#charmcraft-012-invalid-storage) (`invalid-storage`) is now an error for any storage definition that Juju refuses, including `shared: true`. Juju has never implemented shared storage. [CHARMCRAFT-014](https://canonical.com/juju/docs/charmlint/reference/rules/#charmcraft-014-unknown-storage-field) (`unknown-storage-field`) is a warning for keys that Juju silently ignores. For example, a charm with `directory:` deploys, but its storage is not mounted where the charm expects.
 
-CHARMCRAFT-011 (`snapcraft-in-override`) is an error for `snapcraftctl` or `$SNAPCRAFT_*` in a part's override scripts. The fix hint gives the `craftctl` and `$CRAFT_*` spellings.
+[CHARMCRAFT-011](https://canonical.com/juju/docs/charmlint/reference/rules/#charmcraft-011-snapcraft-in-override) (`snapcraft-in-override`) is an error for `snapcraftctl` or `$SNAPCRAFT_*` in a part's override scripts. The fix hint gives the `craftctl` and `$CRAFT_*` spellings.
 
-CHARMCRAFT-003 now also checks charms that do not have a hand-written `dispatch`. It works out what the `dispatch` that charmcraft generates will run. For a `charm` plugin part, the entrypoint (`src/charm.py` by default) has to exist and be executable.
+[CHARMCRAFT-003](https://canonical.com/juju/docs/charmlint/reference/rules/#charmcraft-003-dispatch-entrypoint-issues) now also checks charms that do not have a hand-written `dispatch`. It works out what the `dispatch` that charmcraft generates will run. For a `charm` plugin part, the entrypoint (`src/charm.py` by default) has to exist and be executable.
 
-FEATURES-008 (`charm-observes-no-events`) is a warning for a charm class that never calls `framework.observe`.
+[FEATURES-008](https://canonical.com/juju/docs/charmlint/reference/rules/#features-008-charm-observes-no-events) (`charm-observes-no-events`) is a warning for a charm class that never calls `framework.observe`.
 
-FEATURES-009 (`no-assumes-k8s-api`) is also new, at warning.
+[FEATURES-009](https://canonical.com/juju/docs/charmlint/reference/rules/#features-009-no-assumes-k8s-api) (`no-assumes-k8s-api`) warns when a charm declares `containers` but not `assumes: k8s-api`.
 
-JUJU-001 (`no-secret-changed-observer`) warns when a charm reads Juju secrets but never observes `secret-changed`.
+[JUJU-001](https://canonical.com/juju/docs/charmlint/reference/rules/#juju-001-no-secret-changed-observer) (`no-secret-changed-observer`) warns when a charm reads Juju secrets but never observes `secret-changed`.
 
-TESTING-005 (`no-day-two-integration-tests`) warns when an integration suite never exercises a day-two operation: scaling, removing, refreshing or running an action.
+[TESTING-005](https://canonical.com/juju/docs/charmlint/reference/rules/#testing-005-no-day-two-integration-tests) (`no-day-two-integration-tests`) warns when an integration suite never exercises a day-two operation: scaling, removing, refreshing or running an action.
