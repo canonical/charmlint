@@ -139,6 +139,7 @@ jobs:
             --compare-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$PREVIOUS...v$VERSION" \
             --commits "$RUNNER_TEMP/commits.txt" \
             --facts "$RUNNER_TEMP/facts.md" \
+            --docs-url https://canonical.com/juju/docs/charmlint \
             --output "$RUNNER_TEMP/release-notes.md" \
             --title-output "$RUNNER_TEMP/release-title.md"
 
