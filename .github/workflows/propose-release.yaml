@@ -95,8 +95,9 @@ jobs:
 
       # What the reference documentation says about the exit codes and the
       # rules the commits name, which the model treats as fact. Like the
-      # notes, this never blocks the release: if it fails, the file is empty
-      # and the model goes without.
+      # notes, the facts never block the release: if the script fails, the
+      # file is empty and the model goes without. The commit messages do,
+      # because the next step needs them.
       - name: List the facts about the rules
         env:
           PREVIOUS: ${{ steps.propose.outputs.previous }}
