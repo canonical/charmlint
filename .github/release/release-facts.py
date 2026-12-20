@@ -11,6 +11,9 @@ always say what a new rule checks for, and never say what an exit code means.
 It prints the exit codes, and then the entry and published address of each rule
 that the commit messages name by its ID. A rule they only mention in passing is
 included too, which does no harm: the changelog decides what is in the notes.
+
+It exits with an error if it can't find the exit codes or any rules, so that a
+change to the documentation's headings doesn't silently leave the facts out.
 """
 
 from __future__ import annotations
@@ -41,11 +44,15 @@ def rule_entries(reference: str) -> dict[str, str]:
 def main() -> None:
     """Print the exit codes and the entries of the rules the commits name."""
     commits = pathlib.Path(sys.argv[1]).read_text()
-    cli = (REFERENCE / "cli.md").read_text()
+    exit_codes = (REFERENCE / "cli.md").read_text().partition("## Exit codes\n")[2].strip()
+    if not exit_codes:
+        sys.exit(f"No 'Exit codes' section in {REFERENCE / 'cli.md'}.")
     entries = rule_entries((REFERENCE / "rules.md").read_text())
+    if not entries:
+        sys.exit(f"No rule headings in {REFERENCE / 'rules.md'}.")
 
     print(f"## Exit codes\n\nPage: {DOCS_URL}/reference/cli/#exit-codes")
-    print("\n" + cli.partition("## Exit codes")[2].strip())
+    print("\n" + exit_codes)
     print("\n## Rules\n")
     named = set(re.findall(r"\b[A-Z]+-\d{3}\b", commits))
     for rule, entry in entries.items():
