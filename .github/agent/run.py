@@ -712,12 +712,8 @@ class Pipeline:
             + [f"- charmlint crashes on {c['charm']}: {c['message']}" for c in self.crashes]
         )
         if self.feedback:
-            # The PR body is the maintainer's to edit by now; a revision reports in a comment.
             (self.work / "revision-comment.md").write_text(
-                "Updated for the review.\n\n"
-                + self.revision_response.strip()
-                + "\n\nCorpus results now:\n\n"
-                + counts_md.read_text()
+                self.revision_response.strip()
                 + ("\n\nStill open:\n\n" + "\n".join(remaining) if remaining else "")
                 + "\n"
             )
@@ -773,9 +769,9 @@ class Pipeline:
         except BudgetExceeded as e:
             log(f"no PR stage: {e}")
         if not pr_md.exists():
-            log("PR stage wrote no pr.md; using the counts alone")
+            log("PR stage wrote no pr.md; using the fallback description")
             pr_md.write_text(
-                f"Adds the rule planned in #{self.task['issue']}.\n\n{counts_md.read_text()}\n"
+                f"Adds the rule planned in #{self.task['issue']}.\n"
                 + ("\nStill open:\n\n" + "\n".join(remaining) + "\n" if remaining else "")
             )
         self.restore(before, "the PR stage")
