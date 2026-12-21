@@ -278,7 +278,7 @@ Charms whose entrypoint is not a collected Python file (a shell
 wrapper, or a console script installed as a dependency) are skipped
 rather than flagged — there is no charm source here to judge.
 
-Reference: <https://canonical.com/juju/docs/ops/latest/reference/ops-main-entrypoint/>
+Reference: <https://canonical.com/juju/docs/ops/latest/reference/ops/#ops.main>
 
 ### CHARMCRAFT-007 legacy-bases
 

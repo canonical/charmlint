@@ -548,7 +548,7 @@ class OpsMainCall(Rule):
     name = "no-ops-main-call"
     description = "Charm entrypoint does not call ops.main()"
     default_severity = models.Severity.WARNING
-    reference_url = "https://canonical.com/juju/docs/ops/latest/reference/ops-main-entrypoint/"
+    reference_url = "https://canonical.com/juju/docs/ops/latest/reference/ops/#ops.main"
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         entrypoint = _entrypoint(context)
