@@ -116,6 +116,11 @@ class TestLoadConfig:
         with pytest.raises(ConfigError):
             load_config(tmp_path)
 
+    def test_not_utf8_standalone_raises(self, tmp_path: pathlib.Path):
+        (tmp_path / "charmlint.toml").write_bytes(b"# caf\xe9\nignore = []\n")
+        with pytest.raises(ConfigError, match=r"not UTF-8 \(line 1\)"):
+            load_config(tmp_path)
+
     def test_malformed_ancestor_pyproject_warns_and_continues(
         self, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
     ):
