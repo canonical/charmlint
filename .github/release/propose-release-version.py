@@ -14,8 +14,8 @@ It writes the changelog entry for the commits since the last tag to
 `$RUNNER_TEMP/changes-entry.md`, for the later steps, and any fixes to
 charmlint itself to `$RUNNER_TEMP/behaviour-fixes.md`, for the pull request's
 description. It sets `previous` (the last tag, with its `v`) and `version`
-(without one) as step outputs.
-Every refusal is a workflow error annotation and a non-zero exit.
+(without one) as step outputs. Every refusal is a workflow error
+annotation and a non-zero exit.
 """
 
 from __future__ import annotations
