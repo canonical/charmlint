@@ -1140,8 +1140,8 @@ reactive charm is built from (a `src/` holding a `layer.yaml`),
 or at the root of the git repository holding the charm. A monorepo
 usually keeps one licence at its root for every charm in it, and
 that answers the question as well as a copy beside each charm would.
-Each name may have a `.md` or `.txt` extension, in any case,
-as GitHub allows. A licence kept under `docs/` is not recognised.
+Each name may have a `.md` or `.txt` extension, in any case.
+A licence kept under `docs/` is not recognised.
 
 An empty file is not a licence either, and is reported as empty
 rather than missing. Shipping both `LICENSE` and `LICENCE`, with
