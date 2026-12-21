@@ -11,9 +11,10 @@ it needs comes from the environment the workflow sets:
     CHANGELOG      The uvx `--from` spec for the team's changelog tool.
 
 It writes the changelog entry for the commits since the last tag to
-`$RUNNER_TEMP/changes-entry.md`, for the later steps, and any fixes to rules to
-`$RUNNER_TEMP/rule-fixes.md`, for the pull request's description. It sets `previous` (the
-last tag, with its `v`) and `version` (without one) as step outputs.
+`$RUNNER_TEMP/changes-entry.md`, for the later steps, and any fixes to
+charmlint itself to `$RUNNER_TEMP/behaviour-fixes.md`, for the pull request's
+description. It sets `previous` (the last tag, with its `v`) and `version`
+(without one) as step outputs.
 Every refusal is a workflow error annotation and a non-zero exit.
 """
 
@@ -48,16 +49,18 @@ def fail(message: str) -> typing.NoReturn:
     sys.exit(1)
 
 
-def rule_fixes(previous: str) -> str:
-    """The fixes since `previous` that touch a rule, as a Markdown list.
+def behaviour_fixes(previous: str) -> str:
+    """The fixes since `previous` that change charmlint itself, as a Markdown list.
 
-    In docs/explanation/versioning.md, a fix that makes a rule report more is a
-    minor release, and the commits can't say whether one does. These are the
-    ones for a person to check.
+    In docs/explanation/versioning.md, a fix that makes a rule report more, or
+    that changes the CLI or configuration in a breaking way, is a minor
+    release, and the commits can't say whether one does. These are the ones
+    for a person to check. A fix outside `src/charmlint`, such as one to CI,
+    can't change what charmlint does, so it isn't listed.
     """
     subjects = run(
         "git", "log", "--reverse", "--no-merges", "--format=%s", f"{previous}..HEAD",
-        "--", "src/charmlint/_rules",
+        "--", "src/charmlint",
     ).splitlines()  # fmt: skip
     fixes = [subject for subject in subjects if re.match(r"fix(\([^()]*\))?: ", subject)]
     return "".join(f"* {subject}\n" for subject in fixes)
@@ -114,8 +117,8 @@ def main() -> None:
         print(f"The commits since {previous} are a {size} release.")
         # A minor release is already the bigger bump, so there's nothing to check.
         if size == "patch":
-            fixes_to_check = rule_fixes(previous)
-    (runner_temp / "rule-fixes.md").write_text(fixes_to_check)
+            fixes_to_check = behaviour_fixes(previous)
+    (runner_temp / "behaviour-fixes.md").write_text(fixes_to_check)
 
     if succeeds("git", "rev-parse", "-q", "--verify", f"refs/tags/v{version}"):
         fail(f"v{version} is already tagged.")
