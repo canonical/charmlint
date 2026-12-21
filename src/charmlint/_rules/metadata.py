@@ -43,12 +43,12 @@ def _is_charmcraft(context: models.CharmContext) -> bool:
 
 
 def _is_bundle(context: models.CharmContext) -> bool:
-    # Bundles declare `type: bundle` in charmcraft.yaml, or use the legacy
-    # top-level bundle.yaml layout. Neither shape needs the charm-metadata
-    # fields these rules check for.
-    if context.metadata.get("type").value == "bundle":
-        return True
-    return (context.charm_dir / "bundle.yaml").is_file()
+    # A bundle doesn't need the charm-metadata fields these rules check for.
+    # Discovery doesn't hand bundles to the rules, but a rule can still be run
+    # on a context built by hand. This is the same check as
+    # ``_discovery.is_bundle_dir``, without reading charmcraft.yaml again.
+    charm_type = context.metadata.get("type")
+    return charm_type.source == "charmcraft.yaml" and charm_type.value == "bundle"
 
 
 class MissingName(Rule):

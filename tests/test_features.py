@@ -6,8 +6,9 @@ from typing import Any
 
 import pytest
 
-from charmlint._linter import lint
+from charmlint._linter import build_context, lint
 from charmlint._models import Diagnostic, Severity
+from charmlint._rules._base import get_all_rules
 from tests.conftest import write_charm_source, write_charmcraft_yaml
 
 RULE_ID = "FEATURES-004"
@@ -117,8 +118,10 @@ class TestNoAssumesJujuVersion:
         assert hits[0].line == 2
 
     def test_bundle_not_flagged(self, tmp_charm: pathlib.Path):
+        # Discovery never hands a bundle to the rules, so build the context
+        # directly, as a caller using the rule on its own would.
         write_charmcraft_yaml(tmp_charm, {"type": "bundle", "name": "x"})
-        assert not _hits(tmp_charm)
+        assert not get_all_rules()[RULE_ID].check(build_context(tmp_charm))
 
     def test_malformed_assumes_flagged_not_crashed(self, tmp_charm: pathlib.Path):
         # A mapping where a list belongs: the charm declares nothing usable.

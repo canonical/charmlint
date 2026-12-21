@@ -89,6 +89,8 @@ def charm_dirs(root: pathlib.Path) -> Iterator[tuple[pathlib.Path, str]]:
         p.parent
         for p in root.rglob("charmcraft.yaml")
         if not any(n in "/" + str(p.parent.relative_to(root)) for n in NOISE)
+        # A bundle at a repository root would otherwise hide every charm below it.
+        and not _is_bundle(p.parent)
     )
     found_set = set(found)
     outermost = [d for d in found if not any(parent in found_set for parent in d.parents)]
@@ -99,6 +101,16 @@ def charm_dirs(root: pathlib.Path) -> Iterator[tuple[pathlib.Path, str]]:
             continue
         seen.add(name)
         yield d, name
+
+
+def _is_bundle(d: pathlib.Path) -> bool:
+    # A bundle.yaml on its own isn't a bundle: some charms keep one at their
+    # root for their own tests.
+    try:
+        data = yaml.safe_load((d / "charmcraft.yaml").read_text()) or {}
+    except (OSError, yaml.YAMLError, UnicodeDecodeError):
+        return False
+    return isinstance(data, dict) and data.get("type") == "bundle"
 
 
 def _declared_name(d: pathlib.Path) -> str | None:

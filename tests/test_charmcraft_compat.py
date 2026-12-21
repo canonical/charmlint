@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 import pytest
 
-from charmlint._linter import lint
+from charmlint._linter import build_context, lint
 from charmlint._models import CharmContext, Diagnostic, LintReport, Severity
 from charmlint._rules.charmcraft_compat import Entrypoint
 from tests.conftest import write_charm_source, write_charmcraft_yaml
@@ -364,17 +364,28 @@ class TestEntrypoint:
         setup(tmp_charm)
         assert self._ids(tmp_charm) == []
 
-    @pytest.mark.parametrize(
-        "data",
-        [
-            {"type": "bundle"},
-            {"name": "test", "parts": {"charm": {"plugin": "reactive", "source": "."}}},
-        ],
-        ids=["bundle", "reactive"],
-    )
-    def test_not_built_with_a_generated_dispatch(self, tmp_charm: pathlib.Path, data: dict):
-        write_charmcraft_yaml(tmp_charm, data)
+    def test_reactive_plugin_skipped(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm, {"name": "test", "parts": {"charm": {"plugin": "reactive", "source": "."}}}
+        )
+        write_charm_source(tmp_charm, _OPS_MAIN, filename="main.py")
         assert self._ids(tmp_charm) == []
+
+    def test_bundle_skipped(self, tmp_charm: pathlib.Path):
+        # Discovery never hands a bundle to the rules, so build the context
+        # directly, as a caller using the rule on its own would.
+        write_charmcraft_yaml(tmp_charm, {"type": "bundle"})
+        write_charm_source(tmp_charm, _OPS_MAIN, filename="main.py")
+        assert Entrypoint().check(build_context(tmp_charm)) == []
+
+    def test_charm_with_a_test_bundle_yaml_is_checked(self, tmp_charm: pathlib.Path):
+        # Only ``type: bundle`` makes a bundle. A bundle.yaml beside a charm's
+        # charmcraft.yaml is there to deploy the charm in its tests.
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / "bundle.yaml").write_text("applications: {}\n")
+        write_charm_source(tmp_charm, _OPS_MAIN, filename="main.py")
+        [diag] = self._ids(tmp_charm)
+        assert "'src/charm.py' does not exist" in diag.message
 
     def test_git_mode_beats_working_tree(self, tmp_charm: pathlib.Path):
         git = shutil.which("git")
