@@ -72,7 +72,10 @@ updates:
   # The pi version the agent workflow runs (.github/agent/pi/package-lock.json).
   # pi pins exact versions of cross-spawn, minimatch and semver. Dependabot
   # doesn't bump a version that is only in `overrides`, so package.json lists
-  # the three as dependencies too, and the overrides refer to those.
+  # the three as dependencies too, and the overrides refer to those. Remove
+  # them from both places once pi's own versions are past the advisories,
+  # because the overrides would also hold pi back if it moves to a new major
+  # version.
   - package-ecosystem: "npm"
     directory: "/.github/agent/pi"
     schedule:
