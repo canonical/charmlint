@@ -230,7 +230,10 @@ jobs:
           cd /srv/agent
           as_agent() { sudo -u agent -H env -i PATH="$PATH" HOME=/srv/agent/home LANG=C.UTF-8 "$@"; }
           as_agent bash -c 'cd /srv/agent/repo && uv sync --group dev --frozen && uv python install 3.14'
-          as_agent uv run --no-project --python 3.14 --with pyyaml python -c pass
+          # From the repo, as the pipeline does, so that its exclude-newer applies
+          # here too. Otherwise this can cache a release that the pipeline, which
+          # is offline, won't accept.
+          as_agent bash -c 'cd /srv/agent/repo && uv run --no-project --python 3.14 --with pyyaml python -c pass'
           # A chain of our own, jumped to first, so no ACCEPT that harden-runner
           # (or anything else) put in OUTPUT applies to `agent`. Loopback only to
           # the proxy's port: the local DNS resolver would be a way out. Rules
