@@ -33,9 +33,9 @@ class NoLicence(Rule):
 
     An empty file is not a licence either, and is reported as empty
     rather than missing. Shipping both ``LICENSE`` and ``LICENCE``, with
-    no extension, in the same directory is reported in its own right: two files invite
-    the two drifting apart, and leave a reader guessing which one
-    governs.
+    no extension, in the same directory is reported in its own right:
+    two files invite the two drifting apart, and leave a reader
+    guessing which one governs.
     """
 
     category = "STRUCTURE"
