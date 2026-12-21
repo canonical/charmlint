@@ -147,8 +147,8 @@ def _licence_files(directory: pathlib.Path) -> list[pathlib.Path]:
 
     The base name has to be upper case, and the extension can be in any
     case. They come in the order of ``_LICENCE_NAMES``, then of
-    ``_LICENCE_EXTENSIONS``, so the result doesn't depend on the
-    filesystem.
+    ``_LICENCE_EXTENSIONS``, then of the file name, so the result
+    doesn't depend on the filesystem.
     """
     ranked: list[tuple[int, int, pathlib.Path]] = []
     for entry in directory.iterdir():
@@ -157,7 +157,7 @@ def _licence_files(directory: pathlib.Path) -> list[pathlib.Path]:
         if base in _LICENCE_NAMES and extension in _LICENCE_EXTENSIONS and entry.is_file():
             rank = (_LICENCE_NAMES.index(base), _LICENCE_EXTENSIONS.index(extension))
             ranked.append((*rank, entry))
-    return [entry for *_, entry in sorted(ranked, key=lambda item: item[:2])]
+    return [entry for *_, entry in sorted(ranked, key=lambda item: (*item[:2], item[2].name))]
 
 
 def _relative_to_charm(path: pathlib.Path, charm_dir: pathlib.Path) -> str:

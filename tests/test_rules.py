@@ -376,6 +376,24 @@ class TestStructureRules:
         assert str001.message == "LICENSE.md file is empty"
         assert str001.path == "LICENSE.md"
 
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_empty_licence_named_the_same_whatever_the_directory_order(
+        self, tmp_charm: pathlib.Path, monkeypatch: pytest.MonkeyPatch, reverse: bool
+    ):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        (tmp_charm / "LICENSE.md").write_text("")
+        (tmp_charm / "LICENSE.MD").write_text("")
+        iterdir = pathlib.Path.iterdir
+
+        def ordered_iterdir(self: pathlib.Path):
+            return iter(sorted(iterdir(self), key=lambda entry: entry.name, reverse=reverse))
+
+        monkeypatch.setattr(pathlib.Path, "iterdir", ordered_iterdir)
+        report = lint(tmp_charm)
+        [str001] = [d for d in report if d.rule_id == "STRUCTURE-001"]
+        assert str001.message == "LICENSE.MD file is empty"
+        assert str001.path == "LICENSE.MD"
+
     def test_copying_accepted(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test"})
         (tmp_charm / "COPYING").write_text("GPL-3.0\n")
