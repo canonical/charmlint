@@ -442,6 +442,43 @@ class TestWalkStatements:
         tree = ast.parse(f"if x:\n    pass\n{branches}")
         assert sum(1 for _ in _ast.walk_statements(tree.body)) > 3000
 
+    def test_last_statement_of_endless_loop_has_no_continuation(self):
+        result = self.continuations("""
+            while True:
+                a()
+            b()
+        """)
+        assert result["a()"] is None
+
+    def test_last_statement_of_finally_has_no_continuation(self):
+        # The ``return`` enters the ``finally``, so ``b()`` never runs.
+        result = self.continuations("""
+            try:
+                return
+            finally:
+                a()
+            b()
+        """)
+        assert result["a()"] is None
+
+    def test_break_runs_the_finally_clause_first(self):
+        tree = ast.parse(
+            textwrap.dedent("""
+                for x in y:
+                    try:
+                        break
+                    finally:
+                        a()
+                b()
+            """)
+        )
+        (following,) = [
+            following
+            for statement, following in _ast.walk_statements(tree.body)
+            if isinstance(statement, ast.Break)
+        ]
+        assert following is not None and ast.unparse(following) == "a()"
+
     def test_lambda_body_is_not_a_statement_list(self):
         assert self.continuations("f = lambda: a()") == {}
 

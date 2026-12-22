@@ -401,16 +401,17 @@ def walk_statements(
     Within a ``try``, the last statement of the body continues into the
     ``else`` clause, and the last statement of the body, the handlers and the
     ``else`` continues into the ``finally`` clause, when there is one. A
-    ``break`` continues after its loop, skipping the loop's ``else``, and a
+    ``break`` continues into the ``finally`` clause of a ``try`` it leaves, or
+    otherwise after its loop, skipping the loop's ``else``, and a
     ``continue`` has ``None``. Each ``case`` of a ``match`` resumes after the
     whole ``match``.
 
     Approximations, favouring false negatives over false positives: a loop
     body's last statement continues into whatever runs once the loop
     finishes (its ``else``, or the statement after it) rather than looping
-    back, and a ``finally`` block is walked as if it were reached normally.
-    A ``break`` or ``continue`` inside a ``try`` doesn't pass through its
-    ``finally`` clause. A nested function or class body gets a ``None``
+    back, or ``None`` if the loop is a ``while True``. The last statement of a
+    ``finally`` clause has ``None``, because what runs next depends on how the
+    clause was entered. A nested function or class body gets a ``None``
     continuation, because its statements do not run here at all.
 
     The walk keeps its own stack rather than recursing, so deep nesting —
@@ -459,15 +460,18 @@ def _inner_blocks(
     if isinstance(statement, _SCOPE_STATEMENTS):
         yield statement.body, None, None
     elif isinstance(statement, _LOOPS):
-        yield statement.body, _first(statement.orelse, following), following
+        after_loop = _first(statement.orelse, following)
+        yield statement.body, None if _is_endless(statement) else after_loop, following
         yield statement.orelse, following, loop_exit
     elif isinstance(statement, ast.Try | ast.TryStar):
         after_all = _first(statement.finalbody, following)
-        yield statement.body, _first(statement.orelse, after_all), loop_exit
+        # A ``break`` runs the ``finally`` clause on its way out of the loop.
+        inner_exit = _first(statement.finalbody, loop_exit)
+        yield statement.body, _first(statement.orelse, after_all), inner_exit
         for handler in statement.handlers:
-            yield handler.body, after_all, loop_exit
-        yield statement.orelse, after_all, loop_exit
-        yield statement.finalbody, following, loop_exit
+            yield handler.body, after_all, inner_exit
+        yield statement.orelse, after_all, inner_exit
+        yield statement.finalbody, None, loop_exit
     elif isinstance(statement, ast.Match):
         for case in statement.cases:
             yield case.body, following, loop_exit
@@ -476,6 +480,15 @@ def _inner_blocks(
         yield statement.orelse, following, loop_exit
     elif isinstance(statement, ast.With | ast.AsyncWith):
         yield statement.body, following, loop_exit
+
+
+def _is_endless(loop: ast.stmt) -> bool:
+    """Whether *loop* is ``while True`` or similar, which only a jump can leave."""
+    return (
+        isinstance(loop, ast.While)
+        and isinstance(loop.test, ast.Constant)
+        and bool(loop.test.value)
+    )
 
 
 def is_terminal(statement: ast.stmt | None) -> bool:
