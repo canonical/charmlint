@@ -12,6 +12,7 @@ misconfigured
 mixin
 [Mm]onorepo
 pyright
+pytest
 reimplementation
 snapcraftctl
 subprocess

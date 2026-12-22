@@ -3,6 +3,7 @@
 import contextlib
 import dataclasses
 import pathlib
+from collections.abc import Iterator
 
 from . import _ast, _config, _discovery, _noqa, _rules, _selectors, _toml, _yaml
 from . import _models as models
@@ -68,22 +69,55 @@ def _parse_python_modules(
     return modules
 
 
+# Directories whose tests run against a real deployment, not unit tests.
+# The prefixes end in a separator so that `integrations` isn't one: that's
+# usually unit tests of the charm's integrations.
+_DEPLOYED_TEST_DIRS = frozenset({"integration", "functional", "spread", "e2e"})
+_DEPLOYED_TEST_DIR_PREFIXES = ("integration-", "integration_", "e2e-", "e2e_")
+
+
 def _check_tests(charm_dir: pathlib.Path) -> tuple[bool, bool]:
     """Return (has_unit_tests, has_integration_tests).
 
-    Accepts ``tests/unit/`` and the reactive-charm ``unit_tests/`` layout
-    for unit tests, and matches ``test_*.py`` at any depth so nested
-    suites (e.g. ``tests/unit/test_charm/test_charm.py``) count. Only regular
-    files count.
+    A unit test is any regular file that pytest collects by default
+    (``test_*.py`` or ``*_test.py``) under ``tests/``, ``test/`` or the
+    reactive-charm ``unit_tests/``, at any depth, that isn't part of a
+    deployed suite (see :func:`_is_unit_test`). That covers ``tests/unit/``
+    and the other layouts charms use: a flat ``tests/test_*.py``,
+    ``tests/scenario/``, ``tests/v0/unit/``, and so on.
     """
-
-    def has_test_file(d: pathlib.Path) -> bool:
-        return d.is_dir() and any(p.is_file() for p in d.rglob("test_*.py"))
-
-    unit_roots = [charm_dir / "tests" / "unit", charm_dir / "unit_tests"]
-    has_unit = any(has_test_file(d) for d in unit_roots)
-    has_integration = has_test_file(charm_dir / "tests" / "integration")
+    unit_roots = [charm_dir / "tests", charm_dir / "test", charm_dir / "unit_tests"]
+    has_unit = any(
+        _is_unit_test(path.relative_to(root)) for root in unit_roots for path in _test_files(root)
+    )
+    has_integration = any(True for _ in _test_files(charm_dir / "tests" / "integration"))
     return has_unit, has_integration
+
+
+def _is_unit_test(path: pathlib.PurePath) -> bool:
+    """Report whether the test file at *path*, relative to a test root, is a unit test.
+
+    A deployed-suite directory above the file means it isn't, unless that
+    directory is itself below a ``unit`` directory: ``tests/unit/integration/``
+    holds unit tests for a charm's ``integration.py``. A ``unit`` directory
+    below a deployed suite doesn't count, since that's where the unit tests
+    of a charm deployed by the suite live
+    (``tests/integration/testers/db/tests/unit/``).
+    """
+    dirs = path.parts[:-1]
+    if "unit" in dirs:
+        dirs = dirs[: dirs.index("unit")]
+    return not any(
+        d in _DEPLOYED_TEST_DIRS or d.startswith(_DEPLOYED_TEST_DIR_PREFIXES) for d in dirs
+    )
+
+
+def _test_files(root: pathlib.Path) -> Iterator[pathlib.Path]:
+    """Yield the regular files under *root* that pytest collects by default."""
+    if not root.is_dir():
+        return
+    for pattern in ("test_*.py", "*_test.py"):
+        yield from (path for path in root.rglob(pattern) if path.is_file())
 
 
 def build_context(charm_dir: pathlib.Path) -> models.CharmContext:
