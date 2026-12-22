@@ -156,6 +156,8 @@ Two workflows make a release, and you decide twice: once when you review the ver
 
 ## 1. Propose the release
 
+First, check the upper bound on `uv_build` in `[build-system]` in `pyproject.toml` against the current uv release. If uv has moved past it, raise the bound in a PR of its own before you go on. Outside that range, `uv build` still uses the backend that uv bundles, but warns that the versions don't match, and anyone who builds the sdist with another tool, such as pip, gets an older `uv_build` than the one that made the release.
+
 Run the ["Propose a release"](https://github.com/canonical/charmlint/actions/workflows/propose-release.yaml) workflow from `main`. A run from any other branch stops with an error. It takes two inputs:
 
 - `version`: leave this empty for an ordinary release. The workflow counts from the last `v*` tag and reads the conventional commits since then: a `feat` or a breaking change makes it a minor release, and anything else makes it a patch release. That's close to [docs/explanation/versioning.md](docs/explanation/versioning.md), but not the same: a `fix` that makes a rule report more is a minor release there, and a `feat` that only adds a CLI flag is a patch release. Fill this in when the commits won't give the right answer, or for a pre-release such as `0.3.0rc1`. What you type is used as it stands.
