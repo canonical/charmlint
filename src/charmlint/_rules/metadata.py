@@ -7,6 +7,9 @@ level. Accepting the wrong spelling in the wrong file would silently
 paper over a real misplacement.
 """
 
+# Python 3.15 and later import this on first use; earlier versions ignore this.
+__lazy_modules__ = ["urllib.parse"]
+
 import urllib.parse
 
 from .. import _models as models

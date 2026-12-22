@@ -15,6 +15,9 @@ file. Wiring up real line numbers would mean a positions-preserving
 TOML parser, which is a bigger change than any current rule justifies.
 """
 
+# Python 3.15 and later import this on first use; earlier versions ignore this.
+__lazy_modules__ = ["tomllib"]
+
 import pathlib
 import tomllib
 from typing import Any

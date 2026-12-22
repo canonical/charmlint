@@ -1,5 +1,8 @@
 """Command-line interface for charmlint."""
 
+# Python 3.15 and later import these on first use; earlier versions ignore this.
+__lazy_modules__ = ["json"]
+
 import argparse
 import collections.abc
 import json
@@ -305,8 +308,3 @@ def main(argv: list[str] | None = None) -> int:
     if args.strict and report.warning_count > 0:
         return 1
     return 0
-
-
-def cli_entry() -> None:
-    """Entry point for the ``charmlint`` console script."""
-    sys.exit(main())

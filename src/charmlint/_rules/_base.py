@@ -5,7 +5,6 @@ Split from ``__init__.py`` so individual rule modules can import from
 """
 
 import abc
-import inspect
 import re
 
 from .. import _models as models
@@ -82,7 +81,11 @@ class Rule(abc.ABC):
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         super().__init_subclass__(**kwargs)
-        if inspect.isabstract(cls):
+        # What ``inspect.isabstract()`` does, without the cost of importing inspect.
+        if any(
+            getattr(getattr(cls, member), "__isabstractmethod__", False)
+            for member in Rule.__abstractmethods__
+        ):
             return
         category = cls.category
         if not isinstance(category, str) or category not in CATEGORIES:
