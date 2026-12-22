@@ -22,6 +22,7 @@ sphinxcontrib-svg2pdfconverter[CairoSVG]~=2.1
 sphinx-sitemap~=2.9
 sphinx-llm~=1.1
 sphinx-modern-pdf-style~=0.1
+sphinx-linkcheck-diff @ git+https://github.com/canonical/sphinx-linkcheck-diff@dda57409dfbb603a685a6cac89bc1c13178f2070
 
 # Vale dependencies
 vale==3.13.0.0
