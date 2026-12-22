@@ -102,6 +102,9 @@ def _outermost_relation_loops(module: models.Module) -> list[ast.For | ast.Async
 
     def visit(node: ast.AST) -> None:
         for child in ast.iter_child_nodes(node):
+            # A loop is a statement, so there are none inside an expression.
+            if isinstance(child, ast.expr):
+                continue
             if isinstance(child, _FOR_LOOPS) and _iterates_relations(child.iter):
                 found.append(child)
                 # Loops nested inside a function defined in this loop start fresh.

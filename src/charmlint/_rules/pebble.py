@@ -166,6 +166,8 @@ class PebbleCheckLevelAlive(Rule):
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         diagnostics: list[models.Diagnostic] = []
         for module in context.charm_sources():
+            if not module.mentions("alive", "ALIVE"):
+                continue
             imports = _ast.Imports.of(module)
             lines = [level.lineno for level in _check_levels(module) if _is_alive(level, imports)]
             lines.extend(_yaml_alive_lines(module, imports))

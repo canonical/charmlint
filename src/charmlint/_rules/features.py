@@ -184,9 +184,10 @@ def _called_name(func: ast.expr) -> str | None:
 
 def _sets_workload_version(module: models.Module) -> bool:
     """Whether *module* reports a workload version, directly or by delegation."""
-    for call in module.walk(ast.Call):
-        if _called_name(call.func) in _VERSION_CALLS:
-            return True
+    if module.mentions(*_VERSION_CALLS):
+        for call in module.walk(ast.Call):
+            if _called_name(call.func) in _VERSION_CALLS:
+                return True
     imports = _ast.Imports.of(module)
     return any(imports.imports_module(name) for name in _WORKLOAD_VERSION_SETTERS)
 
@@ -369,6 +370,8 @@ class HardcodedWorkloadVersion(Rule):
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         diagnostics: list[models.Diagnostic] = []
         for module in context.charm_sources():
+            if not module.mentions(*_VERSION_CALLS):
+                continue
             literal_names = _literal_names(module)
             for call in module.walk(ast.Call):
                 if _called_name(call.func) not in _VERSION_CALLS or not call.args:
