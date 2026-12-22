@@ -20,9 +20,10 @@ with the rule that needs it.
 
 import ast
 import dataclasses
+import functools
 import pathlib
 import warnings
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 
 from . import _models as models
 
@@ -93,6 +94,22 @@ def parse(
     )
 
 
+def _once_per_module[T](function: Callable[[models.Module], T]) -> Callable[[models.Module], T]:
+    """Decorate a function of a module so that rules share one result.
+
+    The result is kept on the module, so it lasts as long as the module does.
+    Every caller gets the same object, so none of them may change it.
+    """
+
+    @functools.wraps(function)
+    def wrapper(module: models.Module) -> T:
+        if function not in module.derived:
+            module.derived[function] = function(module)
+        return module.derived[function]
+
+    return wrapper
+
+
 # --- Name resolution -------------------------------------------------------
 
 
@@ -135,7 +152,11 @@ class Imports:
 
     @classmethod
     def of(cls, module: models.Module) -> "Imports":
-        """Build the import table for *module*."""
+        """Return the import table for *module*."""
+        return _imports_of(module)
+
+    @classmethod
+    def _build(cls, module: models.Module) -> "Imports":
         aliases: dict[str, str] = {}
         imported: set[str] = set()
         for node in module.walk(ast.Import, ast.ImportFrom):
@@ -175,6 +196,11 @@ class Imports:
     def imports_module(self, name: str) -> bool:
         """Whether *name* — or a submodule of it — is imported anywhere."""
         return any(mod == name or mod.startswith(f"{name}.") for mod in self.modules)
+
+
+@_once_per_module
+def _imports_of(module: models.Module) -> Imports:
+    return Imports._build(module)
 
 
 # The canonical names :meth:`Imports.resolve` gives ops' charm base class and
@@ -266,7 +292,8 @@ class Observer:
         return self.event[: -len(_ACTION_SUFFIX)].replace("_", "-")
 
 
-def observers(module: models.Module) -> list[Observer]:
+@_once_per_module
+def observers(module: models.Module) -> Sequence[Observer]:
     """Decode every ``framework.observe(...)`` call in *module*."""
     found: list[Observer] = []
     for call in module.walk(ast.Call):

@@ -1,7 +1,7 @@
 """Config quality rules — types, defaults, descriptions."""
 
 import ast
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from .. import _ast, _yaml
@@ -99,6 +99,8 @@ _MODEL_CONFIG_SPELLINGS = frozenset({
     "charm.model.config",
 })
 _SELF_CONFIG = "self.config"
+# The nodes that read a key: ``config["x"]`` and ``config.get("x")``.
+_READS = (ast.Subscript, ast.Call)
 # A class is taken to be a charm if a base resolves to ops' CharmBase, or is
 # simply *named* like a charm — charms routinely subclass an intermediate base
 # class of their own, and missing those would blind the rule to most charms.
@@ -118,38 +120,35 @@ def _is_charm_class(node: ast.ClassDef, imports: _ast.Imports) -> bool:
     return False
 
 
-def _keys_read_from(node: ast.AST, spellings: frozenset[str] | set[str]) -> Iterator[ast.expr]:
-    """Yield the string-literal key nodes read from a config mapping under *node*.
+def _keys_read_from(
+    nodes: Iterable[ast.Subscript | ast.Call], spellings: frozenset[str] | set[str]
+) -> Iterator[ast.expr]:
+    """Yield the string-literal key nodes that *nodes* read from a config mapping.
 
     Both access forms are matched: ``<config>["x"]`` raises ``KeyError`` when
     ``x`` is undeclared, and ``<config>.get("x")`` quietly returns ``None``.
     A computed key resolves to nothing and is skipped — guessing at its value
     would be worse than missing it.
     """
-    for child in ast.walk(node):
-        if isinstance(child, ast.Subscript):
-            target, key = child.value, child.slice
-        elif (
-            isinstance(child, ast.Call)
-            and isinstance(child.func, ast.Attribute)
-            and child.func.attr == "get"
-            and child.args
-        ):
-            target, key = child.func.value, child.args[0]
+    for node in nodes:
+        if isinstance(node, ast.Subscript):
+            target, key = node.value, node.slice
+        elif isinstance(node.func, ast.Attribute) and node.func.attr == "get" and node.args:
+            target, key = node.func.value, node.args[0]
         else:
             continue
-        if _ast.dotted_name(target) in spellings and _ast.dict_key(key) is not None:
+        if _ast.dict_key(key) is not None and _ast.dotted_name(target) in spellings:
             yield key
 
 
 def _charm_config_reads(module: models.Module) -> Iterator[ast.expr]:
     """Yield every string-literal config key read in *module*."""
     imports = _ast.Imports.of(module)
-    yield from _keys_read_from(module.tree, _MODEL_CONFIG_SPELLINGS)
+    yield from _keys_read_from(module.walk(*_READS), _MODEL_CONFIG_SPELLINGS)
     # Check for `self.config` only in charm classes.
     for node in module.walk(ast.ClassDef):
         if _is_charm_class(node, imports):
-            yield from _keys_read_from(node, {_SELF_CONFIG})
+            yield from _keys_read_from(module.walk_in(node, *_READS), {_SELF_CONFIG})
 
 
 class ConfigOptionUndeclared(Rule):

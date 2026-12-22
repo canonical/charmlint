@@ -130,6 +130,11 @@ def parse(text: str, *, legacy_noqa: bool = True) -> FileNoqa:
     *legacy_noqa* enables the bare ``# noqa`` forms, which are for YAML:
     in a Python file those comments are ruff's, not ours.
     """
+    # Most files have no directives, and this is far quicker than looking for
+    # one on every line.
+    if "charmlint:" not in text and not (legacy_noqa and "noqa" in text.lower()):
+        return FileNoqa(file_level=(), by_line={})
+
     file_level: list[_Directive] = []
     by_line: dict[int, list[_Directive]] = {}
     # Own-line ``ignore[...]`` directives waiting for the line they cover.
