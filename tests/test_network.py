@@ -30,6 +30,8 @@ class _Server:
         self.no_head: set[str] = set()
         # The status a HEAD of a path gets, whatever a GET gets.
         self.head_status: dict[str, int] = {}
+        # Paths where a HEAD gets no answer.
+        self.ignores_head: set[str] = set()
 
 
 @pytest.fixture
@@ -41,6 +43,9 @@ def site(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Server]:
         def _reply(self):
             server.requests[self.command, self.path] += 1
             server.user_agents.add(self.headers.get("User-Agent"))
+            if self.command == "HEAD" and self.path in server.ignores_head:
+                self.close_connection = True
+                return
             replies = server.replies.get(self.path, [(404, None)])
             status, location = replies.pop(0) if len(replies) > 1 else replies[0]
             if self.command == "HEAD" and self.path in server.no_head:
@@ -146,6 +151,13 @@ class TestLinkChecker:
         assert _check(checker, f"{site.base}/a").missing is False
         assert site.requests["GET", "/a"] == 1
 
+    def test_get_after_no_answer_from_head(self, site: _Server, checker: _network.LinkChecker):
+        site.replies["/a"] = [(200, None)]
+        site.ignores_head.add("/a")
+        assert _check(checker, f"{site.base}/a").missing is False
+        assert site.requests["HEAD", "/a"] == 1
+        assert site.requests["GET", "/a"] == 1
+
     def test_no_get_after_a_429_from_head(self, site: _Server, checker: _network.LinkChecker):
         site.replies["/a"] = [(200, None)]
         site.head_status["/a"] = 429
@@ -186,11 +198,11 @@ class TestLinkChecker:
         assert _check(checker, f"{site.base}/a").missing is False
 
     def test_temporary_failure_is_retried(self, site: _Server, checker: _network.LinkChecker):
-        # HEAD and then GET fail, and the HEAD of the next attempt works.
+        # HEAD and then GET fail, and the next attempt goes straight to GET.
         site.replies["/a"] = [(503, None), (503, None), (200, None)]
         assert _check(checker, f"{site.base}/a").missing is False
-        assert site.requests["HEAD", "/a"] == 2
-        assert site.requests["GET", "/a"] == 1
+        assert site.requests["HEAD", "/a"] == 1
+        assert site.requests["GET", "/a"] == 2
 
     def test_each_url_is_requested_once(self, site: _Server, checker: _network.LinkChecker):
         site.replies["/a"] = [(301, "/c")]

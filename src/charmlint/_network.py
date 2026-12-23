@@ -132,13 +132,17 @@ class LinkChecker:
         return future.result()
 
     def _request_with_retries(self, url: str) -> tuple[int | None, str | None]:
+        method = "HEAD"
         for delay in (*self._retry_delays, None):
-            status, location = self._request(url, "HEAD")
-            if status is None or (status >= 400 and status != 429):
+            status, location = self._request(url, method)
+            if method == "HEAD" and (status is None or (status >= 400 and status != 429)):
                 # Some servers don't support HEAD, and not all say so with a 405:
                 # some time out, or give a server error. A 429 is about us, not
                 # the method, so another request straight away wouldn't help.
-                status, location = self._request(url, "GET")
+                # Any retry also uses GET, so that a dead link doesn't wait for
+                # two timeouts each time.
+                method = "GET"
+                status, location = self._request(url, method)
             if status is not None and status not in _TEMPORARY:
                 return status, location
             if delay is not None:
