@@ -121,7 +121,7 @@ _lint = None
 def _init(src: str) -> None:
     global _lint
     sys.path.insert(0, src)
-    from charmlint._linter import lint  # ruff: ignore[import-outside-top-level]  # Imported from the checkout under test.
+    from charmlint._linter import lint  # Imported from the checkout under test.
 
     _lint = lint
 

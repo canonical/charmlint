@@ -95,6 +95,7 @@ select = [
     "pytest-assert-in-except",  # PT017
     "print",  # T201
     "useless-try-except",  # TRY203
+    "unused-noqa",  # RUF100
     "noqa-comments",  # RUF105: use `# ruff: ignore[...]`
 ]
 ignore = [

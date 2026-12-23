@@ -33,14 +33,14 @@ import urllib.parse
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from run import (  # ruff: ignore[module-import-not-at-top-of-file]
+from run import (
     LABELS,
     check_tree,
     count_labels,
     counts_block,
     read_jsonl,
 )
-from trigger import (  # ruff: ignore[module-import-not-at-top-of-file]
+from trigger import (
     BUILT_MARKER,
     FAILED,
     LABEL,
