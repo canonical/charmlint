@@ -26,9 +26,11 @@ import sys
 import typing
 
 
-def run(*args: str, input: str | None = None) -> str:
+def run(*args: str, stdin_text: str | None = None) -> str:
     """Run a command and return its stdout, leaving stderr to reach the log."""
-    return subprocess.run(args, input=input, stdout=subprocess.PIPE, text=True, check=True).stdout
+    return subprocess.run(
+        args, input=stdin_text, stdout=subprocess.PIPE, text=True, check=True
+    ).stdout
 
 
 def succeeds(*args: str) -> bool:
@@ -77,7 +79,7 @@ def main() -> None:
         # since only a person knows whether the next one is rc2 or final.
         try:
             output = run(
-                *tool, "next-version", "--previous", previous.removeprefix("v"), input=log
+                *tool, "next-version", "--previous", previous.removeprefix("v"), stdin_text=log
             )
         except subprocess.CalledProcessError:
             fail(
@@ -104,7 +106,7 @@ def main() -> None:
             f"A release-prep-{version} branch already exists. Delete it, or finish the pull request that goes with it, before proposing {version} again."
         )
 
-    entry = run(*tool, "changes-entry", "--repo", repository, "--tag", version, input=log)
+    entry = run(*tool, "changes-entry", "--repo", repository, "--tag", version, stdin_text=log)
     (runner_temp / "changes-entry.md").write_text(entry)
     print(entry, end="")
 

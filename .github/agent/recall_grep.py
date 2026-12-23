@@ -26,7 +26,7 @@ import sys
 # is under tools/ in a checkout.
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "tools")]
-from corpus_run import NOISE, charm_dirs  # ruff: ignore[E402]  # ty: ignore[import-not-found] - beside this file when deployed
+from corpus_run import NOISE, charm_dirs  # ruff: ignore[module-import-not-at-top-of-file]  # ty: ignore[import-not-found] - beside this file when deployed
 
 SUFFIXES = {".py", ".yaml", ".yml"}
 MAX_LINE = 1000
