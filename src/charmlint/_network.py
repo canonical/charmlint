@@ -41,7 +41,7 @@ class Link:
 
     @property
     def final_url(self) -> str:
-        """The last URL requested."""
+        """The last URL in ``hops``, which may not have been requested."""
         return self.hops[-1][0]
 
     @property
