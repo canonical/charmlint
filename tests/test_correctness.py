@@ -4,6 +4,8 @@ import pathlib
 import textwrap
 from typing import Any
 
+import pytest
+
 from charmlint._linter import lint
 from charmlint._models import Severity
 from tests.conftest import write_charm_source, write_charmcraft_yaml
@@ -932,6 +934,26 @@ class TestObserveTargetMismatch:
             """),
         )
         assert not findings
+
+    @pytest.mark.parametrize(("end", "count"), [("", 1), ("def broken(\n", 0)])
+    def test_library_that_does_not_parse_silences_the_event_check(
+        self, tmp_charm: pathlib.Path, end: str, count: int
+    ):
+        library = tmp_charm / "lib/charms/other/v0/thing.py"
+        library.parent.mkdir(parents=True)
+        library.write_text(f'def setup(on, event):\n    on.define_event("other", event)\n{end}')
+        findings = _lint_source(
+            tmp_charm,
+            _charm_class("""
+                def __init__(self, framework):
+                    super().__init__(framework)
+                    framework.observe(self.on.thing_happened, self._handle)
+
+                def _handle(self, event):
+                    pass
+            """),
+        )
+        assert len(findings) == count
 
     def test_dynamic_define_event_still_checks_handlers(self, tmp_charm: pathlib.Path):
         findings = _lint_source(

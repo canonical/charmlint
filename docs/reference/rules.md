@@ -1338,6 +1338,7 @@ application is the charm under test. The finding is one for the whole
 suite, anchored at its first module.
 
 Deliberately passed over: a charm with no integration tests at all;
+a suite with a module that doesn't parse, since that one may do so;
 the Juju CLI run through `subprocess`; and model changes made only
 inside a helper defined outside `tests/integration/`. The rule does
 not follow calls across modules, so such a suite is still reported.

@@ -6,6 +6,7 @@ import dataclasses
 import enum
 import functools
 import pathlib
+import warnings
 from collections.abc import Iterable, Iterator
 from typing import Any
 
@@ -201,9 +202,16 @@ class Scope(enum.StrEnum):
     OTHER = "other"
 
 
+# The code that the charm's author maintains.
+CHARM_SOURCE_SCOPES = (Scope.SRC, Scope.OWNED_LIB)
+
+
 @dataclasses.dataclass(frozen=True)
 class Module:
-    """One parsed Python file, with the provenance a diagnostic needs.
+    """One Python file, with the provenance a diagnostic needs.
+
+    The file is parsed when a rule first asks for something that needs its
+    tree, because most vendored libraries and tests are never asked about.
 
     ``path`` is charm-relative and POSIX-formatted — the form a diagnostic
     should report, matching how YAML rules report ``charmcraft.yaml``. Use
@@ -214,13 +222,40 @@ class Module:
     path: str
     file: pathlib.Path
     text: str
-    tree: ast.Module
     scope: Scope
     # What ``_ast`` has already worked out about this module, by the function
     # that did. See ``_ast._once_per_module``.
     derived: dict[Any, Any] = dataclasses.field(
         default_factory=dict, init=False, compare=False, repr=False
     )
+
+    @property
+    def tree(self) -> ast.Module:
+        """The module's syntax tree, which is empty if it has a :attr:`syntax_error`."""
+        return self._parsed[0]
+
+    @property
+    def syntax_error(self) -> SyntaxError | None:
+        """Why the module doesn't parse, or ``None`` if it does.
+
+        The linter core stops with a ``FATAL`` if this is set for any of
+        :meth:`CharmContext.charm_sources`. In a test or a vendored library, a
+        rule finds no nodes, so a rule that reports something *missing* has to
+        check this before it takes that as an answer.
+        """
+        return self._parsed[1]
+
+    @functools.cached_property
+    def _parsed(self) -> tuple[ast.Module, SyntaxError | None]:
+        with warnings.catch_warnings():
+            # Compiling the charm's code can warn about it (an invalid escape
+            # sequence, say). That is for ruff to report, not for charmlint to
+            # print to stderr in the middle of its own output.
+            warnings.simplefilter("ignore")
+            try:
+                return ast.parse(self.text, filename=str(self.file)), None
+            except SyntaxError as exc:
+                return ast.Module(body=[], type_ignores=[]), exc
 
     def walk(self, *types: type[ast.AST]) -> Iterator[Any]:
         """Yield every node of the given types, anywhere in the module.
@@ -294,7 +329,7 @@ class CharmContext:
     pyproject: dict[str, Any] | None = None
     python_files: list[pathlib.Path] = dataclasses.field(default_factory=list)
     python_sources: dict[pathlib.Path, str] = dataclasses.field(default_factory=dict)
-    # Every collected source, parsed once by the linter core. Rules should
+    # Every collected source, each parsed at most once. Rules should
     # reach these through ``charm_sources()`` or ``modules()``, which select
     # by scope.
     python_modules: list[Module] = dataclasses.field(default_factory=list)
@@ -319,7 +354,7 @@ class CharmContext:
         library is their problem, and tests are a different question from
         the charm they exercise.
         """
-        return self.modules(Scope.SRC, Scope.OWNED_LIB)
+        return self.modules(*CHARM_SOURCE_SCOPES)
 
 
 @dataclasses.dataclass

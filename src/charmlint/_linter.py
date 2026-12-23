@@ -52,21 +52,29 @@ def _read_python_sources(python_files: list[pathlib.Path]) -> dict[pathlib.Path,
 def _parse_python_modules(
     sources: dict[pathlib.Path, str], charm_dir: pathlib.Path, charm_name: str | None
 ) -> list[models.Module]:
-    """Parse every collected source once, for all rules to share.
+    """Make a module of every collected source, for all rules to share.
 
-    A source that does not parse is a :class:`_yaml.FileLoadError`, the same as a
-    malformed YAML file. charmlint does not duplicate what ruff and a type
-    checker already report, and both run before it; a charm that reaches
+    If the charm's own code does not parse, that is a :class:`_yaml.FileLoadError`,
+    the same as a malformed YAML file. charmlint does not duplicate what ruff and
+    a type checker already report, and both run before it; a charm that reaches
     charmlint with a broken ``src/charm.py`` should be told so rather than
     handed a report that looks clean.
+
+    Tests and vendored libraries are left to be parsed when a rule needs them.
+    Checking them here would make a syntax error in one fatal, but no rule reads
+    most of them, so that would be time spent on parsing for nothing. Reporting only the errors that a rule comes across would make the
+    result depend on which rules are enabled, so those files are skipped instead.
     """
-    modules: list[models.Module] = []
-    for path, text in sources.items():
-        try:
-            modules.append(_ast.parse(path, text, charm_dir, charm_name))
-        except SyntaxError as exc:
-            line = f" (line {exc.lineno})" if exc.lineno else ""
-            raise _yaml.FileLoadError(path, f"could not parse{line}: {exc.msg}") from exc
+    modules = [_ast.parse(path, text, charm_dir, charm_name) for path, text in sources.items()]
+    for module in modules:
+        if module.scope not in models.CHARM_SOURCE_SCOPES:
+            continue
+        error = module.syntax_error
+        if error is not None:
+            line = f" (line {error.lineno})" if error.lineno else ""
+            raise _yaml.FileLoadError(
+                module.file, f"could not parse{line}: {error.msg}"
+            ) from error
     return modules
 
 

@@ -6,9 +6,10 @@ modules that carry their own path and scope, plus the matchers that more
 than one rule has already needed.
 
 Rules should reach for ``context.charm_sources()`` rather than iterating
-``context.python_sources`` and parsing it themselves: parsing happens once
-in the linter core, so a rule never sees an unparseable file and never has
-to decide what to do about one. :class:`models.Module` and
+``context.python_sources`` and parsing it themselves: a module is parsed at
+most once, and the linter core has already checked that the charm's own code
+does parse. A test or a vendored library might not: see
+:attr:`models.Module.syntax_error`. :class:`models.Module` and
 :class:`models.Scope` live in ``_models`` alongside the other data models.
 
 Sections, in call order: parsing, then name resolution, then the matcher
@@ -22,7 +23,6 @@ import ast
 import dataclasses
 import functools
 import pathlib
-import warnings
 from collections.abc import Callable, Iterator, Sequence
 
 from . import _models as models
@@ -68,28 +68,17 @@ def parse(
     charm_dir: pathlib.Path,
     charm_name: str | None = None,
 ) -> models.Module:
-    """Parse one source file into a :class:`Module`.
+    """Make a :class:`Module` of one source file, to be parsed when it's needed.
 
     *charm_name* is the charm's declared name, which tells a library this
     charm publishes apart from a vendored copy of someone else's. Without
     it, everything under ``lib/`` is taken to be vendored.
-
-    Raises :class:`SyntaxError` — with ``filename`` set — for an unparseable
-    source. The linter core turns that into a fatal diagnostic; rules never
-    see it.
     """
     relative = pathlib.PurePosixPath(file.relative_to(charm_dir).as_posix())
-    with warnings.catch_warnings():
-        # Compiling the charm's code can warn about it (an invalid escape
-        # sequence, say). That is for ruff to report, not for charmlint to
-        # print to stderr in the middle of its own output.
-        warnings.simplefilter("ignore")
-        tree = ast.parse(text, filename=str(file))
     return models.Module(
         path=str(relative),
         file=file,
         text=text,
-        tree=tree,
         scope=_scope_of(relative, charm_name),
     )
 

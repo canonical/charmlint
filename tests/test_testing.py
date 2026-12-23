@@ -579,6 +579,16 @@ class TestNoDayTwoIntegrationTests:
         assert findings[0].path == "tests/integration/test_charm.py"
         assert "day-two" in " ".join([findings[0].message, findings[0].fix_hint or ""])
 
+    def test_module_that_does_not_parse_suppresses(self, tmp_charm: pathlib.Path):
+        findings = _day_two_findings(
+            tmp_charm,
+            {
+                "tests/integration/test_charm.py": _JUBILANT_DEPLOY_ONLY,
+                "tests/integration/test_scale.py": "def broken(\n",
+            },
+        )
+        assert not findings
+
     def test_relations_and_config_still_flagged(self, tmp_charm: pathlib.Path):
         findings = _day_two_findings(
             tmp_charm,

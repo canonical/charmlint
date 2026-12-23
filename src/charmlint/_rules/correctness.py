@@ -387,12 +387,16 @@ def _custom_event_names(context: models.CharmContext) -> tuple[set[str], bool]:
     ``self.on`` is the same object throughout a charm, and there is no
     telling from a call site which object a library's ``self.on`` was.
     Handler names are unaffected, so that half of the rule still runs.
+    It is ``False`` too when a library that may define events does not parse.
     """
     found: set[str] = set()
     complete = True
     for module in context.modules():
         defines_class = module.mentions("CharmEvents") and module.mentions("EventSource")
         if not defines_class and not module.mentions("define_event"):
+            continue
+        if module.syntax_error is not None:
+            complete = False
             continue
         imports = _ast.Imports.of(module)
         for node in module.walk(ast.ClassDef):
