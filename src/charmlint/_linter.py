@@ -2,7 +2,9 @@
 
 import contextlib
 import dataclasses
+import gc
 import pathlib
+from collections.abc import Generator
 
 from . import _ast, _config, _discovery, _noqa, _rules, _selectors, _toml, _yaml
 from . import _models as models
@@ -302,7 +304,30 @@ def lint(
     if config is None:
         config = _config.LintConfig()
 
-    path = path.resolve()
+    with _paused_gc():
+        return _lint(path.resolve(), config)
+
+
+@contextlib.contextmanager
+def _paused_gc() -> Generator[None]:
+    """Stop the cyclic garbage collector while a run holds parsed code.
+
+    A syntax tree is a great many objects, all of them in use, and the
+    collector rescans them again and again as the next ones are created,
+    which doubles the time it takes to parse a charm. There is nothing for it
+    to find: trees have no cycles, so they're freed as soon as a charm is done.
+    """
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
+def _lint(path: pathlib.Path, config: _config.LintConfig) -> models.LintReport:
+    """Do the work of :func:`lint`, on a resolved path."""
     charm_dirs = _discovery.discover_charms(path)
 
     if not charm_dirs:

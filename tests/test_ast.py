@@ -1,6 +1,7 @@
 """Tests for the shared Python-source analysis layer."""
 
 import ast
+import dataclasses
 import pathlib
 import textwrap
 import warnings
@@ -466,3 +467,20 @@ class TestParsingInTheCore:
         assert [d.rule_id for d in diagnostics] == ["FATAL"]
         assert "charm.py" in diagnostics[0].message
         assert "could not parse" in diagnostics[0].message
+
+
+class TestSharedResults:
+    """Rules share one import table and one list of observers per module."""
+
+    def test_worked_out_once_per_module(self):
+        source = "import ops\nself.framework.observe(self.on.install, self._on_install)\n"
+        first, second = parse(source), parse(source)
+        assert _ast.Imports.of(first) is _ast.Imports.of(first)
+        assert _ast.observers(first) is _ast.observers(first)
+        assert _ast.observers(first) is not _ast.observers(second)
+
+    def test_a_copy_does_not_keep_the_results(self):
+        module = parse("self.framework.observe(self.on.start, self._on_start)")
+        assert len(_ast.observers(module)) == 1
+        copy = dataclasses.replace(module, text="", tree=ast.parse(""))
+        assert _ast.observers(copy) == []

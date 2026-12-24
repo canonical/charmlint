@@ -234,6 +234,8 @@ def _harness_line(module: models.Module) -> int | None:
     happens to be called ``Harness`` does not match: without an import
     binding the name, it resolves to itself.
     """
+    if not module.mentions("Harness"):
+        return None
     imports = _ast.Imports.of(module)
     lines = [
         node.lineno
@@ -405,6 +407,8 @@ def _scenario_import_line(module: models.Module) -> int | None:
     import never does: ``from . import scenario`` is the charm's own
     module.
     """
+    if not module.mentions("scenario"):
+        return None
     lines: list[int] = []
     for node in module.walk(ast.Import, ast.ImportFrom):
         if isinstance(node, ast.Import):

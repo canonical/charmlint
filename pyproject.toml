@@ -41,7 +41,7 @@ dev = [
 ]
 
 [project.scripts]
-charmlint = "charmlint._cli:cli_entry"
+charmlint = "charmlint._entry:cli_entry"
 
 [project.urls]
 Homepage = "https://github.com/canonical/charmlint"

@@ -48,6 +48,7 @@ Label a finding by whether the reason for the rule holds in that charm, not by w
 ## Writing a rule
 
 - Cover every way charms write the problem. Before writing the matcher, search the hyrum cache for the problem and its variants: a keyword argument as well as a dict key, the `ops` enum as well as the string, a constructor such as `CheckDict(...)` as well as a literal. `_ast.call_target()` and `_ast.Imports` already resolve calls through imports and aliases, and `_ast.keyword()` finds a keyword argument. Only leave a variant for later if it needs a change outside the rule modules, `_ast.py`, `_yaml.py` and `_toml.py`, or another issue covers it. Say which in the PR.
+- Get nodes from `module.walk()`, or `module.walk_in()` for one class or function, rather than `ast.walk()`. They read an index that all the rules share, where `ast.walk()` visits the whole tree again. `ast.walk()` is fine for a single expression, which `walk_in()` can't take. If the rule is looking for particular names, check `module.mentions()` first to skip the modules that don't have them.
 - Find the existing rule closest in shape and keep the new rule about its size, using its code and tests as the measure. Write a positive and a negative test for each case the docstring names, not one per spelling of it.
 - Report a finding on the line a suppression comment for it would go on. For YAML, that is the `line` of the most specific node at fault, such as the list element that is wrong rather than the key that holds the list. `_yaml.load()` already records it.
 

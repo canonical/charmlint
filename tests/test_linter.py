@@ -1,8 +1,12 @@
 """Tests for charmlint._linter."""
 
 import dataclasses
+import gc
 import pathlib
 
+import pytest
+
+from charmlint import _linter
 from charmlint._config import LintConfig
 from charmlint._linter import build_context, lint
 from charmlint._models import Severity
@@ -282,3 +286,41 @@ class TestLintMultiCharm:
         )
         fired = {d.path for d in lint(repo) if d.rule_id == "METADATA-001"}
         assert fired == {"charms/beta/charmcraft.yaml"}
+
+
+class TestGarbageCollector:
+    """The collector is off during a run, and put back as it was after it."""
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_restored_after_a_run(
+        self, tmp_charm: pathlib.Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
+    ):
+        during: list[bool] = []
+        real = _linter.build_context
+
+        def spy(charm_dir: pathlib.Path):
+            during.append(gc.isenabled())
+            return real(charm_dir)
+
+        monkeypatch.setattr(_linter, "build_context", spy)
+        write_charmcraft_yaml(tmp_charm, {"name": "my-charm"})
+        was_enabled = gc.isenabled()
+        try:
+            (gc.enable if enabled else gc.disable)()
+            lint(tmp_charm)
+            assert gc.isenabled() is enabled
+        finally:
+            (gc.enable if was_enabled else gc.disable)()
+        assert during == [False]
+
+    def test_restored_after_a_crash(
+        self, tmp_charm: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        def crash(charm_dir: pathlib.Path):
+            raise RuntimeError(charm_dir)
+
+        monkeypatch.setattr(_linter, "build_context", crash)
+        write_charmcraft_yaml(tmp_charm, {"name": "my-charm"})
+        with pytest.raises(RuntimeError):
+            lint(tmp_charm)
+        assert gc.isenabled()
