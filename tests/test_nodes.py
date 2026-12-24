@@ -84,6 +84,13 @@ class TestWalk:
         # A second time, now that the answer is remembered.
         assert list(module.walk(*types)) == expected
 
+    @pytest.mark.filterwarnings("ignore:ast:DeprecationWarning")
+    def test_old_constant_types_match_ast_walk(self, module: models.Module):
+        # Python 3.14 removed these, so there are none to check from then on.
+        for node_type in ast.Constant.__subclasses__():
+            expected = [node for node in ast.walk(module.tree) if isinstance(node, node_type)]
+            assert list(module.walk(node_type)) == expected, node_type
+
     def test_no_types_yields_every_node(self, module: models.Module):
         assert list(module.walk()) == list(ast.walk(module.tree))
 

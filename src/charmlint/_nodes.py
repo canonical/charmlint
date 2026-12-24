@@ -85,10 +85,13 @@ class NodeIndex:
 def is_indexed(node_type: type[ast.AST]) -> bool:
     """Whether a :class:`NodeIndex` can look up *node_type*.
 
-    It can't for the markers it leaves out, or for an abstract type such as
-    ``ast.expr``, which no node has as its exact type.
+    It can't for the markers it leaves out, or for a type that no node has as
+    its exact type. That's an abstract type such as ``ast.expr``, or one of the
+    old kinds of constant that Python had until 3.14, such as ``ast.Str``.
     """
     if node_type is ast.AST or issubclass(node_type, _MARKERS):
+        return False
+    if node_type is not ast.Constant and issubclass(node_type, ast.Constant):
         return False
     is_abstract = node_type.__base__ is ast.AST and bool(node_type.__subclasses__())
     return not is_abstract
