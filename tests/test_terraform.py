@@ -286,6 +286,17 @@ class TestLint:
         )
         assert self._messages(tmp_charm, terraform_rule) == []
 
+    def test_file_ignore_after_a_byte_order_mark(
+        self, tmp_charm: pathlib.Path, terraform_rule: str
+    ):
+        make_full_charm(tmp_charm)
+        path = _write(tmp_charm / "terraform", "main.tf", "")
+        path.write_text(
+            f'# charmlint: file-ignore[{terraform_rule}]\nvariable "a" {{}}\n',
+            encoding="utf-8-sig",
+        )
+        assert self._messages(tmp_charm, terraform_rule) == []
+
 
 class TestExtraNotInstalled:
     @pytest.fixture(autouse=True)

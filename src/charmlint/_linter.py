@@ -397,7 +397,8 @@ def _apply_noqa(
             else:
                 try:
                     cache[rel_path] = _noqa.parse(
-                        file.read_text(errors="replace"),
+                        # A byte order mark would hide a directive on the first line.
+                        file.read_text(encoding="utf-8-sig", errors="replace"),
                         legacy_noqa=suffix in _LEGACY_NOQA_SUFFIXES,
                         slash_comments=suffix in _SLASH_COMMENT_SUFFIXES,
                     )

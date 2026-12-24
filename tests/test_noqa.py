@@ -327,6 +327,13 @@ class TestFileIgnoreComment:
         _write(tmp_charm, "name: test\n# charmlint: file-ignore[missing-name]\n")
         assert "METADATA-001" not in {d.rule_id for d in lint(tmp_charm)}
 
+    def test_file_ignore_after_a_byte_order_mark(self, tmp_charm: pathlib.Path):
+        (tmp_charm / "charmcraft.yaml").write_text(
+            "# charmlint: file-ignore[SECURITY-001]\n" + _TWO_SECRETS.format(comment=""),
+            encoding="utf-8-sig",
+        )
+        assert _sec_options(tmp_charm) == set()
+
 
 _DEFER = """\
 def handler(self, event):
