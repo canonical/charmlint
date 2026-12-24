@@ -89,7 +89,7 @@ config:
       type: string
 ```
 
-In Python and Terraform files, charmlint only considers `# charmlint:` directives. In Python, `# noqa` is for ruff.
+The bare form only works in YAML. In Python, `# noqa` is for ruff.
 
 ### Terraform files
 
