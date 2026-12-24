@@ -589,7 +589,7 @@ class NoAssumesK8sApi(Rule):
         ]
 
 
-def _passes_self(node: ast.ClassDef) -> bool:
+def _passes_self(module: models.Module, node: ast.ClassDef) -> bool:
     """Whether *node*'s ``__init__`` passes ``self`` to anything but ``super()``.
 
     ``TracingEndpointRequirer(self)`` and friends observe the charm's
@@ -599,9 +599,7 @@ def _passes_self(node: ast.ClassDef) -> bool:
     for function in node.body:
         if not isinstance(function, ast.FunctionDef) or function.name != "__init__":
             continue
-        for call in ast.walk(function):
-            if not isinstance(call, ast.Call):
-                continue
+        for call in module.walk_in(function, ast.Call):
             # Neither ``super().__init__(...)`` nor the ``super(C, self)``
             # inside the two-argument form hands the charm to anyone.
             if _called_name(call.func) == "super" or (
@@ -693,9 +691,11 @@ def _classes(module: models.Module) -> _Classes:
             if result.first_line is None:
                 result.first_line = node.lineno
             result.holistic = (
-                result.holistic or _reconciles_in_init(node) or _delegates_to_collaborator(node)
+                result.holistic
+                or _reconciles_in_init(node)
+                or _delegates_to_collaborator(module, node)
             )
-            result.delegating = result.delegating or _passes_self(node)
+            result.delegating = result.delegating or _passes_self(module, node)
         elif ops_bases or node.name in entry_points:
             # Either a mixin alongside ``ops.CharmBase``, or a charm class
             # whose base is something charmlint cannot see into.
@@ -746,7 +746,7 @@ def _is_self_attribute(node: ast.expr) -> bool:
     )
 
 
-def _delegates_to_collaborator(node: ast.ClassDef) -> bool:
+def _delegates_to_collaborator(module: models.Module, node: ast.ClassDef) -> bool:
     """Whether *node*'s ``__init__`` hands one of its own methods to a helper.
 
     ``Reconciler(self, self.reconcile)``, the ``ops.manifests`` pattern
@@ -758,9 +758,7 @@ def _delegates_to_collaborator(node: ast.ClassDef) -> bool:
     for function in node.body:
         if not isinstance(function, ast.FunctionDef) or function.name != "__init__":
             continue
-        for call in ast.walk(function):
-            if not isinstance(call, ast.Call):
-                continue
+        for call in module.walk_in(function, ast.Call):
             arguments = [*call.args, *(kw.value for kw in call.keywords)]
             passes_self = any(isinstance(a, ast.Name) and a.id == "self" for a in arguments)
             if passes_self and any(_is_self_attribute(a) for a in arguments):
