@@ -1,6 +1,7 @@
 """Tests for the shared Python-source analysis layer."""
 
 import ast
+import dataclasses
 import pathlib
 import textwrap
 import warnings
@@ -477,3 +478,9 @@ class TestSharedResults:
         assert _ast.Imports.of(first) is _ast.Imports.of(first)
         assert _ast.observers(first) is _ast.observers(first)
         assert _ast.observers(first) is not _ast.observers(second)
+
+    def test_a_copy_does_not_keep_the_results(self):
+        module = parse("self.framework.observe(self.on.start, self._on_start)")
+        assert len(_ast.observers(module)) == 1
+        copy = dataclasses.replace(module, text="", tree=ast.parse(""))
+        assert _ast.observers(copy) == []

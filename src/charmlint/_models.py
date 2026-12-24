@@ -218,7 +218,9 @@ class Module:
     scope: Scope
     # What ``_ast`` has already worked out about this module, by the function
     # that did. See ``_ast._once_per_module``.
-    derived: dict[Any, Any] = dataclasses.field(default_factory=dict, compare=False, repr=False)
+    derived: dict[Any, Any] = dataclasses.field(
+        default_factory=dict, init=False, compare=False, repr=False
+    )
 
     def walk(self, *types: type[ast.AST]) -> Iterator[Any]:
         """Yield every node of the given types, anywhere in the module.
