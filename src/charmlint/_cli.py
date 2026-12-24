@@ -1,6 +1,6 @@
 """Command-line interface for charmlint."""
 
-# Python 3.15 and later import these on first use; earlier versions ignore this.
+# Python 3.15 and later import this on first use; earlier versions ignore this.
 __lazy_modules__ = ["json"]
 
 import argparse
