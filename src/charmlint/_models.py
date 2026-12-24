@@ -255,7 +255,9 @@ class Module:
             try:
                 return ast.parse(self.text, filename=str(self.file)), None
             except SyntaxError as exc:
-                return ast.Module(body=[], type_ignores=[]), exc
+                # The traceback refers to this module, which would keep it in
+                # memory while the garbage collector is paused.
+                return ast.Module(body=[], type_ignores=[]), exc.with_traceback(None)
 
     def walk(self, *types: type[ast.AST]) -> Iterator[Any]:
         """Yield every node of the given types, anywhere in the module.

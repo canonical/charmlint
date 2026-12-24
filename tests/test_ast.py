@@ -5,12 +5,13 @@ import dataclasses
 import pathlib
 import textwrap
 import warnings
+import weakref
 
 import pytest
 
 from charmlint import _ast
 from charmlint import _models as models
-from charmlint._linter import build_context, lint
+from charmlint._linter import _paused_gc, build_context, lint
 from tests.conftest import write_charm_source, write_charmcraft_yaml
 
 
@@ -520,6 +521,15 @@ class TestSyntaxError:
         assert module.syntax_error.lineno == 2
         assert module.tree.body == []
         assert list(module.walk(ast.Name)) == []
+
+    @pytest.mark.parametrize("source", ["x = 1", "def broken(\n"])
+    def test_module_is_freed_while_the_collector_is_paused(self, source: str):
+        with _paused_gc():
+            module = parse(source)
+            assert (module.syntax_error is None) == (source == "x = 1")
+            reference = weakref.ref(module)
+            del module
+            assert reference() is None
 
 
 def _write_broken(path: pathlib.Path):
