@@ -62,8 +62,9 @@ def _parse_python_modules(
 
     Tests and vendored libraries are left to be parsed when a rule needs them.
     Checking them here would make a syntax error in one fatal, but no rule reads
-    most of them, so that would be time spent on parsing for nothing. Reporting only the errors that a rule comes across would make the
-    result depend on which rules are enabled, so those files are skipped instead.
+    most of them, so that would be time spent on parsing for nothing. Reporting
+    only the errors that a rule comes across would make the result depend on
+    which rules are enabled, so those files are skipped instead.
     """
     modules = [_ast.parse(path, text, charm_dir, charm_name) for path, text in sources.items()]
     for module in modules:
