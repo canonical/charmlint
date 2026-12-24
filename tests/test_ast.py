@@ -503,6 +503,8 @@ class TestParsingInTheCore:
         ):
             _write(tmp_charm / path, "x = 1\n")
         context = build_context(tmp_charm)
+        # Asking for the tree would parse the module, so look for the cached
+        # result instead.
         parsed = {m.path for m in context.modules() if "_parsed" in vars(m)}
         assert parsed == {"src/charm.py", "lib/charms/test/v0/a.py"}
 
