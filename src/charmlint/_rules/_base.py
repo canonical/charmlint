@@ -81,7 +81,10 @@ class Rule(abc.ABC):
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         super().__init_subclass__(**kwargs)
-        # What ``inspect.isabstract()`` does, without the cost of importing inspect.
+        # A class is abstract here if it leaves any of ``Rule``'s own abstract
+        # members undone. An abstract member that a subclass adds isn't noticed.
+        # ``inspect.isabstract()`` would notice, but from Python 3.15 nothing
+        # else in a run needs to import ``inspect``.
         if any(
             getattr(getattr(cls, member), "__isabstractmethod__", False)
             for member in Rule.__abstractmethods__
