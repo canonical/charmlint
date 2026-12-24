@@ -43,7 +43,13 @@ def test_usage_error_exits_with_two():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="pipes close differently on Windows")
-def test_closed_output_is_not_a_traceback(tmp_charm: pathlib.Path):
+@pytest.mark.parametrize("unbuffered", ["", "1"])
+def test_closed_output_is_not_a_traceback(
+    tmp_charm: pathlib.Path, monkeypatch: pytest.MonkeyPatch, unbuffered: str
+):
+    # Buffered, this little output is only written by the last flush. Unbuffered,
+    # the first print fails, as it does when there is more than the buffer holds.
+    monkeypatch.setenv("PYTHONUNBUFFERED", unbuffered)
     write_charmcraft_yaml(tmp_charm, {"name": "test-charm"})
     reader, writer = os.pipe()
     os.close(reader)
@@ -53,5 +59,5 @@ def test_closed_output_is_not_a_traceback(tmp_charm: pathlib.Path):
         )
     finally:
         os.close(writer)
-    assert result.returncode != 0
-    assert "Traceback" not in result.stderr
+    assert result.returncode == 1
+    assert result.stderr == ""

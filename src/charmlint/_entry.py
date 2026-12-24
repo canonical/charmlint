@@ -25,12 +25,20 @@ def cli_entry() -> None:
     A normal exit frees every object one at a time, just before the operating
     system takes back all of the memory at once.
     """
-    code = _cli.main()
+    try:
+        code = _cli.main()
+    except BrokenPipeError:
+        # The reader has gone, as in ``charmlint | head``, so there is nobody
+        # left to tell. A normal exit would try to write again, and fail again.
+        os._exit(1)
     try:
         sys.stdout.flush()
         sys.stderr.flush()
+    except BrokenPipeError:
+        # Output that fits in the buffer is only written here.
+        os._exit(1)
     except OSError:
-        # The reader has gone, as in ``charmlint | head``. Python has its own
-        # way to report that, so leave it to a normal exit.
+        # Python has its own way to report a failed write, such as to a full
+        # disk, so leave it to a normal exit.
         sys.exit(code)
     os._exit(code)
