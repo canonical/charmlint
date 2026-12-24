@@ -26,7 +26,7 @@ import pathlib
 # Directory names never descended into. Dotted directories (``.git``,
 # ``.tox``, ``.venv``) are skipped separately, as is anything ending in
 # ``.egg-info``.
-_SKIP_DIRS = frozenset({
+SKIP_DIRS = frozenset({
     "build",
     "dist",
     "docs",
@@ -81,7 +81,7 @@ def discover_charms(root: pathlib.Path) -> list[pathlib.Path]:
         for child in children:
             if child.is_symlink() or not child.is_dir():
                 continue
-            if child.name.startswith(".") or child.name in _SKIP_DIRS:
+            if child.name.startswith(".") or child.name in SKIP_DIRS:
                 continue
             if child.name.endswith(".egg-info"):
                 continue

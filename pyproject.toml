@@ -26,6 +26,12 @@ dependencies = [
     "pyyaml>=6.0",
 ]
 
+[project.optional-dependencies]
+# For the rules that check a charm's Terraform modules.
+terraform = [
+    "python-hcl2>=8.2,<9",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
@@ -38,6 +44,8 @@ dev = [
     "ty==0.0.115",
     "zizmor==1.33.1",
     "check-jsonschema>=0.39.0",
+    # The terraform extra, so that the tests cover it.
+    "charmlint[terraform]",
 ]
 
 [project.scripts]

@@ -1,4 +1,4 @@
-"""Tests for ruff-style suppression comments on YAML and Python files."""
+"""Tests for ruff-style suppression comments."""
 
 import pathlib
 
@@ -153,6 +153,16 @@ class TestParse:
         # A '#' not preceded by whitespace is not a YAML comment.
         parsed = _noqa.parse('default: "a#noqa"\n')
         assert not parsed.suppresses("SECURITY-001", line=1)
+
+    def test_slashes_are_not_a_comment_by_default(self):
+        parsed = _noqa.parse("x: 1 // charmlint: ignore[SECURITY-001]\n")
+        assert not parsed.suppresses("SECURITY-001", 1)
+
+    def test_slashes_in_a_url_are_not_a_comment(self):
+        parsed = _noqa.parse(
+            'a = "https://charmlint: ignore[SECURITY-001]"\n', slash_comments=True
+        )
+        assert not parsed.suppresses("SECURITY-001", 1)
 
     def test_file_ignore_takes_precedence_over_inline_shape(self):
         parsed = _noqa.parse("# charmlint: file-ignore[SECURITY]\n")
@@ -316,6 +326,13 @@ class TestFileIgnoreComment:
         # file-level directive can silence it.
         _write(tmp_charm, "name: test\n# charmlint: file-ignore[missing-name]\n")
         assert "METADATA-001" not in {d.rule_id for d in lint(tmp_charm)}
+
+    def test_file_ignore_after_a_byte_order_mark(self, tmp_charm: pathlib.Path):
+        (tmp_charm / "charmcraft.yaml").write_text(
+            "# charmlint: file-ignore[SECURITY-001]\n" + _TWO_SECRETS.format(comment=""),
+            encoding="utf-8-sig",
+        )
+        assert _sec_options(tmp_charm) == set()
 
 
 _DEFER = """\
