@@ -37,6 +37,25 @@ def test_pages_maps_versioned_links_to_the_site() -> None:
     ) == {"https://canonical.com/juju/docs/charmcraft/stable/reference/platforms/"}
 
 
+def test_charmcrafts_staging_links_map_to_the_site() -> None:
+    site, prefix = next(s for s in reference_pages.SITES if "charmcraft" in s[0])
+    host = "https://canonical-charmcraft-staging.readthedocs-hosted.com"
+    text = f"- [Platforms]({host}/4/reference/platforms/index.html.md): x"
+    assert reference_pages.pages(site, prefix, text) == {site + "reference/platforms/"}
+
+
+def test_a_site_with_no_pages_is_reported(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = b"- [Pebble](https://moved.example/pebble/how-to/x.md): x"
+    # BytesIO is its own context manager, as a response is.
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: io.BytesIO(text))
+    reference_pages.main()
+    out, err = capsys.readouterr()
+    assert not out
+    assert "https://ubuntu.com/docs/pebble/llms.txt: no pages listed on this site" in err
+
+
 def test_a_site_that_fails_doesnt_lose_the_others(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

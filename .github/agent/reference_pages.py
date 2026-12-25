@@ -15,12 +15,14 @@ import sys
 import urllib.request
 
 # The docs sites that rules link to, and the prefix their llms.txt links start
-# with, which is often a versioned copy of the same pages (Charmcraft's links
-# go to 4.5/, and the Juju CLI's to documentation.ubuntu.com/juju/4.0/).
+# with, which is often a versioned copy of the same pages (the Juju CLI's links
+# go to documentation.ubuntu.com/juju/4.0/). Charmcraft's have gone to 4.5/ on
+# canonical.com and to 4/ on its staging host, so both are accepted.
 SITES = (
     (
         "https://canonical.com/juju/docs/charmcraft/stable/",
-        r"https://canonical.com/juju/docs/charmcraft/[^/]+/",
+        r"https://(?:canonical.com/juju/docs/charmcraft"
+        r"|canonical-charmcraft-staging.readthedocs-hosted.com)/[^/]+/",
     ),
     ("https://canonical.com/juju/docs/charmlibs/", r"https://canonical.com/juju/docs/charmlibs/"),
     ("https://canonical.com/juju/docs/jubilant/", r"https://canonical.com/juju/docs/jubilant/"),
@@ -61,7 +63,11 @@ def main() -> None:
             # The sites are the https URLs above.
             with urllib.request.urlopen(site + "llms.txt", timeout=30) as r:  # ruff: ignore[S310]
                 text = r.read().decode("utf-8", "replace")
-            found |= pages(site, prefix, text)
+            listed = pages(site, prefix, text)
+            if not listed:
+                # Most likely its links have moved to somewhere PREFIX doesn't match.
+                print(f"{site}llms.txt: no pages listed on this site", file=sys.stderr)
+            found |= listed
         except Exception as e:  # ruff: ignore[BLE001]
             # The pipeline doesn't check URLs on a site with no pages listed,
             # so one site failing, however it fails, mustn't lose the others.
