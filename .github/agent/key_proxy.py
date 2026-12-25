@@ -16,6 +16,11 @@ running as its own user:
   doesn't finish is charged that reservation, so cutting streams short or
   sending many requests at once doesn't get past the cap;
 - a few requests at a time;
+- a request whose stream starts with an error, before any content (a provider
+  out of capacity, for instance), is sent again to the same provider after a
+  pause, up to a few times, so a short outage doesn't end the agent's work.
+  Only SSE comments reach pi until the stream has content, and a comment is
+  sent while waiting, so pi's idle timeout doesn't end the request first;
 - only paths on openrouter.ai, with the Host header the proxy sets.
 
     echo "$KEY" | python3 key_proxy.py --port 8787 --budget 9 --models a/b,c/d \\
@@ -32,6 +37,7 @@ import json
 import ssl
 import sys
 import threading
+import time
 import urllib.parse
 
 UPSTREAM = "openrouter.ai"
@@ -76,6 +82,17 @@ FALLBACK_USD_PER_TOKEN = 10 / 1_000_000
 RESERVE_USD_PER_INPUT_BYTE = 2 / 1_000_000
 RESERVE_USD_PER_OUTPUT_TOKEN = 10 / 1_000_000
 MAX_OUTPUT_TOKENS = 32768
+# The pauses before each retry of a stream that started with an error. Every
+# retry goes to the same pinned provider, so a model's output doesn't change
+# with the provider that served it; about eight minutes in all covers a short
+# outage without using much of a run's deadline.
+RETRY_DELAYS = (15, 30, 60, 120, 240)
+# How often a comment is sent while waiting to retry: well inside pi's idle
+# timeout (five minutes) for an HTTP response.
+KEEPALIVE_SECONDS = 15
+# How much of an error to log before retrying: pi never sees it, so the log is
+# the only place that says why a run spent its time waiting.
+LOGGED_ERROR_CHARS = 300
 
 
 class State:
@@ -117,6 +134,47 @@ def pins(overrides: str = "") -> dict[str, dict]:
         if "quantizations" in pin and not is_names(pin["quantizations"]):
             raise ValueError(f"{model}: `quantizations` is a list of names")
     return {model: {**pin, **REQUIRED_ROUTING} for model, pin in {**ROUTING, **given}.items()}
+
+
+def is_error(line: bytes) -> bool:
+    """Whether an SSE data line is an error event, as OpenRouter sends mid-stream."""
+    with contextlib.suppress(ValueError):
+        doc = json.loads(line[5:])
+        return isinstance(doc, dict) and doc.get("error") is not None
+    return False
+
+
+def is_transient(status: int) -> bool:
+    """Whether a request that failed with this status might succeed if sent again."""
+    return status in (408, 429) or status >= 500
+
+
+def is_retryable(line: bytes) -> bool:
+    """Whether an SSE error event is worth sending the request again for.
+
+    A 408, 429 or 5xx is, and so is an error without a code. Anything else, such as
+    a 400 for a request that's too long, would only fail again.
+    """
+    with contextlib.suppress(ValueError):
+        doc = json.loads(line[5:])
+        error = doc.get("error") if isinstance(doc, dict) else None
+        if error is None:
+            return False
+        code = error.get("code") if isinstance(error, dict) else None
+        if isinstance(code, str) and code.isdigit():
+            code = int(code)
+        return code is None or (isinstance(code, int) and is_transient(code))
+    return False
+
+
+def error_message(data: bytes, default: str) -> str:
+    """The message in an OpenRouter error body, or `default` if it has none."""
+    with contextlib.suppress(ValueError):
+        doc = json.loads(data)
+        error = doc.get("error") if isinstance(doc, dict) else None
+        if isinstance(error, dict) and isinstance(error.get("message"), str):
+            return error["message"]
+    return default
 
 
 def is_names(value: object) -> bool:
@@ -161,6 +219,8 @@ def prepare(body: object) -> tuple[bytes, float]:
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Whether pi has been sent the response's status and headers.
+    responded = False
 
     def do_GET(self) -> None:
         if self.path == "/proxy/spent":
@@ -239,24 +299,80 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.send_error(402, f"budget of ${State.budget:.2f} spent")
                     return
                 State.reserved += reserve
-            cost: float | None = None
-            conn = http.client.HTTPSConnection(
-                UPSTREAM, timeout=900, context=ssl.create_default_context()
-            )
+            cost = 0.0
+            unfinished = False
+            self.responded = False
+            try:
+                for delay in (*RETRY_DELAYS, None):
+                    outcome, spent = self.attempt(body, headers, reserve, retry=delay is not None)
+                    cost += spent
+                    if outcome != "retry" or delay is None:
+                        break
+                    self.log_message("OpenRouter answered with an error; retrying in %ds", delay)
+                    try:
+                        self.wait(delay)
+                    except OSError as e:
+                        # Only failed attempts, which aren't billed, came before.
+                        self.log_error("pi went away while waiting to retry: %s", e)
+                        self.close_connection = True
+                        break
+            except (OSError, http.client.HTTPException) as e:
+                self.log_error("upstream error: %s", e)
+                if not self.responded:
+                    self.send_error(502, "upstream error")
+                self.close_connection = True
+                unfinished = True
+            finally:
+                # A response that didn't finish may still have been billed:
+                # charge what was reserved for it.
+                self.charge(cost + reserve if unfinished else cost, reserve)
+
+    def attempt(
+        self, body: bytes | None, headers: dict[str, str], reserve: float, retry: bool
+    ) -> tuple[str, float]:
+        """Send the request once, and forward the response.
+
+        Returns what happened and what it cost: "done" once a response has
+        been forwarded, "failed" if OpenRouter couldn't be reached (nothing is
+        sent, so nothing is billed), or, when `retry` is set, "retry" for a
+        stream whose first event is a retryable error, of which only comments were
+        forwarded, or for a retry answered with a 408, 429 or 5xx status.
+        """
+        conn = http.client.HTTPSConnection(
+            UPSTREAM, timeout=900, context=ssl.create_default_context()
+        )
+        try:
             try:
                 # Nothing is sent, so nothing is billed, until this succeeds.
                 conn.connect()
             except OSError as e:
-                conn.close()
-                self.charge(0.0, reserve)
                 self.log_error("couldn't connect upstream: %s", e)
-                self.send_error(502, "couldn't reach OpenRouter")
-                return
-            responded = False
-            try:
-                conn.request(self.command, self.target(), body=body, headers=headers)
-                resp = conn.getresponse()
-                responded = True
+                if self.responded:
+                    self.end_with_error(502, "couldn't reach OpenRouter")
+                else:
+                    self.send_error(502, "couldn't reach OpenRouter")
+                return "failed", 0.0
+            conn.request(self.command, self.target(), body=body, headers=headers)
+            resp = conn.getresponse()
+            stream = resp.status == 200 and (resp.getheader("Content-Type") or "").startswith(
+                "text/event-stream"
+            )
+            if self.responded and not stream:
+                # pi has a stream's headers already, so a retry answered with
+                # anything else reaches pi as an error event in that stream.
+                data = resp.read()
+                if retry and is_transient(resp.status):
+                    message = error_message(data, resp.reason)[:LOGGED_ERROR_CHARS]
+                    self.log_message("OpenRouter error: %d %s", resp.status, message)
+                    return "retry", 0.0
+                self.end_with_error(resp.status, error_message(data, resp.reason))
+                cost = self.cost_in(data)
+                if not cost and resp.status < 400 and body is not None:
+                    # A success that isn't a stream shouldn't happen, because the
+                    # first answer was one, but it may have been billed.
+                    cost = reserve
+                return "done", cost
+            if not self.responded:
                 self.send_response(resp.status, resp.reason)
                 for k, v in resp.getheaders():
                     if k.lower() not in HOP_BY_HOP:
@@ -264,27 +380,65 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 # Re-chunk, so streamed (SSE) responses reach pi as they arrive.
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
-                seen = bytearray()
-                while chunk := resp.read1(65536):
-                    seen += chunk
-                    self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
-                    self.wfile.flush()
-                self.wfile.write(b"0\r\n\r\n")
-                cost = self.cost_in(bytes(seen))
-                if not cost and resp.status < 400 and body is not None:
-                    # A completed request that reported no usage may still
-                    # have been billed.
-                    cost = reserve
-            except (OSError, http.client.HTTPException) as e:
-                self.log_error("upstream error: %s", e)
-                if not responded:
-                    self.send_error(502, "upstream error")
-                self.close_connection = True
-            finally:
-                conn.close()
-                # A response that didn't finish may still have been billed:
-                # charge what was reserved for it.
-                self.charge(reserve if cost is None else cost, reserve)
+                self.responded = True
+            seen = bytearray()
+            # Until a stream's first event, hold back what isn't a whole line,
+            # so the first event can be looked at before pi sees it.
+            held = bytearray()
+            started = not stream
+            errored = False
+            while chunk := resp.read1(65536):
+                seen += chunk
+                if started:
+                    self.send_chunk(chunk)
+                    continue
+                held += chunk
+                while not started and b"\n" in held:
+                    line, _, rest = bytes(held).partition(b"\n")
+                    if not line.startswith(b"data:"):
+                        self.send_chunk(line + b"\n")
+                        held[:] = rest
+                        continue
+                    errored = is_error(line)
+                    if errored and retry and is_retryable(line):
+                        event = line[5:].decode(errors="replace").strip()
+                        self.log_message("OpenRouter error: %s", event[:LOGGED_ERROR_CHARS])
+                        return "retry", self.cost_in(bytes(seen))
+                    started = True
+                    self.send_chunk(bytes(held))
+                    held.clear()
+            if held:
+                self.send_chunk(bytes(held))
+            self.end_chunks()
+            cost = self.cost_in(bytes(seen))
+            if not cost and resp.status < 400 and body is not None and not errored:
+                # A completed request that reported no usage may still have
+                # been billed. One that failed before any content wasn't.
+                cost = reserve
+            return "done", cost
+        finally:
+            conn.close()
+
+    def send_chunk(self, data: bytes) -> None:
+        self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
+        self.wfile.flush()
+
+    def end_chunks(self) -> None:
+        self.wfile.write(b"0\r\n\r\n")
+        self.wfile.flush()
+
+    def end_with_error(self, code: int, message: str) -> None:
+        """End pi's stream with an error event, as OpenRouter sends one."""
+        event = {"error": {"code": code, "message": message}}
+        self.send_chunk(b"data: " + json.dumps(event).encode() + b"\n\n")
+        self.end_chunks()
+
+    def wait(self, seconds: float) -> None:
+        """Pause before a retry, sending pi a comment now and then so it keeps waiting."""
+        end = time.monotonic() + seconds
+        while (left := end - time.monotonic()) > 0:
+            time.sleep(min(left, KEEPALIVE_SECONDS))
+            self.send_chunk(b": waiting to retry\n\n")
 
     @staticmethod
     def cost_in(data: bytes) -> float:
