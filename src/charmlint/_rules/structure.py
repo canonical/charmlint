@@ -11,8 +11,7 @@ from ._base import Rule
 # what several GPL-licensed charms use.
 _LICENCE_NAMES = ("LICENSE", "LICENCE", "COPYING")
 
-# The extensions a licence file may have, compared in lower case. These
-# are the ones GitHub recognises a licence by.
+# The extensions a licence file may have, compared in lower case.
 _LICENCE_EXTENSIONS = ("", ".md", ".txt")
 
 
