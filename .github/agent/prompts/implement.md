@@ -28,8 +28,13 @@ Requirements:
 - The rule's docstring is user documentation: it renders into
   `docs/reference/rules.md`. Say what the rule flags, why it matters for a charm, and
   what it deliberately passes over. No design rationale, no reST roles.
-- `reference_url` points at a real, stable docs page (`/stable/` or
-  `/latest/` for ops docs, as the neighbouring rules do).
+- `reference_url` points at a real docs page: `/latest/` for Ops and the
+  Juju CLI, `/stable/` for Charmcraft, as the neighbouring rules do. You
+  can't open the web, so the runner checks it against the pages the docs
+  sites list, and refuses one it can't find there, in another rule, or in
+  the issue. It can't check an anchor (`#...`) against the page, so only use
+  one that another rule or the issue gives. If no page covers the problem,
+  leave `reference_url` out.
 - Report every independent problem, not only the first. Don't swallow errors:
   a file that is present but broken is never reported as missing.
 - Size: the plan's Size section names a neighbouring rule and its size.
@@ -41,8 +46,9 @@ Requirements:
 - No comments that restate the code.
 
 When you're done, run `make lint`, `make test` and `make rules-doc-check` (where
-the Makefile has them) and fix anything that fails. Finish with a short
-summary of what you did.
+the Makefile has them), and `make -C docs spelling` if `docs/.venv` exists, and
+fix anything that fails. The rule's docstring is what the spelling check reads.
+Finish with a short summary of what you did.
 
 A corpus of real charms is at `{corpus}` if you want to check behaviour on
 real code while developing.

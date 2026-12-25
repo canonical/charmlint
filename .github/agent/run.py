@@ -56,6 +56,7 @@ import urllib.request
 from typing import Any
 
 from key_proxy import pins
+from reference_pages import SITES
 from trigger import parse_verdict
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -73,6 +74,21 @@ LOOSE_PREFIX = "(?i)^(?=.*\\b"  # how a loosened pattern starts
 # own tests are in testpaths too, but a change can't touch them, and the
 # firewall stops the ones that serve on loopback.
 TEST_ENV = {"PYTEST_ADDOPTS": "--deselect=.github/agent/tests"}
+# The docs workflow's checks that work offline, once the job has installed the
+# docs environment and Vale (`make -C docs vale-install`) before closing the
+# network. The link check and the reference-URL tests need the network; the
+# reference-URL check below stands in for them.
+DOCS_CHECKS = ("spelling", "woke")
+# Every rule's reference_url, as JSON, from the repository's own environment.
+RULE_URLS = (
+    "import json; from charmlint._rules._base import get_all_rules; "
+    "print(json.dumps({r.id: r.reference_url for r in get_all_rules().values() "
+    "if r.reference_url}))"
+)
+URL = re.compile(r"https?://[^\s\"'<>()\[\]`]+")
+# The code an inline review comment was left on, as trigger.py's inline_feedback
+# fences it: with more backticks than any run in the code.
+DIFF_BLOCK = re.compile(r"^(`{3,})diff\n.*?^\1$", re.MULTILINE | re.DOTALL)
 
 
 def allowed_path(path: str) -> bool:
@@ -982,7 +998,7 @@ class Pipeline:
             log(f"checks failed ({', '.join(failures)}); fix round {round_ + 1}")
             feedback = "The repository checks fail. Fix the cause (not the checks), then run them again.\n\n"
             for target, output in failures.items():
-                feedback += f"## make {target}\n\n```\n{tail(output, 120)}\n```\n\n"
+                feedback += f"## {target}\n\n```\n{tail(output, 120)}\n```\n\n"
             self.pi(
                 "02-implement",
                 self.config.impl_model,
@@ -1007,7 +1023,16 @@ class Pipeline:
                 continue
             rc, output = run_bounded(["make", target], self.repo, timeout=20 * 60, env=env)
             if rc:
-                failures[target] = output
+                failures[f"make {target}"] = output
+        if (self.repo / "docs" / ".venv").is_dir():
+            for target in DOCS_CHECKS:
+                rc, output = run_bounded(
+                    ["make", "-C", "docs", target], self.repo, timeout=10 * 60
+                )
+                if rc:
+                    failures[f"make -C docs {target}"] = output
+        if unconfirmed := self.unconfirmed_urls():
+            failures["reference URLs"] = unconfirmed
         # The publish job's own check, so no fix round can leave what it refuses.
         git(self.repo, "add", "-A")
         if problems := check_tree(self.repo, self.start_sha):
@@ -1016,6 +1041,57 @@ class Pipeline:
                 "it may touch, and fix the rest:\n" + "\n".join(problems)
             )
         return failures
+
+    def unconfirmed_urls(self) -> str:
+        """Why some rules' reference_url can't be confirmed to exist, or "".
+
+        A URL counts as confirmed if a docs site's page list has it (see
+        reference_pages.py), the rules at the base already use it, or the issue
+        or review gives it. Nothing is checked without a page list.
+        """
+        listed = os.environ.get("CLA_REFERENCE_PAGES")
+        if not listed or not pathlib.Path(listed).is_file():
+            return ""
+        proc = subprocess.run(
+            ["uv", "run", "--frozen", "python", "-c", RULE_URLS],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            timeout=5 * 60,
+            check=False,
+        )
+        try:
+            current = json.loads(proc.stdout)
+        except ValueError:
+            # The rules don't import: lint and the tests say why.
+            return ""
+        pages = pathlib.Path(listed).read_text().split()
+        texts = []
+        with contextlib.suppress(RuntimeError):
+            # The URLs the rules at the base use, wherever in the source they are.
+            texts.append(
+                git(self.repo, "grep", "-h", "-I", "-e", "http", self.base_sha, "--", "src")
+            )
+        known = [
+            *pages,
+            *(url for text in texts for url in urls_in(text)),
+            *base_rule_urls(self.repo, self.base_sha),
+            *self.given_urls(),
+        ]
+        return unconfirmed_urls(current, known, pages, listed)
+
+    def given_urls(self) -> list[str]:
+        """The URLs the issue and the review give.
+
+        Not from task.md or plan.md: they're in the work directory, which the
+        models can write to, and a model's plan is where an invented URL starts.
+        Not from the code an inline comment was left on either: the models wrote
+        that, and the comment may be there because its URL is wrong.
+        """
+        texts = [render_task(self.task)]
+        if self.feedback and self.feedback.is_file():
+            texts.append(DIFF_BLOCK.sub("", self.feedback.read_text()))
+        return [url for text in texts for url in urls_in(text)]
 
     def evaluate(self) -> list[dict]:
         """Corpus run plus classification of every finding that changed."""
@@ -1979,6 +2055,119 @@ def review_feedback(blocking: list[dict], shoulds: list[dict]) -> str:
             "reason in your final message.\n\n" + rows(shoulds) + "\n\n"
         )
     return text + "Then run the checks again."
+
+
+def same_page(url: str) -> str:
+    """URL without its fragment or trailing slash, to compare pages by."""
+    return urllib.parse.urldefrag(url).url.rstrip("/")
+
+
+def shared_prefix_length(a: str, b: str) -> int:
+    """How many leading characters A and B have in common."""
+    return next(
+        (i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b))
+    )
+
+
+def urls_in(text: str) -> list[str]:
+    """The URLs in TEXT, without punctuation that ends the sentence they're in."""
+    return [url.rstrip(".,;:!?") for url in URL.findall(text)]
+
+
+def base_rule_urls(repo: pathlib.Path, sha: str) -> list[str]:
+    """Every `reference_url = "..."` string in the Python under src/ at SHA.
+
+    Read from git's objects rather than a checkout, which a model could have
+    changed, and parsed rather than grepped, so a URL split over two string
+    literals comes out whole.
+    """
+    urls = []
+    with contextlib.suppress(RuntimeError):
+        paths = git(repo, "ls-tree", "-r", "--name-only", sha, "--", "src").split()
+        for path in paths:
+            if not path.endswith(".py"):
+                continue
+            with contextlib.suppress(RuntimeError, SyntaxError, ValueError):
+                tree = ast.parse(git(repo, "show", f"{sha}:{path}"))
+                for node in ast.walk(tree):
+                    if (
+                        isinstance(node, ast.Assign)
+                        and any(
+                            isinstance(t, ast.Name) and t.id == "reference_url"
+                            for t in node.targets
+                        )
+                        and isinstance(node.value, ast.Constant)
+                        and isinstance(node.value.value, str)
+                    ):
+                        urls.append(node.value.value)
+    return urls
+
+
+def same_anchor(url: str) -> str:
+    """URL as same_page gives it, with its fragment, if it has one, put back."""
+    fragment = urllib.parse.urldefrag(url).fragment
+    return f"{same_page(url)}#{fragment}" if fragment else same_page(url)
+
+
+def unconfirmed_urls(
+    current: dict[str, str], known: list[str], pages: list[str], listed: str
+) -> str:
+    """Feedback on the rules in CURRENT whose reference_url isn't in KNOWN, or "".
+
+    Each gets the listed pages on its docs site that share the most of its
+    path, so a fix round has somewhere real to point it. The page lists have
+    no anchors, so a URL with a fragment is only confirmed by a known URL with
+    the same fragment. A URL on a docs site with no pages in PAGES isn't
+    checked: its page list couldn't be fetched, which says nothing about the
+    URL.
+    """
+    unlisted = [site for site, _ in SITES if not any(page.startswith(site) for page in pages)]
+    checked = {
+        rule: url
+        for rule, url in sorted(current.items())
+        if not any(url.startswith(site) for site in unlisted)
+    }
+    confirmed = {same_page(url) for url in known}
+    anchors = {same_anchor(url) for url in known}
+    unknown = {rule: url for rule, url in checked.items() if same_page(url) not in confirmed}
+    unanchored = {
+        rule: url
+        for rule, url in checked.items()
+        if rule not in unknown and same_anchor(url) not in anchors
+    }
+    lines = []
+    if unknown:
+        lines += [
+            "These rules' `reference_url` isn't a page that a docs site lists, that another "
+            "rule already uses, or that the issue or review gives, so it may not exist. The "
+            "tests that fetch it can't run here. Point it at a page in "
+            f"{listed}, or if none covers the problem, remove `reference_url`.",
+            "",
+        ]
+    for rule, url in unknown.items():
+        lines.append(f"{rule}: {url}")
+        site = next((site for site, _ in SITES if url.startswith(site)), None)
+        if site is None:
+            lines.append("  (not on a docs site that lists its pages)")
+            continue
+        nearest = sorted(
+            (page for page in pages if page.startswith(site)),
+            key=lambda page: shared_prefix_length(page, same_page(url)),
+            reverse=True,
+        )[:15]
+        lines += [f"  nearby: {page}" for page in nearest]
+    if unanchored:
+        if lines:
+            lines.append("")
+        lines += [
+            "These rules' `reference_url` is a page that exists, but its anchor (the part "
+            "after `#`) can't be checked here, and the docs link check fails on one that "
+            "doesn't exist. Remove the anchor, or use one that another rule already uses or "
+            "that the issue or review gives.",
+            "",
+        ]
+        lines += [f"{rule}: {url}" for rule, url in unanchored.items()]
+    return "\n".join(lines)
 
 
 def make_targets(repo: pathlib.Path) -> set[str]:

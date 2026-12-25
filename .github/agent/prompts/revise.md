@@ -29,8 +29,9 @@ A corpus of about 650 real charms is at `{corpus}`; the runner reruns the
 rule over it after you, so check any change to what the rule matches
 against a few real charms first.
 
-Run `make format`, `make lint`, `make test` and `make rules-doc` when you're
-done. Finish with one line per review point: what you did, or your answer.
-Describe the changes and give any relevant qualitative observations. Leave
-corpus counts, rates and tables to the runner, which reports them after
-evaluating and classifying the final change.
+Run `make format`, `make lint`, `make test` and `make rules-doc`, and
+`make -C docs spelling` if `docs/.venv` exists, when you're done. Finish
+with one line per review point: what you did, or your answer. Describe the
+changes and give any relevant qualitative observations. Leave corpus counts,
+rates and tables to the runner, which reports them after evaluating and
+classifying the final change.
