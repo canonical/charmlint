@@ -163,6 +163,12 @@ jobs:
                       ' rule report more, or is a breaking change in versioning.md, this'
                       f' should be a minor release:\n\n{behaviour_fixes.rstrip()}'
                   )
+          left_out = (temp / 'left-out.md').read_text()
+          if left_out:
+              version_note += (
+                  '\n\nThese changes are left out of the changelog, because their'
+                  f' descriptions ask for it:\n\n{left_out.rstrip()}'
+              )
           template = pathlib.Path('.github/release/release-pr-body.md').read_text()
           body = string.Template(template).substitute(
               version=version,

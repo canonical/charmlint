@@ -144,7 +144,7 @@ Examples:
 
 If a `feat` adds or changes a rule, put the rule's ID in the title, such as "feat: add JUJU-001 (no-secret-changed-observer)". The changelog lists those under their own heading.
 
-The title becomes a line in the changelog. If nobody can use the change yet, such as the groundwork for a later feature, add a line to the PR description that says only `Changelog: none`, and the change is left out.
+The title becomes a line in the changelog. If nobody can use the change yet, such as the groundwork for a later feature, add a line to the PR description that says only `Changelog: none`, and the change is left out. The release PR's description lists the changes that were left out, so that a reviewer can check them.
 
 We consider this project too small to use scopes, so we don't use them.
 
