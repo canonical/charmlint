@@ -285,6 +285,37 @@ class CharmContext:
         """
         return self.modules(Scope.SRC, Scope.OWNED_LIB)
 
+    def repo_root(self) -> pathlib.Path:
+        """Return the root of the git repository holding the charm.
+
+        In a monorepo this is above the charm directory, and it is as far
+        up as a rule may look (see AGENTS.md). Falls back to the charm
+        directory itself when it is not in a git repository, so a search
+        never wanders further than it would have.
+        """
+        charm_dir = self.charm_dir.resolve()
+        for directory in (charm_dir, *charm_dir.parents):
+            if (directory / ".git").exists():
+                return directory
+        return charm_dir
+
+    def packed_dirs(self) -> list[pathlib.Path]:
+        """Return the directories whose top-level files reach the packed charm.
+
+        That is the charm directory, plus ``src/`` when it holds a
+        ``layer.yaml``. Charm-tools builds a reactive charm from its layer,
+        whether charmcraft runs it through the ``reactive`` plugin or from
+        an ``override-build`` script, so an ``icon.svg`` or ``LICENSE``
+        kept beside ``src/layer.yaml`` is in the charm even though it isn't
+        next to ``charmcraft.yaml``.
+        """
+        charm_dir = self.charm_dir.resolve()
+        dirs = [charm_dir]
+        layer = charm_dir / "src"
+        if (layer / "layer.yaml").is_file():
+            dirs.append(layer)
+        return dirs
+
 
 @dataclasses.dataclass
 class LintReport:
