@@ -142,6 +142,10 @@ Examples:
 - docs: clarify how to use Y
 - ci: tighten the publish workflow
 
+If a `feat` adds or changes a rule, put the rule's ID in the title, such as "feat: add JUJU-001 (no-secret-changed-observer)". The changelog lists those under their own heading.
+
+The title becomes a line in the changelog. If nobody can use the change yet, such as the groundwork for a later feature, add a line to the PR description that says only `Changelog: none`, and the change is left out. The release PR's description lists the changes that were left out, so that a reviewer can check them.
+
 We consider this project too small to use scopes, so we don't use them.
 
 ## Branch updates
@@ -158,7 +162,7 @@ Two workflows make a release, and you decide twice: once when you review the ver
 
 Run the ["Propose a release"](https://github.com/canonical/charmlint/actions/workflows/propose-release.yaml) workflow from `main`. A run from any other branch stops with an error. It takes two inputs:
 
-- `version`: leave this empty for an ordinary release. The workflow counts from the last `v*` tag and reads the conventional commits since then: a `feat` or a breaking change makes it a minor release, and anything else makes it a patch release. That's close to [docs/explanation/versioning.md](docs/explanation/versioning.md), but not the same: a `fix` that makes a rule report more is a minor release there, and a `feat` that only adds a CLI flag is a patch release. Fill this in when the commits won't give the right answer, or for a pre-release such as `0.3.0rc1`. What you type is used as it stands.
+- `version`: leave this empty for an ordinary release. The workflow counts from the last `v*` tag and reads the conventional commits since then: a `feat` or a breaking change makes it a minor release, and anything else makes it a patch release. That's close to [docs/explanation/versioning.md](docs/explanation/versioning.md), but not the same: a `fix` that makes a rule report more is a minor release there, and a `feat` that only adds a CLI flag is a patch release. When the commits make it a patch release, the PR's description and the run summary list the fixes to charmlint itself (anything under `src/charmlint`), so that you can check them. Fill this in when the commits won't give the right answer, or for a pre-release such as `0.3.0rc1`. What you type is used as it stands.
 - `dry_run`: do everything except push the branch and open the PR. The proposed version, the changelog entry and the drafted notes go in the run summary.
 
 The workflow writes the [CHANGES.md](CHANGES.md) entry, updates the version in `pyproject.toml` and `uv.lock`, drafts the release title and notes, and opens a draft PR from a `release-prep-X.Y.Z` branch. The PR's description lists the next steps, with the PR's number ready for the next workflow.

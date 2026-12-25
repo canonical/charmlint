@@ -11,9 +11,12 @@ it needs comes from the environment the workflow sets:
     CHANGELOG      The uvx `--from` spec for the team's changelog tool.
 
 It writes the changelog entry for the commits since the last tag to
-`$RUNNER_TEMP/changes-entry.md`, for the later steps, and sets `previous` (the
-last tag, with its `v`) and `version` (without one) as step outputs.
-Every refusal is a workflow error annotation and a non-zero exit.
+`$RUNNER_TEMP/changes-entry.md`, for the later steps, and any fixes to
+charmlint itself to `$RUNNER_TEMP/behaviour-fixes.md` and any changes left out
+of the entry to `$RUNNER_TEMP/left-out.md`, for the pull request's description
+and the run summary. It sets `previous` (the last tag, with its `v`) and `version`
+(without one) as step outputs. Every refusal is a workflow error
+annotation and a non-zero exit.
 """
 
 from __future__ import annotations
@@ -24,6 +27,15 @@ import re
 import subprocess
 import sys
 import typing
+
+# A feature that names a rule by its ID, such as "add JUJU-001", is listed under
+# this heading rather than with the other features.
+RULES_HEADING = "New and changed rules"
+RULE_ID = r"\b[A-Z]+-\d{3}\b"
+
+# What `changes-entry` prints to stderr in front of the title of a change that
+# has `Changelog: none` in its description.
+LEFT_OUT = "changelog: left out, as its description asks: "
 
 
 def run(*args: str, input: str | None = None) -> str:
@@ -40,6 +52,31 @@ def fail(message: str) -> typing.NoReturn:
     """Report an error annotation on the workflow run, and stop."""
     print(f"::error::{message}")
     sys.exit(1)
+
+
+def behaviour_fixes(previous: str) -> str:
+    """The fixes since `previous` that change charmlint itself, as a Markdown list.
+
+    In docs/explanation/versioning.md, a fix that makes a rule report more, or
+    that changes the CLI or configuration in a breaking way, is a minor
+    release, and the commits can't say whether one does. These are the ones
+    for a person to check. A fix outside `src/charmlint`, such as one to CI,
+    rarely changes what charmlint does, so it isn't listed.
+    """
+    subjects = run(
+        "git", "log", "--reverse", "--no-merges", "--format=%s", f"{previous}..HEAD",
+        "--", "src/charmlint",
+    ).splitlines()  # fmt: skip
+    fixes = [subject for subject in subjects if re.match(r"fix(\([^()]*\))?: ", subject)]
+    return "".join(f"* {subject}\n" for subject in fixes)
+
+
+def left_out(stderr: str) -> str:
+    """The changes that `changes-entry` says it left out, as a Markdown list."""
+    subjects = [
+        line.removeprefix(LEFT_OUT) for line in stderr.splitlines() if line.startswith(LEFT_OUT)
+    ]
+    return "".join(f"* {subject}\n" for subject in subjects)
 
 
 def main() -> None:
@@ -67,6 +104,7 @@ def main() -> None:
         "git", "log", "--reverse", "--no-merges", f"--format={log_format}", f"{previous}..HEAD"
     )
 
+    fixes_to_check = ""
     if version_input:
         # An explicit version is used as it stands, with no inference.
         version = version_input
@@ -90,6 +128,10 @@ def main() -> None:
         except (ValueError, KeyError):
             fail(f"next-version printed something other than version= and size=: {output!r}")
         print(f"The commits since {previous} are a {size} release.")
+        # A minor release is already the bigger bump, so there's nothing to check.
+        if size == "patch":
+            fixes_to_check = behaviour_fixes(previous)
+    (runner_temp / "behaviour-fixes.md").write_text(fixes_to_check)
 
     if succeeds("git", "rev-parse", "-q", "--verify", f"refs/tags/v{version}"):
         fail(f"v{version} is already tagged.")
@@ -104,8 +146,28 @@ def main() -> None:
             f"A release-prep-{version} branch already exists. Delete it, or finish the pull request that goes with it, before proposing {version} again."
         )
 
-    entry = run(*tool, "changes-entry", "--repo", repository, "--tag", version, input=log)
+    result = subprocess.run(
+        [
+            *tool,
+            "changes-entry",
+            "--repo",
+            repository,
+            "--tag",
+            version,
+            "--feature-section",
+            RULES_HEADING,
+            RULE_ID,
+        ],
+        input=log,
+        capture_output=True,
+        text=True,
+    )
+    # Still in the log, and before the check, so that it says why this failed.
+    print(result.stderr, end="", file=sys.stderr)
+    result.check_returncode()
+    entry = result.stdout
     (runner_temp / "changes-entry.md").write_text(entry)
+    (runner_temp / "left-out.md").write_text(left_out(result.stderr))
     print(entry, end="")
 
     count = run("git", "rev-list", "--count", f"{previous}..HEAD").strip()
