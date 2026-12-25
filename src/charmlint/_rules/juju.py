@@ -64,6 +64,8 @@ class NoSecretChangedObserver(Rule):
     reference_url = "https://canonical.com/juju/docs/ops/latest/howto/manage-secrets/"
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        if not any(module.mentions(*_CONTENT_READS) for module in context.charm_sources()):
+            return []
         # Every module is checked for an observer before any read is reported.
         first: tuple[models.Module, ast.Call] | None = None
         for module in context.charm_sources():

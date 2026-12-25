@@ -21,6 +21,9 @@ rather than silently ignored, so a typo is not mistaken for a rule that
 never fires.
 """
 
+# Python 3.15 and later import this on first use; earlier versions ignore this.
+__lazy_modules__ = ["tomllib"]
+
 import contextlib
 import dataclasses
 import pathlib

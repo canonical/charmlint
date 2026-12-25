@@ -70,7 +70,7 @@ class LoggingInLoop(Rule):
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         diagnostics: list[models.Diagnostic] = []
         for module in context.charm_sources():
-            for loop in _outermost_relation_loops(module.tree):
+            for loop in _outermost_relation_loops(module):
                 calls = _logging_calls(loop)
                 if not calls:
                     continue
@@ -88,16 +88,23 @@ class LoggingInLoop(Rule):
         return diagnostics
 
 
-def _outermost_relation_loops(tree: ast.AST) -> list[ast.For | ast.AsyncFor]:
+def _outermost_relation_loops(module: models.Module) -> list[ast.For | ast.AsyncFor]:
     """Return the loops over relations or units not nested in another such loop.
 
     A loop inside a function that is itself inside a loop counts as
     outermost: the function body does not necessarily run per iteration.
     """
     found: list[ast.For | ast.AsyncFor] = []
+    # Working out the nesting visits every node, and most modules have no such
+    # loop to find.
+    if not any(_iterates_relations(loop.iter) for loop in module.walk(*_FOR_LOOPS)):
+        return found
 
     def visit(node: ast.AST) -> None:
         for child in ast.iter_child_nodes(node):
+            # A loop is a statement, so there are none inside an expression.
+            if isinstance(child, ast.expr):
+                continue
             if isinstance(child, _FOR_LOOPS) and _iterates_relations(child.iter):
                 found.append(child)
                 # Loops nested inside a function defined in this loop start fresh.
@@ -106,7 +113,7 @@ def _outermost_relation_loops(tree: ast.AST) -> list[ast.For | ast.AsyncFor]:
             else:
                 visit(child)
 
-    visit(tree)
+    visit(module.tree)
     return found
 
 

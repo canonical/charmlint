@@ -80,15 +80,14 @@ def _is_add_status_call(node: ast.AST) -> bool:
     )
 
 
-def _blocked_status_lines(func: ast.AST) -> list[int]:
+def _blocked_status_lines(
+    module: models.Module, func: ast.FunctionDef | ast.AsyncFunctionDef
+) -> list[int]:
     """Return the lines in *func* that report ``BlockedStatus``."""
     lines = {
         node.lineno
-        for node in ast.walk(func)
-        # The isinstance check is redundant for the predicates below, but it
-        # is what tells the type checker the node carries a ``lineno``.
-        if isinstance(node, ast.Assign | ast.AnnAssign | ast.Call)
-        and (_is_status_assignment(node) or _is_add_status_call(node))
+        for node in module.walk_in(func, ast.Assign, ast.AnnAssign, ast.Call)
+        if _is_status_assignment(node) or _is_add_status_call(node)
     }
     return sorted(lines)
 
@@ -137,6 +136,6 @@ class BlockedStatusInNonRepeatingHandler(Rule):
                         "retries it (or the user runs `juju resolved`)"
                     ),
                 )
-                for line in _blocked_status_lines(func)
+                for line in _blocked_status_lines(module, func)
             )
         return diagnostics

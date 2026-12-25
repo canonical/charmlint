@@ -2,7 +2,7 @@
 
 import ast
 import dataclasses
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 
 from .. import _ast
 from .. import _models as models
@@ -162,6 +162,9 @@ def _find_defers_followed_by(
     return [
         (str(module.file), statement.lineno)
         for module in context.charm_sources()
+        # Following the flow visits every statement, so first check there's a
+        # ``defer()`` to follow it from.
+        if any(map(_is_event_defer, module.walk(ast.Expr)))
         for statement, following in _ast.walk_statements(module.tree.body)
         if _is_event_defer(statement) and match_next(following)
     ]
@@ -220,7 +223,9 @@ def _non_deferrable_handlers(module: models.Module) -> dict[str, list[str]]:
     return handlers
 
 
-def _defer_calls(func: ast.FunctionDef | ast.AsyncFunctionDef, event: str) -> list[ast.Call]:
+def _defer_calls(
+    module: models.Module, func: ast.FunctionDef | ast.AsyncFunctionDef, event: str
+) -> list[ast.Call]:
     """Return every ``<event>.defer()`` call in *func*, in walk order.
 
     Nested function definitions are walked as well: a ``defer()`` inside a
@@ -228,11 +233,8 @@ def _defer_calls(func: ast.FunctionDef | ast.AsyncFunctionDef, event: str) -> li
     """
     return [
         node
-        for node in ast.walk(func)
-        if isinstance(node, ast.Call)
-        and not node.args
-        and not node.keywords
-        and _ast.call_target(node) == f"{event}.defer"
+        for node in module.walk_in(func, ast.Call)
+        if not node.args and not node.keywords and _ast.call_target(node) == f"{event}.defer"
     ]
 
 
@@ -283,7 +285,7 @@ class NonDeferrableEventDeferred(Rule):
                 continue
             event_param = params[1]
             pretty = ", ".join(f"'{event.replace('_', '-')}'" for event in events)
-            for call in _defer_calls(func, event_param):
+            for call in _defer_calls(module, func, event_param):
                 diagnostics.append(
                     self.diagnostic(
                         f"'{func.name}' calls {event_param}.defer(), but is registered for "
@@ -385,10 +387,17 @@ def _custom_event_names(context: models.CharmContext) -> tuple[set[str], bool]:
     ``self.on`` is the same object throughout a charm, and there is no
     telling from a call site which object a library's ``self.on`` was.
     Handler names are unaffected, so that half of the rule still runs.
+    It is ``False`` too when a library that may define events does not parse.
     """
     found: set[str] = set()
     complete = True
     for module in context.modules():
+        defines_class = module.mentions("CharmEvents") and module.mentions("EventSource")
+        if not defines_class and not module.mentions("define_event"):
+            continue
+        if module.syntax_error is not None:
+            complete = False
+            continue
         imports = _ast.Imports.of(module)
         for node in module.walk(ast.ClassDef):
             if not _CHARM_EVENTS_BASES.intersection(
@@ -478,29 +487,28 @@ def _charm_classes(module: models.Module, custom_events: set[str]) -> Iterator[_
             continue
         yield _CharmClass(
             node=node,
-            attributes=frozenset(_attribute_names(node)),
-            attributes_known=not _has_dynamic_attributes(node),
+            attributes=frozenset(_attribute_names(module, node)),
+            attributes_known=not _has_dynamic_attributes(module, node),
             events_known=_events_are_known(node, custom_events),
         )
 
 
-def _attribute_names(node: ast.ClassDef) -> Iterator[str]:
+def _attribute_names(module: models.Module, node: ast.ClassDef) -> Iterator[str]:
     """Yield every name ``self.<name>`` could resolve to on *node*.
 
     Methods (at any nesting, so one defined under ``if TYPE_CHECKING:``
     still counts), class-level assignments, and attributes assigned to
     ``self`` anywhere in the body.
     """
-    for child in ast.walk(node):
-        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
-            yield child.name
-        elif (
-            isinstance(child, ast.Attribute)
-            and isinstance(child.ctx, ast.Store)
-            and isinstance(child.value, ast.Name)
-            and child.value.id == "self"
+    for function in module.walk_in(node, ast.FunctionDef, ast.AsyncFunctionDef):
+        yield function.name
+    for attribute in module.walk_in(node, ast.Attribute):
+        if (
+            isinstance(attribute.ctx, ast.Store)
+            and isinstance(attribute.value, ast.Name)
+            and attribute.value.id == "self"
         ):
-            yield child.attr
+            yield attribute.attr
     for statement in node.body:
         # A class-body import binds a class attribute, which is how a
         # charm too big for one file hangs its action handlers off
@@ -521,17 +529,14 @@ def _attribute_names(node: ast.ClassDef) -> Iterator[str]:
                 yield target.id
 
 
-def _has_dynamic_attributes(node: ast.ClassDef) -> bool:
+def _has_dynamic_attributes(module: models.Module, node: ast.ClassDef) -> bool:
     """Whether *node* can grow attributes this rule cannot enumerate."""
-    for child in ast.walk(node):
-        if isinstance(child, ast.Name) and child.id == "setattr":
-            return True
-        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef) and child.name in (
-            "__getattr__",
-            "__getattribute__",
-        ):
-            return True
-    return False
+    if any(name.id == "setattr" for name in module.walk_in(node, ast.Name)):
+        return True
+    return any(
+        function.name in {"__getattr__", "__getattribute__"}
+        for function in module.walk_in(node, ast.FunctionDef, ast.AsyncFunctionDef)
+    )
 
 
 def _events_are_known(node: ast.ClassDef, custom_events: set[str]) -> bool:
@@ -629,14 +634,14 @@ class ObserveTargetMismatch(Rule):
     def _check_class(
         self,
         charm: _CharmClass,
-        observers: list[_ast.Observer],
+        observers: Sequence[_ast.Observer],
         module: models.Module,
         known_events: set[str] | None,
     ) -> Iterator[models.Diagnostic]:
         """Report each broken ``observe`` call in one charm class."""
-        nodes = {id(node) for node in ast.walk(charm.node)}
+        calls = {id(call) for call in module.walk_in(charm.node, ast.Call)}
         for observer in observers:
-            if id(observer.call) not in nodes:
+            if id(observer.call) not in calls:
                 continue
             for diagnostic in (
                 self._check_event(observer, charm, module, known_events),

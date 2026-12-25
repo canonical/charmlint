@@ -1,15 +1,17 @@
 """Tests for the shared Python-source analysis layer."""
 
 import ast
+import dataclasses
 import pathlib
 import textwrap
 import warnings
+import weakref
 
 import pytest
 
 from charmlint import _ast
 from charmlint import _models as models
-from charmlint._linter import build_context, lint
+from charmlint._linter import _paused_gc, build_context, lint
 from tests.conftest import write_charm_source, write_charmcraft_yaml
 
 
@@ -466,3 +468,94 @@ class TestParsingInTheCore:
         assert [d.rule_id for d in diagnostics] == ["FATAL"]
         assert "charm.py" in diagnostics[0].message
         assert "could not parse" in diagnostics[0].message
+
+    def test_syntax_error_in_an_owned_library_is_fatal(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_charm_source(tmp_charm, "import ops\n")
+        _write_broken(tmp_charm / "lib/charms/test/v0/thing.py")
+        assert [d.rule_id for d in lint(tmp_charm)] == ["FATAL"]
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "lib/charms/other/v0/thing.py",
+            "tests/conftest.py",
+            "tests/unit/test_charm.py",
+            "tests/integration/test_charm.py",
+        ],
+    )
+    def test_syntax_error_elsewhere_is_skipped(self, tmp_charm: pathlib.Path, path: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_charm_source(tmp_charm, "import ops\n")
+        _write_broken(tmp_charm / path)
+        rule_ids = {d.rule_id for d in lint(tmp_charm)}
+        assert "FATAL" not in rule_ids
+        # The rest of the charm is still linted.
+        assert "CHARMCRAFT-006" in rule_ids
+
+    def test_only_the_charms_own_code_is_parsed_up_front(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "test"})
+        write_charm_source(tmp_charm, "import ops\n")
+        for path in (
+            "lib/charms/test/v0/a.py",
+            "lib/charms/other/v0/b.py",
+            "tests/unit/test_c.py",
+        ):
+            _write(tmp_charm / path, "x = 1\n")
+        context = build_context(tmp_charm)
+        # Asking for the tree would parse the module, so look for the cached
+        # result instead.
+        parsed = {m.path for m in context.modules() if "_parsed" in vars(m)}
+        assert parsed == {"src/charm.py", "lib/charms/test/v0/a.py"}
+
+
+class TestSyntaxError:
+    """A module that doesn't parse says so, and has no nodes."""
+
+    def test_module_that_parses(self):
+        module = parse("x = 1")
+        assert module.syntax_error is None
+        assert len(module.tree.body) == 1
+
+    def test_module_that_does_not_parse(self):
+        module = parse("x = 1\ndef broken(\n", "tests/unit/test_charm.py")
+        assert module.syntax_error is not None
+        assert module.syntax_error.lineno == 2
+        assert module.tree.body == []
+        assert list(module.walk(ast.Name)) == []
+
+    @pytest.mark.parametrize("source", ["x = 1", "def broken(\n"])
+    def test_module_is_freed_while_the_collector_is_paused(self, source: str):
+        with _paused_gc():
+            module = parse(source)
+            assert (module.syntax_error is None) == (source == "x = 1")
+            reference = weakref.ref(module)
+            del module
+            assert reference() is None
+
+
+def _write_broken(path: pathlib.Path):
+    """Write a Python file with a syntax error, which mentions what rules look for."""
+    _write(path, "from ops.testing import Harness\nimport scenario\ndef broken(\n")
+
+
+def _write(path: pathlib.Path, source: str):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source)
+
+
+class TestSharedResults:
+    """Rules share one import table and one list of observers per module."""
+
+    def test_worked_out_once_per_module(self):
+        source = "import ops\nself.framework.observe(self.on.install, self._on_install)\n"
+        first, second = parse(source), parse(source)
+        assert _ast.Imports.of(first) is _ast.Imports.of(first)
+        assert _ast.observers(first) is _ast.observers(first)
+        assert _ast.observers(first) is not _ast.observers(second)
+
+    def test_a_copy_does_not_keep_the_results(self):
+        module = parse("self.framework.observe(self.on.start, self._on_start)")
+        assert len(_ast.observers(module)) == 1
+        copy = dataclasses.replace(module, text="")
+        assert _ast.observers(copy) == []

@@ -8,6 +8,9 @@ the root is ``$GITHUB_WORKSPACE``, which also covers a step run with a
 ``working-directory``. Elsewhere it's the current directory.
 """
 
+# Python 3.15 and later import these on first use; earlier versions ignore this.
+__lazy_modules__ = ["json", "urllib.parse"]
+
 import json
 import os
 import pathlib

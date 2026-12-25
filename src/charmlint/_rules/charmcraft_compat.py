@@ -1,5 +1,8 @@
 """Charmcraft-compatible rules — checks that mirror ``charmcraft analyse``."""
 
+# Python 3.15 and later import this on first use; earlier versions ignore this.
+__lazy_modules__ = ["subprocess"]
+
 import ast
 import os
 import pathlib
