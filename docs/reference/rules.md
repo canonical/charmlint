@@ -80,6 +80,7 @@ config file overrides it per rule.
 | [PEBBLE-005](#pebble-005-pebble-env-non-string) | `pebble-env-non-string` | Info | Pebble layer environment value is not a string |
 | [PEBBLE-006](#pebble-006-pebble-check-level-alive) | `pebble-check-level-alive` | Info | Pebble check uses level `alive`, which drives the Kubernetes liveness probe |
 | [PERFORMANCE-001](#performance-001-logging-in-loop) | `logging-in-loop` | Info | Logging inside a loop over relations or units runs juju-log at least once per iteration |
+| [RELATIONS-001](#relations-001-unsorted-set-iteration-feeding-output) | `unsorted-set-iteration-feeding-output` | Warning | Set or dict-view iteration whose order reaches relation data or a written file |
 | [SECURITY-001](#security-001-secret-in-plain-config) | `secret-in-plain-config` | Error | Secret-like config option found — use Juju secrets instead |
 | [STATUS-001](#status-001-blocked-status-in-non-repeating-handler) | `blocked-status-in-non-repeating-handler` | Warning | BlockedStatus set in an install/start/stop/remove handler |
 | [STRUCTURE-001](#structure-001-no-licence) | `no-licence` | Info | No LICENSE/LICENCE file found |
@@ -1133,6 +1134,43 @@ Move the logging out of the loop (log a summary afterwards), or limit it
 to the exceptional case.
 
 Reference: <https://canonical.com/juju/docs/juju-cli/latest/reference/hook-command/list-of-hook-commands/juju-log/>
+
+## RELATIONS
+
+Relation data.
+
+### RELATIONS-001 unsorted-set-iteration-feeding-output
+
+**Warning** — Set or dict-view iteration whose order reaches relation data or a written file
+
+Flag iteration over a `set`, `frozenset` or dict view that is written somewhere.
+
+A set's iteration order depends on the process hash seed, which changes
+on every hook run. When such an iteration feeds a relation-databag write
+(the value written, or the key it is written under), a `Container.push`,
+a file write (`write_text`, `open(..., "w")`, `json.dump`) or a
+template `render(source, target, ...)` call, the output differs between
+hooks even though nothing changed: related charms get spurious
+`relation-changed` events, and a charm that restarts its workload when
+a rendered file changes restarts it for nothing.
+
+The unordered source is recognised from its spelling (`{...}`,
+`set(...)`, `frozenset(...)`, `.keys()`, `.values()`) and from
+type annotations: a call to a function annotated `-> Set[...]`, and an
+attribute assigned from a `Set`-annotated parameter (`event.certificates`,
+say), count as unordered. Annotations and the written-output calls are
+matched by their usual names — aliases (`from typing import Set as S`)
+and string-quoted annotations are not resolved.
+
+Passed over: iteration wrapped in `sorted(...)` anywhere in the chain;
+iteration over ordered sources such as lists, tuples and strings;
+results that only reach logging, a membership check or `len()`;
+`dict.items()`; dict displays iterated in place
+(`{"a": 1}.keys()`); vendored libraries under `lib/charms/<other>/`;
+and dataflow that crosses function boundaries — only iteration and write
+in the same function, nested functions included, are matched.
+
+Reference: <https://canonical.com/juju/docs/ops/latest/reference/ops/#ops.model.RelationData>
 
 ## SECURITY
 
