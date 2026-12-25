@@ -40,25 +40,29 @@ def test_continuation_is_what_runs_next(body: list[str]):
         for statement, following in _ast.walk_statements(function.body)
         if _is_step(statement) or isinstance(statement, ast.Break)
     }
-    in_finally = {
+    # What follows a ``finally`` clause depends on how it was entered, and
+    # walk_statements only follows the normal way in. It also sends a ``break``
+    # straight past the clause. So neither of those is checked.
+    unchecked = {
         inner.lineno
         for node in ast.walk(function)
-        if isinstance(node, ast.Try)
-        for statement in node.finalbody
-        for inner in ast.walk(statement)
+        if isinstance(node, ast.Try) and node.finalbody
+        for inner in ast.walk(node)
         if isinstance(inner, ast.stmt)
+        and (isinstance(inner, ast.Break) or inner.lineno >= node.finalbody[0].lineno)
     }
 
     for line, observed in _observe(source).items():
+        if line in unchecked:
+            continue
         reported = continuations[line]
         if reported is not None:
             # Anything reported must really be able to run next, or a rule
             # would flag code for something that cannot happen.
             assert reported in observed, f"line {line} -> {reported}, saw {observed}\n{source}"
-        elif line not in in_finally:
+        else:
             # Reporting nothing is right only if the handler ends there or
-            # goes back round a loop. The end of a ``finally`` is exempt,
-            # because what follows depends on how it was entered.
+            # goes back round a loop.
             later = {after for after in observed if after is not None and after > line}
             assert not later, f"line {line} -> nothing, saw {later}\n{source}"
 

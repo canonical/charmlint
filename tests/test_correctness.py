@@ -232,6 +232,32 @@ class TestDeferWithoutReturn:
         """
         assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
 
+    def test_logging_in_finally_then_work_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                try:
+                    self.work()
+                except ValueError:
+                    event.defer()
+                finally:
+                    logger.debug('done')
+                self.more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
+    def test_break_past_a_finally_then_work_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                for item in self.items():
+                    try:
+                        event.defer()
+                        break
+                    finally:
+                        logger.debug('done')
+                self.more_work()
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-001")) == 1
+
 
 class TestDeferBeforeRaise:
     """Tests for CORRECTNESS-002 — event.defer() followed by a re-raise."""
@@ -404,6 +430,22 @@ class TestDeferBeforeRaise:
         """
         assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
         assert not _hits(tmp_charm, source, "CORRECTNESS-001")
+
+    def test_logging_in_finally_then_raise_flagged(self, tmp_charm: pathlib.Path):
+        source = """
+            def handler(self, event):
+                try:
+                    self.work()
+                except ValueError:
+                    try:
+                        self.recover()
+                    except KeyError:
+                        event.defer()
+                    finally:
+                        logger.debug('done')
+                    raise
+        """
+        assert len(_hits(tmp_charm, source, "CORRECTNESS-002")) == 1
 
     @pytest.mark.parametrize(
         "exception",

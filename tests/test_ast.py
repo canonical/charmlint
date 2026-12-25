@@ -450,18 +450,17 @@ class TestWalkStatements:
         """)
         assert result["a()"] is None
 
-    def test_last_statement_of_finally_has_no_continuation(self):
-        # The ``return`` enters the ``finally``, so ``b()`` never runs.
+    def test_last_statement_of_finally_continues_after_the_try(self):
         result = self.continuations("""
             try:
-                return
-            finally:
                 a()
-            b()
+            finally:
+                b()
+            c = 1
         """)
-        assert result["a()"] is None
+        assert result["b()"] == "Assign"
 
-    def test_break_runs_the_finally_clause_first(self):
+    def test_break_skips_the_finally_clause(self):
         tree = ast.parse(
             textwrap.dedent("""
                 for x in y:
@@ -477,7 +476,7 @@ class TestWalkStatements:
             for statement, following in _ast.walk_statements(tree.body)
             if isinstance(statement, ast.Break)
         ]
-        assert following is not None and ast.unparse(following) == "a()"
+        assert following is not None and ast.unparse(following) == "b()"
 
     def test_lambda_body_is_not_a_statement_list(self):
         assert self.continuations("f = lambda: a()") == {}
