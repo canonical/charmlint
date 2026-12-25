@@ -52,8 +52,8 @@ config file overrides it per rule.
 | [CONFIG-006](#config-006-config-option-undeclared) | `config-option-undeclared` | Error | Config key read in src/ is not a declared config option |
 | [CONFIG-007](#config-007-config-default-type-mismatch) | `config-default-type-mismatch` | Error | Config option's default value contradicts its declared type |
 | [CONFIG-008](#config-008-config-options-not-nested) | `config-options-not-nested` | Error | Config options are not under an `options` key |
-| [CORRECTNESS-001](#correctness-001-defer-without-return) | `defer-without-return` | Warning | event.defer() not immediately followed by return |
-| [CORRECTNESS-002](#correctness-002-defer-before-raise) | `defer-before-raise` | Warning | event.defer() immediately followed by raise |
+| [CORRECTNESS-001](#correctness-001-defer-without-return) | `defer-without-return` | Warning | event.defer() not followed by return |
+| [CORRECTNESS-002](#correctness-002-defer-before-raise) | `defer-before-raise` | Warning | event.defer() followed by a re-raise |
 | [CORRECTNESS-003](#correctness-003-exec-result-not-consumed) | `exec-result-not-consumed` | Error | container.exec() result not consumed (no .wait() / .wait_output()) |
 | [CORRECTNESS-004](#correctness-004-non-deferrable-event-deferred) | `non-deferrable-event-deferred` | Error | event.defer() called in a handler for a non-deferrable event |
 | [CORRECTNESS-008](#correctness-008-observe-target-mismatch) | `observe-target-mismatch` | Error | framework.observe() names an event or handler that cannot exist |
@@ -523,20 +523,35 @@ Correctness.
 
 ### CORRECTNESS-001 defer-without-return
 
-**Warning** — event.defer() not immediately followed by return
+**Warning** — event.defer() not followed by return
 
-Flag `event.defer()` not immediately followed by `return`.
+Flag `event.defer()` not followed by `return`.
+
+Logging and status updates between the `defer()` and the `return`
+are allowed, since running them twice is harmless, and so is a
+`break` out of a loop with nothing after it.
 
 ### CORRECTNESS-002 defer-before-raise
 
-**Warning** — event.defer() immediately followed by raise
+**Warning** — event.defer() followed by a re-raise
 
-Flag `event.defer()` immediately followed by `raise`.
+Flag `event.defer()` followed by a re-raise.
 
-An uncaught exception during a hook aborts the framework commit, so
-the `defer()` never persists — the event will not be re-emitted.
-Either raise without deferring (if the failure should propagate) or
-defer and return (if the event should be retried).
+An uncaught exception fails the hook, so the framework never commits
+and the `defer()` is never saved. Juju retries the failed hook by
+default instead, which makes the `defer()` redundant. Either re-raise
+without deferring (if the failure should propagate) or defer and return
+(if the event should be retried later).
+
+Only a re-raise is reported: a bare `raise`, or `raise e` in an
+`except ... as e` clause. Raising a new exception after `defer()` is
+a common way to hand a status to a guard
+(`sunbeam_guard.WaitingExceptionError`, `StopCharm`) that catches it
+and lets the hook succeed, and the guard is often in a caller, where
+this rule can't see it. A re-raise inside a `with` body, or inside the
+body of a `try` that has an `except` clause, in the same function
+isn't reported either, because a context manager such as a status guard,
+or that `except` clause, may catch it.
 
 ### CORRECTNESS-003 exec-result-not-consumed
 
