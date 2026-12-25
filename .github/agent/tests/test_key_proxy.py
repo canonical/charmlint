@@ -372,7 +372,7 @@ SSE = "text/event-stream"
 
 
 def test_a_stream_that_starts_with_an_error_is_sent_again(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     received, sent = proxy_with(
         monkeypatch,
@@ -387,6 +387,9 @@ def test_a_stream_that_starts_with_an_error_is_sent_again(
     before = received[: received.index(b"data:")]
     assert all(not line or line.startswith(b":") for line in before.split(b"\n"))
     assert b": waiting to retry" in before
+    # pi doesn't see the error, so the log has to say what it was.
+    log = capsys.readouterr().err
+    assert '"code": 502, "message": "Upstream error from X: no capacity available"' in log
     assert key_proxy.State.spent == pytest.approx(0.25)
     assert key_proxy.State.reserved == pytest.approx(0.0)
 
@@ -399,9 +402,28 @@ def test_the_last_error_reaches_pi_and_isnt_charged(monkeypatch: pytest.MonkeyPa
     assert key_proxy.State.reserved == pytest.approx(0.0)
 
 
+def test_a_logged_error_is_cut_short_and_on_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    long = {"error": {"code": 502, "message": "x" * 5000}}
+    fake_line = b'{"error": {"message": "overloaded\\nOpenRouter error: 500 made up"}}'
+    proxy_with(
+        monkeypatch,
+        [
+            Response(200, SSE, stream(long)),
+            Response(503, "application/json", [fake_line]),
+            Response(200, SSE, stream(CONTENT, USAGE, "[DONE]")),
+        ],
+    )
+    log = capsys.readouterr().err
+    errors = [line for line in log.splitlines() if "OpenRouter error: " in line]
+    assert len(errors) == 2
+    assert all(len(line) < 400 for line in errors)
+
+
 @pytest.mark.parametrize("status", [408, 429, 503])
 def test_a_retry_answered_with_an_error_status_is_sent_again(
-    monkeypatch: pytest.MonkeyPatch, status: int
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], status: int
 ) -> None:
     unavailable = Response(status, "application/json", [b'{"error": {"message": "overloaded"}}'])
     received, sent = proxy_with(
@@ -414,6 +436,7 @@ def test_a_retry_answered_with_an_error_status_is_sent_again(
     )
     assert len(sent) == 3
     assert b"overloaded" not in received
+    assert f"OpenRouter error: {status} overloaded" in capsys.readouterr().err
     assert b'"hello"' in received
     assert key_proxy.State.spent == pytest.approx(0.25)
     assert key_proxy.State.reserved == pytest.approx(0.0)

@@ -90,6 +90,9 @@ RETRY_DELAYS = (15, 30, 60, 120, 240)
 # How often a comment is sent while waiting to retry: well inside pi's idle
 # timeout (five minutes) for an HTTP response.
 KEEPALIVE_SECONDS = 15
+# How much of an error to log before retrying: pi never sees it, so the log is
+# the only place that says why a run spent its time waiting.
+LOGGED_ERROR_CHARS = 300
 
 
 class State:
@@ -359,6 +362,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 # anything else reaches pi as an error event in that stream.
                 data = resp.read()
                 if retry and is_transient(resp.status):
+                    message = error_message(data, resp.reason)[:LOGGED_ERROR_CHARS]
+                    self.log_message("OpenRouter error: %d %s", resp.status, message)
                     return "retry", 0.0
                 self.end_with_error(resp.status, error_message(data, resp.reason))
                 cost = self.cost_in(data)
@@ -396,6 +401,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         continue
                     errored = is_error(line)
                     if errored and retry and is_retryable(line):
+                        event = line[5:].decode(errors="replace").strip()
+                        self.log_message("OpenRouter error: %s", event[:LOGGED_ERROR_CHARS])
                         return "retry", self.cost_in(bytes(seen))
                     started = True
                     self.send_chunk(bytes(held))
