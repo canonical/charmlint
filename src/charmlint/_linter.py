@@ -3,9 +3,13 @@
 import contextlib
 import dataclasses
 import pathlib
+from typing import TYPE_CHECKING
 
 from . import _ast, _config, _discovery, _noqa, _rules, _selectors, _toml, _yaml
 from . import _models as models
+
+if TYPE_CHECKING:
+    from . import _network
 
 
 def _collect_python_files(charm_dir: pathlib.Path) -> list[pathlib.Path]:
@@ -212,8 +216,14 @@ def _effective_severity(rule: _rules.Rule, config: _config.LintConfig) -> models
     return None
 
 
-def _lint_charm(charm_dir: pathlib.Path, config: _config.LintConfig) -> list[models.Diagnostic]:
+def _lint_charm(
+    charm_dir: pathlib.Path,
+    config: _config.LintConfig,
+    link_checker: "_network.LinkChecker | None",
+) -> list[models.Diagnostic]:
     """Run the enabled rules against one charm, and apply its ``noqa`` directives.
+
+    Without a *link_checker*, the rules that need the network don't run.
 
     Diagnostic paths are relative to *charm_dir*, as a rule reports them.
     """
@@ -246,7 +256,12 @@ def _lint_charm(charm_dir: pathlib.Path, config: _config.LintConfig) -> list[mod
         if not _should_run_rule(rule, config):
             continue
 
-        diagnostics = rule.check(context)
+        if not rule.needs_network:
+            diagnostics = rule.check(context)
+        elif link_checker is not None:
+            diagnostics = rule.check(dataclasses.replace(context, link_checker=link_checker))
+        else:
+            continue
 
         # Apply severity overrides.
         override = _effective_severity(rule, config)
@@ -320,15 +335,37 @@ def lint(
             ],
         )
 
+    network_rules = [
+        rule.id
+        for rule in _rules.get_all_rules().values()
+        if rule.needs_network and _should_run_rule(rule, config)
+    ]
+    # One for the whole run, so charms that share a link share the request.
+    link_checker = _new_link_checker() if network_rules and config.network else None
+    skipped = [] if config.network else sorted(network_rules)
+
     if charm_dirs == [path]:
         return models.LintReport.from_diagnostics(
-            charm_dir=path, diagnostics=_lint_charm(path, config)
+            charm_dir=path,
+            diagnostics=_lint_charm(path, config, link_checker),
+            skipped_network=skipped,
         )
 
     diagnostics: list[models.Diagnostic] = []
     for charm_dir in charm_dirs:
-        diagnostics.extend(_prefixed(d, charm_dir, path) for d in _lint_charm(charm_dir, config))
-    return models.LintReport.from_diagnostics(charm_dir=path, diagnostics=diagnostics)
+        diagnostics.extend(
+            _prefixed(d, charm_dir, path) for d in _lint_charm(charm_dir, config, link_checker)
+        )
+    return models.LintReport.from_diagnostics(
+        charm_dir=path, diagnostics=diagnostics, skipped_network=skipped
+    )
+
+
+def _new_link_checker() -> "_network.LinkChecker":
+    # Imported here because it's slow to import, and most runs don't need it.
+    from . import _network
+
+    return _network.LinkChecker()
 
 
 # The files scanned for suppression comments. The bare ``noqa`` forms
