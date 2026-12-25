@@ -56,7 +56,7 @@ def behaviour_fixes(previous: str) -> str:
     that changes the CLI or configuration in a breaking way, is a minor
     release, and the commits can't say whether one does. These are the ones
     for a person to check. A fix outside `src/charmlint`, such as one to CI,
-    can't change what charmlint does, so it isn't listed.
+    rarely changes what charmlint does, so it isn't listed.
     """
     subjects = run(
         "git", "log", "--reverse", "--no-merges", "--format=%s", f"{previous}..HEAD",
