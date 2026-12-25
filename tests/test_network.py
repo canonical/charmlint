@@ -204,6 +204,15 @@ class TestLinkChecker:
         assert site.requests["HEAD", "/a"] == 1
         assert site.requests["GET", "/a"] == 2
 
+    def test_dead_link_is_only_tried_once_with_head(
+        self, site: _Server, checker: _network.LinkChecker
+    ):
+        site.replies["/a"] = [(503, None)]
+        assert _check(checker, f"{site.base}/a").missing is None
+        assert site.requests["HEAD", "/a"] == 1
+        # One straight after the HEAD, and one for each retry.
+        assert site.requests["GET", "/a"] == 3
+
     def test_each_url_is_requested_once(self, site: _Server, checker: _network.LinkChecker):
         site.replies["/a"] = [(301, "/c")]
         site.replies["/b"] = [(301, "/c")]
