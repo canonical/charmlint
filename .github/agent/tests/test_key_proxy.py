@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import http.client
+import http.server
 import json
+import threading
+import urllib.request
 
 import key_proxy
 import pytest
@@ -118,10 +122,6 @@ def test_prepare_allows_function_tools_and_inline_images() -> None:
 
 
 def test_the_pipeline_can_ask_what_has_been_spent(monkeypatch: pytest.MonkeyPatch) -> None:
-    import http.server
-    import threading
-    import urllib.request
-
     monkeypatch.setattr(key_proxy.State, "spent", 1.5)
     monkeypatch.setattr(key_proxy.State, "reserved", 0.25)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), key_proxy.Handler)
@@ -135,10 +135,6 @@ def test_the_pipeline_can_ask_what_has_been_spent(monkeypatch: pytest.MonkeyPatc
 
 
 def test_headers_the_proxy_sets_go_upstream_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    import http.client
-    import http.server
-    import threading
-
     sent: list[dict[str, str]] = []
 
     class Upstream:
@@ -181,11 +177,80 @@ def test_headers_the_proxy_sets_go_upstream_once(monkeypatch: pytest.MonkeyPatch
     assert headers["Accept-Encoding"] == "identity"
 
 
-def test_a_request_once_the_budget_is_spent_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    import http.client
-    import http.server
-    import threading
+def _through_the_proxy(
+    monkeypatch: pytest.MonkeyPatch, reason: str, headers: list[tuple[str, str]]
+) -> http.client.HTTPResponse:
+    """Send a request through the proxy to an upstream that answers with *reason* and *headers*."""
 
+    class Response:
+        status = 200
+
+        def __init__(self) -> None:
+            self.reason = reason
+            self.chunks = [b"{}"]
+
+        def getheaders(self) -> list[tuple[str, str]]:
+            return headers
+
+        def read1(self, _: int) -> bytes:
+            return self.chunks.pop() if self.chunks else b""
+
+    class Upstream:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def connect(self) -> None:
+            pass
+
+        def request(self, *_: object, **__: object) -> None:
+            pass
+
+        def getresponse(self) -> Response:
+            return Response()
+
+        def close(self) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), key_proxy.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    client = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+    monkeypatch.setattr(http.client, "HTTPSConnection", Upstream)
+    monkeypatch.setattr(key_proxy.State, "budget", 10.0)
+    monkeypatch.setattr(key_proxy.State, "spent", 0.0)
+    monkeypatch.setattr(key_proxy.State, "reserved", 0.0)
+    try:
+        client.request("GET", "/api/v1/models")
+        resp = client.getresponse()
+        assert resp.read() == b"{}"
+    finally:
+        client.close()
+        server.shutdown()
+    return resp
+
+
+def test_a_folded_upstream_header_is_unfolded(monkeypatch: pytest.MonkeyPatch) -> None:
+    # This is what `http.client` gives for an obsolete line folding.
+    resp = _through_the_proxy(monkeypatch, "OK", [("X-Folded", "a\r\n b")])
+    assert resp.getheader("X-Folded") == "a  b"
+
+
+def test_a_line_break_in_an_upstream_header_cannot_start_another(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resp = _through_the_proxy(monkeypatch, "OK", [("X-Folded", "a\r\nX-Injected: 1")])
+    assert resp.getheader("X-Folded") == "a X-Injected: 1"
+    assert resp.getheader("X-Injected") is None
+
+
+def test_a_line_break_in_the_upstream_reason_is_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # `http.client` keeps a bare CR in the reason phrase.
+    resp = _through_the_proxy(monkeypatch, "OK\rX-Injected: 1", [])
+    assert resp.status == 200
+    assert resp.reason == "OK X-Injected: 1"
+    assert resp.getheader("X-Injected") is None
+
+
+def test_a_request_once_the_budget_is_spent_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     def upstream(*_: object, **__: object) -> None:
         raise AssertionError("nothing should be sent upstream")
 
