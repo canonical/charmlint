@@ -42,15 +42,18 @@ def test_continuation_is_what_runs_next(body: list[str]):
     }
     # What follows a ``finally`` clause depends on how it was entered, and
     # walk_statements only follows the normal way in. It also sends a ``break``
-    # straight past the clause. So neither of those is checked.
-    unchecked = {
-        inner.lineno
-        for node in ast.walk(function)
-        if isinstance(node, ast.Try) and node.finalbody
-        for inner in ast.walk(node)
-        if isinstance(inner, ast.stmt)
-        and (isinstance(inner, ast.Break) or inner.lineno >= node.finalbody[0].lineno)
-    }
+    # that leaves the ``try`` straight past the clause. So neither of those is
+    # checked.
+    unchecked: set[int] = set()
+    for node in ast.walk(function):
+        if isinstance(node, ast.Try) and node.finalbody:
+            unchecked.update(
+                inner.lineno
+                for statement in node.finalbody
+                for inner in ast.walk(statement)
+                if isinstance(inner, ast.stmt)
+            )
+            unchecked.update(inner.lineno for inner in _breaks_out_of(node))
 
     for line, observed in _observe(source).items():
         if line in unchecked:
@@ -65,6 +68,18 @@ def test_continuation_is_what_runs_next(body: list[str]):
             # goes back round a loop.
             later = {after for after in observed if after is not None and after > line}
             assert not later, f"line {line} -> nothing, saw {later}\n{source}"
+
+
+def _breaks_out_of(node: ast.AST) -> Iterator[ast.Break]:
+    """Each ``break`` in *node* that leaves it, rather than a loop inside it."""
+    if isinstance(node, ast.Break):
+        yield node
+    # A ``break`` in the body of a loop leaves that loop, but one in its
+    # ``else`` leaves the loop around it.
+    loops = ast.For | ast.AsyncFor | ast.While
+    children = node.orelse if isinstance(node, loops) else ast.iter_child_nodes(node)
+    for child in children:
+        yield from _breaks_out_of(child)
 
 
 def _blocks(depth: int, in_loop: bool) -> st.SearchStrategy[list[str]]:
