@@ -534,6 +534,110 @@ class TestOpsPinningRules:
         assert [d for d in report if d.rule_id == "SUPPLYCHAIN-006"]
 
 
+class TestPyprojectMissingRequiresPython:
+    """Tests for SUPPLYCHAIN-007."""
+
+    def test_project_without_requires_python_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "pyproject.toml").write_text(
+            '[project]\nname = "x"\ndependencies = ["ops"]\n'
+        )
+        report = lint(tmp_charm)
+        hits = [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
+        assert len(hits) == 1
+        assert hits[0].severity == Severity.WARNING
+        assert hits[0].path == "pyproject.toml"
+        assert hits[0].line is None
+        assert "requires-python" in hits[0].message
+        assert "[project]" in hits[0].message
+
+    def test_poetry_dependencies_without_python_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "pyproject.toml").write_text('[tool.poetry.dependencies]\nops = "^2.23"\n')
+        report = lint(tmp_charm)
+        hits = [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
+        assert len(hits) == 1
+        assert "[tool.poetry.dependencies]" in hits[0].message
+        assert "`python`" in hits[0].message
+
+    def test_project_without_dependencies_still_flagged(self, tmp_charm: pathlib.Path):
+        # Any `[project]` block is a packaging manifest, whether or not it
+        # declares dependencies: `requires-python` says which Pythons the
+        # charm runs on, and a manifest without it says nothing.
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "1.0"\n')
+        report = lint(tmp_charm)
+        hits = [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
+        assert len(hits) == 1
+        assert "[project]" in hits[0].message
+
+    def test_empty_requires_python_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "pyproject.toml").write_text('[project]\nname = "x"\nrequires-python = ""\n')
+        report = lint(tmp_charm)
+        assert [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
+
+    def test_empty_poetry_python_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "pyproject.toml").write_text(
+            '[tool.poetry.dependencies]\npython = ""\nops = "^2.23"\n'
+        )
+        report = lint(tmp_charm)
+        assert [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
+
+    def test_no_pyproject_not_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        report = lint(tmp_charm)
+        assert not [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
+
+    def test_requires_python_present_not_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "pyproject.toml").write_text(
+            '[project]\nname = "x"\nrequires-python = ">=3.10"\n'
+        )
+        report = lint(tmp_charm)
+        assert not [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
+
+    def test_dynamic_requires_python_not_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "pyproject.toml").write_text(
+            '[project]\nname = "x"\ndynamic = ["requires-python"]\n'
+        )
+        report = lint(tmp_charm)
+        assert not [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
+
+    def test_poetry_python_string_not_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "pyproject.toml").write_text(
+            '[tool.poetry.dependencies]\npython = "^3.10"\nops = "^2.23"\n'
+        )
+        report = lint(tmp_charm)
+        assert not [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
+
+    def test_poetry_python_table_not_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "pyproject.toml").write_text(
+            '[tool.poetry.dependencies]\npython = { version = "^3.10" }\nops = "^2.23"\n'
+        )
+        report = lint(tmp_charm)
+        assert not [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
+
+    def test_tools_only_pyproject_not_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "pyproject.toml").write_text("[tool.ruff]\nline-length = 99\n")
+        report = lint(tmp_charm)
+        assert not [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
+
+    def test_malformed_pyproject_reported_as_fatal(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "pyproject.toml").write_text("this is [not valid toml\n")
+        report = lint(tmp_charm)
+        fatal = [d for d in report if d.rule_id == "FATAL"]
+        assert len(fatal) == 1
+        assert "pyproject.toml" in fatal[0].message
+        assert not [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
+
+
 class TestOpsDependencyParsing:
     """The parsed ops dependency, which every JUJU pinning rule works from."""
 

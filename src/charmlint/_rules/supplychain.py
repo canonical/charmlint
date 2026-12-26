@@ -388,6 +388,38 @@ class OpsDependencyExactlyPinned(Rule):
         ]
 
 
+class PyprojectMissingRequiresPython(Rule):
+    """Flag a packaging manifest in ``pyproject.toml`` with no Python version requirement."""
+
+    category = "SUPPLYCHAIN"
+    number = 7
+    name = "pyproject-missing-requires-python"
+    description = "pyproject.toml packaging manifest has no Python version requirement"
+    default_severity = models.Severity.WARNING
+    reference_url = (
+        "https://packaging.python.org/en/stable/specifications/"
+        "declaring-project-metadata/#requires-python"
+    )
+
+    def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        missing = _missing_python_requirement(context.pyproject)
+        if missing is None:
+            return []
+        section, key = missing
+        return [
+            self.diagnostic(
+                f"`pyproject.toml` section `[{section}]` has no `{key}` "
+                "— without it, tooling cannot catch the charm using a Python "
+                "feature its bases do not ship",
+                path="pyproject.toml",
+                fix_hint=(
+                    f'Add `{key} = ">=3.10"` under `[{section}]`, naming the oldest '
+                    "Python the charm supports"
+                ),
+            )
+        ]
+
+
 _IMAGE_SUFFIXES = ("-image", "_image")
 
 
@@ -439,3 +471,41 @@ def _repo_root(charm_dir: pathlib.Path) -> pathlib.Path:
         if (directory / ".git").exists():
             return directory
     return charm_dir
+
+
+def _missing_python_requirement(
+    data: dict[str, Any] | None,
+) -> tuple[str, str] | None:
+    """Return the section/key to report if ``pyproject.toml`` lacks a Python requirement."""
+    if data is None:
+        return None
+    project = data.get("project")
+    tool = data.get("tool")
+    poetry_deps = None
+    if isinstance(tool, dict):
+        poetry = tool.get("poetry")
+        if isinstance(poetry, dict):
+            poetry_deps = poetry.get("dependencies")
+    declared = False
+    if isinstance(project, dict):
+        specifier = project.get("requires-python")
+        if isinstance(specifier, str) and specifier.strip():
+            declared = True
+        dynamic = project.get("dynamic")
+        if isinstance(dynamic, list) and "requires-python" in dynamic:
+            declared = True
+    if isinstance(poetry_deps, dict):
+        python = poetry_deps.get("python")
+        if isinstance(python, str) and python.strip():
+            declared = True
+        if isinstance(python, dict):
+            version = python.get("version")
+            if isinstance(version, str) and version.strip():
+                declared = True
+    if declared:
+        return None
+    if isinstance(project, dict):
+        return "project", "requires-python"
+    if isinstance(poetry_deps, dict):
+        return "tool.poetry.dependencies", "python"
+    return None
