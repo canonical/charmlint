@@ -306,6 +306,11 @@ CONTENT = {"choices": [{"index": 0, "delta": {"content": "hello"}}]}
 USAGE = {"choices": [], "usage": {"cost": 0.25, "prompt_tokens": 10, "completion_tokens": 2}}
 
 
+@pytest.fixture(autouse=True)
+def no_exhausted_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(key_proxy.State, "exhausted", set())
+
+
 def proxy_with(
     monkeypatch: pytest.MonkeyPatch,
     responses: list[Response | OSError],
@@ -474,6 +479,21 @@ def test_a_request_that_isnt_for_a_stream_isnt_retried(monkeypatch: pytest.Monke
     assert len(sent) == 1
     assert received == error
     assert key_proxy.State.spent == 0.0
+
+
+def test_a_request_goes_through_the_pauses_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = b'{"error": {"code": 429, "message": "Provider returned error"}}'
+    received, sent = proxy_with(
+        monkeypatch, [Response(429, "application/json", [error]) for _ in range(3)]
+    )
+    assert len(sent) == 3
+    assert b'"code": 429' in received
+    # pi sends the same request again, because of the error's message.
+    received, again = proxy_with(
+        monkeypatch, [Response(429, "application/json", [error])], status=429
+    )
+    assert again == sent[:1]
+    assert received == error
 
 
 def test_only_error_statuses_end_with_the_last_error(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -21,7 +21,8 @@ running as its own user:
   provider after a pause, up to a few times, so a short outage doesn't end the
   agent's work. The failure can be an HTTP status or the stream's first event.
   Only SSE comments reach pi until the stream has content, and a comment is
-  sent while waiting, so pi's idle timeout doesn't end the request first;
+  sent while waiting, so pi's idle timeout doesn't end the request first. pi
+  may send a request again after the last failure, and that isn't retried here;
 - only paths on openrouter.ai, with the Host header the proxy sets.
 
     echo "$KEY" | python3 key_proxy.py --port 8787 --budget 9 --models a/b,c/d \\
@@ -32,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import http.client
 import http.server
 import json
@@ -105,6 +107,8 @@ class State:
     reserved = 0.0
     lock = threading.Lock()
     slots = threading.BoundedSemaphore(4)
+    # Hashes of the requests that have been through every pause in RETRY_DELAYS.
+    exhausted: set[bytes] = set()
 
 
 def cost_of(usage: dict) -> float:
@@ -304,9 +308,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             cost = 0.0
             unfinished = False
             self.responded = False
+            # pi sends a request again, unchanged, after some errors. Without this,
+            # each of those would wait through all the pauses again.
+            digest = hashlib.sha256(body or b"").digest()
+            can_retry = can_retry and digest not in State.exhausted
             try:
                 for delay in (*RETRY_DELAYS, None):
                     retry = can_retry and delay is not None
+                    if can_retry and delay is None:
+                        State.exhausted.add(digest)
                     outcome, spent = self.attempt(body, headers, reserve, retry=retry)
                     cost += spent
                     if outcome != "retry" or delay is None:
