@@ -254,7 +254,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except PermissionError as e:
             self.send_error(403, str(e))
             return
-        self.forward(data, reserve)
+        # Only a stream can be kept open with comments while waiting.
+        self.forward(data, reserve, can_retry=body.get("stream") is True)
 
     def clean_path(self) -> str | None:
         """The path and query to send upstream, or None if it tries to escape.
@@ -282,7 +283,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         )
         return f"{path}?{query}" if query else path
 
-    def forward(self, body: bytes | None, reserve: float = 0.0) -> None:
+    def forward(self, body: bytes | None, reserve: float = 0.0, can_retry: bool = False) -> None:
         # Drop the client's copies of the headers set below, whatever their
         # case, so each goes upstream once.
         own = {"accept-encoding", "content-type"}
@@ -303,8 +304,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             cost = 0.0
             unfinished = False
             self.responded = False
-            # Only a stream can be kept open with comments while waiting.
-            can_retry = body is not None and json.loads(body).get("stream") is True
             try:
                 for delay in (*RETRY_DELAYS, None):
                     retry = can_retry and delay is not None
