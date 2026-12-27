@@ -585,6 +585,19 @@ class TestPyprojectMissingRequiresPython:
         report = lint(tmp_charm)
         assert [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
 
+    def test_poetry_python_does_not_excuse_missing_requires_python(self, tmp_charm: pathlib.Path):
+        # The two packaging sections are checked independently: a Poetry
+        # `python` can't stand in for `[project]`'s `requires-python`.
+        write_charmcraft_yaml(tmp_charm, {"name": "x"})
+        (tmp_charm / "pyproject.toml").write_text(
+            '[project]\nname = "x"\n\n[tool.poetry.dependencies]\npython = "^3.10"\n'
+        )
+        report = lint(tmp_charm)
+        hits = [d for d in report if d.rule_id == "SUPPLYCHAIN-007"]
+        assert len(hits) == 1
+        assert "[project]" in hits[0].message
+        assert "requires-python" in hits[0].message
+
     def test_no_pyproject_not_flagged(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "x"})
         report = lint(tmp_charm)

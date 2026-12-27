@@ -1248,7 +1248,14 @@ Flag an `ops` dependency pinned with `==`.
 
 Flag a packaging manifest in `pyproject.toml` with no Python version requirement.
 
-Reference: <https://packaging.python.org/en/stable/specifications/declaring-project-metadata/#requires-python>
+A `[project]` table needs `requires-python`; a Poetry project can declare
+`python` in `[tool.poetry.dependencies]` instead. An empty value is reported,
+but a `requires-python` listed in `dynamic` is not (the build backend provides
+it), and neither is a `pyproject.toml` that only configures tools. Without the
+requirement, tooling cannot catch the charm using a Python feature its bases do
+not ship.
+
+Reference: <https://packaging.python.org/en/stable/specifications/pyproject-toml/#requires-python>
 
 ## TESTING
 
