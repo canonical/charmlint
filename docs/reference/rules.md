@@ -58,6 +58,7 @@ config file overrides it per rule.
 | [CORRECTNESS-004](#correctness-004-non-deferrable-event-deferred) | `non-deferrable-event-deferred` | Error | event.defer() called in a handler for a non-deferrable event |
 | [CORRECTNESS-008](#correctness-008-observe-target-mismatch) | `observe-target-mismatch` | Error | framework.observe() names an event or handler that cannot exist |
 | [CORRECTNESS-009](#correctness-009-container-name-mismatch) | `container-name-mismatch` | Error | get_container() names a container not declared in containers: |
+| [CORRECTNESS-010](#correctness-010-unsorted-set-iteration-feeding-output) | `unsorted-set-iteration-feeding-output` | Warning | Set or frozenset iteration whose order reaches a file or container write |
 | [DOCUMENTATION-001](#documentation-001-no-readme) | `no-readme` | Warning | No README file found |
 | [FEATURES-004](#features-004-no-assumes-juju-version) | `no-assumes-juju-version` | Info | No `assumes:` entry declaring a minimum Juju version |
 | [FEATURES-005](#features-005-no-set-workload-version) | `no-set-workload-version` | Info | Charm never calls set_workload_version() |
@@ -80,7 +81,6 @@ config file overrides it per rule.
 | [PEBBLE-005](#pebble-005-pebble-env-non-string) | `pebble-env-non-string` | Info | Pebble layer environment value is not a string |
 | [PEBBLE-006](#pebble-006-pebble-check-level-alive) | `pebble-check-level-alive` | Info | Pebble check uses level `alive`, which drives the Kubernetes liveness probe |
 | [PERFORMANCE-001](#performance-001-logging-in-loop) | `logging-in-loop` | Info | Logging inside a loop over relations or units runs juju-log at least once per iteration |
-| [RELATIONS-001](#relations-001-unsorted-set-iteration-feeding-output) | `unsorted-set-iteration-feeding-output` | Warning | Set or dict-view iteration whose order reaches relation data or a written file |
 | [SECURITY-001](#security-001-secret-in-plain-config) | `secret-in-plain-config` | Error | Secret-like config option found — use Juju secrets instead |
 | [STATUS-001](#status-001-blocked-status-in-non-repeating-handler) | `blocked-status-in-non-repeating-handler` | Warning | BlockedStatus set in an install/start/stop/remove handler |
 | [STRUCTURE-001](#structure-001-no-licence) | `no-licence` | Info | No LICENSE/LICENCE file found |
@@ -624,6 +624,39 @@ failed to understand.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-containers>
 
+### CORRECTNESS-010 unsorted-set-iteration-feeding-output
+
+**Warning** — Set or frozenset iteration whose order reaches a file or container write
+
+Flag iteration over a `set` or `frozenset` whose order reaches a written file.
+
+A set's iteration order depends on the process hash seed, which changes
+on every hook run. When such an iteration feeds a `Container.push`, a
+file write (`write_text`, `open(..., "w")`, `json.dump`) or a
+template `render(source, target, ...)` call, the written content
+differs between hooks even though nothing changed, and a charm that
+restarts its workload when a rendered file changes restarts it for
+nothing.
+
+The unordered source is recognised from its spelling (`{...}`,
+`set(...)`, `frozenset(...)`) and from type annotations: a call to a
+function annotated `-> Set[...]`, and an attribute assigned from a
+`Set`-annotated parameter (`event.certificates`, say), count as
+unordered. Annotations and the written-output calls are matched by their
+usual names — aliases (`from typing import Set as S`) and string-quoted
+annotations are not resolved.
+
+Passed over: iteration wrapped in `sorted(...)` anywhere in the chain;
+iteration over ordered sources such as lists, tuples, strings and dicts
+(`.keys()` and `.values()` follow the dict's insertion order); writes
+to relation data; results that only reach logging, a membership check or
+`len()`; a write that follows an equality check on the iterated value
+with an early return (`if keys == current: return` — the write then
+happens only on change); vendored libraries under `lib/charms/<other>/`;
+and a value whose iteration and write happen in different functions —
+only iteration and write in the same function, nested functions
+included, are matched.
+
 ## DOCUMENTATION
 
 Documentation.
@@ -1134,43 +1167,6 @@ Move the logging out of the loop (log a summary afterwards), or limit it
 to the exceptional case.
 
 Reference: <https://canonical.com/juju/docs/juju-cli/latest/reference/hook-command/list-of-hook-commands/juju-log/>
-
-## RELATIONS
-
-Relation data.
-
-### RELATIONS-001 unsorted-set-iteration-feeding-output
-
-**Warning** — Set or dict-view iteration whose order reaches relation data or a written file
-
-Flag iteration over a `set`, `frozenset` or dict view that is written somewhere.
-
-A set's iteration order depends on the process hash seed, which changes
-on every hook run. When such an iteration feeds a relation-databag write
-(the value written, or the key it is written under), a `Container.push`,
-a file write (`write_text`, `open(..., "w")`, `json.dump`) or a
-template `render(source, target, ...)` call, the output differs between
-hooks even though nothing changed: related charms get spurious
-`relation-changed` events, and a charm that restarts its workload when
-a rendered file changes restarts it for nothing.
-
-The unordered source is recognised from its spelling (`{...}`,
-`set(...)`, `frozenset(...)`, `.keys()`, `.values()`) and from
-type annotations: a call to a function annotated `-> Set[...]`, and an
-attribute assigned from a `Set`-annotated parameter (`event.certificates`,
-say), count as unordered. Annotations and the written-output calls are
-matched by their usual names — aliases (`from typing import Set as S`)
-and string-quoted annotations are not resolved.
-
-Passed over: iteration wrapped in `sorted(...)` anywhere in the chain;
-iteration over ordered sources such as lists, tuples and strings;
-results that only reach logging, a membership check or `len()`;
-`dict.items()`; dict displays iterated in place
-(`{"a": 1}.keys()`); vendored libraries under `lib/charms/<other>/`;
-and dataflow that crosses function boundaries — only iteration and write
-in the same function, nested functions included, are matched.
-
-Reference: <https://canonical.com/juju/docs/ops/latest/reference/ops/#ops.model.RelationData>
 
 ## SECURITY
 
