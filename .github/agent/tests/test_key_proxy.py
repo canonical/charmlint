@@ -307,11 +307,17 @@ USAGE = {"choices": [], "usage": {"cost": 0.25, "prompt_tokens": 10, "completion
 
 
 def proxy_with(
-    monkeypatch: pytest.MonkeyPatch, responses: list[Response | OSError]
+    monkeypatch: pytest.MonkeyPatch,
+    responses: list[Response | OSError],
+    *,
+    stream: bool = True,
+    status: int = 200,
 ) -> tuple[bytes, list[bytes]]:
     """POST through the proxy to an upstream giving `responses` in turn.
 
     An OSError in `responses` is raised by that attempt's `connect()`.
+    `stream` is whether the request asks for a stream, and `status` is the one
+    that pi should get.
 
     Returns the body pi gets and the requests that went upstream.
     """
@@ -356,11 +362,11 @@ def proxy_with(
         client.request(
             "POST",
             "/api/v1/chat/completions",
-            body=json.dumps({"model": "a/b", "messages": [], "stream": True}),
+            body=json.dumps({"model": "a/b", "messages": [], "stream": stream}),
             headers={"Content-Type": "application/json"},
         )
         response = client.getresponse()
-        assert response.status == 200
+        assert response.status == status
         received = response.read()
     finally:
         client.close()
@@ -457,6 +463,17 @@ def test_a_first_answer_with_an_error_status_is_sent_again(
     assert b'"hello"' in received
     assert key_proxy.State.spent == pytest.approx(0.25)
     assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_a_request_that_isnt_for_a_stream_isnt_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Without a stream, pi can't be sent comments while the proxy waits.
+    error = b'{"error": {"code": 503, "message": "overloaded"}}'
+    received, sent = proxy_with(
+        monkeypatch, [Response(503, "application/json", [error])], stream=False, status=503
+    )
+    assert len(sent) == 1
+    assert received == error
+    assert key_proxy.State.spent == 0.0
 
 
 def test_only_error_statuses_end_with_the_last_error(monkeypatch: pytest.MonkeyPatch) -> None:
