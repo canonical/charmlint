@@ -452,8 +452,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def end_with_error(self, code: int, message: str) -> None:
-        """End pi's stream with an error event, as OpenRouter sends one."""
-        event = {"error": {"code": code, "message": message}}
+        """End pi's stream with an error event, as OpenRouter sends one.
+
+        The message starts with the status, as pi's own message for an error
+        status does. pi doesn't report an event's code, and the pipeline looks for
+        a 402 to tell that the key is out of credit.
+        """
+        event = {"error": {"code": code, "message": f"{code}: {message}"}}
         self.send_chunk(b"data: " + json.dumps(event).encode() + b"\n\n")
         self.end_chunks()
 

@@ -7,6 +7,7 @@ import json
 
 import key_proxy
 import pytest
+import run
 
 
 def handler(path: str) -> key_proxy.Handler:
@@ -481,6 +482,22 @@ def test_a_request_that_isnt_for_a_stream_isnt_retried(monkeypatch: pytest.Monke
     assert key_proxy.State.spent == 0.0
 
 
+def test_a_retry_that_is_refused_for_credit_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    no_credit = b'{"error": {"code": 402, "message": "This request requires more credits"}}'
+    received, sent = proxy_with(
+        monkeypatch,
+        [
+            Response(429, "application/json", [b'{"error": {"message": "overloaded"}}']),
+            Response(402, "application/json", [no_credit]),
+        ],
+    )
+    assert len(sent) == 2
+    event = json.loads(received.split(b"data: ")[1])
+    assert event["error"]["code"] == 402
+    # pi reports only the message, and run.py reads it.
+    assert run.out_of_credit([event["error"]["message"]]) == "the OpenRouter key is out of credit"
+
+
 def test_a_request_goes_through_the_pauses_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
     error = b'{"error": {"code": 429, "message": "Provider returned error"}}'
     received, sent = proxy_with(
@@ -507,7 +524,7 @@ def test_only_error_statuses_end_with_the_last_error(monkeypatch: pytest.MonkeyP
     assert len(sent) == 3
     events = [line for line in received.split(b"\n") if line.startswith(b"data:")]
     assert [json.loads(line[5:]) for line in events] == [
-        {"error": {"code": 429, "message": "rate limited"}}
+        {"error": {"code": 429, "message": "429: rate limited"}}
     ]
     assert key_proxy.State.spent == 0.0
     assert key_proxy.State.reserved == pytest.approx(0.0)
@@ -527,7 +544,7 @@ def test_a_last_retry_answered_with_an_error_status_reaches_pi(
     assert len(sent) == 3
     events = [line for line in received.split(b"\n") if line.startswith(b"data:")]
     assert [json.loads(line[5:]) for line in events] == [
-        {"error": {"code": 503, "message": "overloaded"}}
+        {"error": {"code": 503, "message": "503: overloaded"}}
     ]
     assert key_proxy.State.spent == 0.0
     assert key_proxy.State.reserved == pytest.approx(0.0)
@@ -551,7 +568,7 @@ def test_a_retry_that_cant_connect_ends_with_an_error(monkeypatch: pytest.Monkey
     assert len(sent) == 1
     events = [line for line in received.split(b"\n") if line.startswith(b"data:")]
     assert [json.loads(line[5:]) for line in events] == [
-        {"error": {"code": 502, "message": "couldn't reach OpenRouter"}}
+        {"error": {"code": 502, "message": "502: couldn't reach OpenRouter"}}
     ]
     assert key_proxy.State.spent == 0.0
     assert key_proxy.State.reserved == pytest.approx(0.0)
