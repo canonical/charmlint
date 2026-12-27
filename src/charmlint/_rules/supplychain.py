@@ -405,7 +405,7 @@ class PyprojectMissingRequiresPython(Rule):
     description = "pyproject.toml packaging manifest has no Python version requirement"
     default_severity = models.Severity.WARNING
     reference_url = (
-        "https://packaging.python.org/en/stable/specifications/pyproject-toml/#requires-python"
+        "https://packaging.python.org/en/latest/specifications/pyproject-toml/#requires-python"
     )
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:

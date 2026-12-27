@@ -1255,7 +1255,7 @@ it), and neither is a `pyproject.toml` that only configures tools. Without the
 requirement, tooling cannot catch the charm using a Python feature its bases do
 not ship.
 
-Reference: <https://packaging.python.org/en/stable/specifications/pyproject-toml/#requires-python>
+Reference: <https://packaging.python.org/en/latest/specifications/pyproject-toml/#requires-python>
 
 ## TESTING
 
