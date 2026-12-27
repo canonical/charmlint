@@ -1157,21 +1157,6 @@ def _lint_written_output(charm_dir: pathlib.Path, source: str, filename: str = "
 class TestUnsortedSetIterationFeedingOutput:
     """CORRECTNESS-010 — unordered set iteration reaching a file or container write."""
 
-    def test_set_iteration_feeding_container_push(self, tmp_charm: pathlib.Path):
-        found = _lint_written_output(
-            tmp_charm,
-            """\
-            def _on_changed(event):
-                endpoints = {1, 2}
-                for endpoint in endpoints:
-                    container.push(f"/etc/{endpoint}.conf", str(endpoint))
-            """,
-        )
-        assert len(found) == 1
-        assert found[0].severity == Severity.WARNING
-        assert found[0].line == 4
-        assert "_on_changed" in found[0].message
-
     def test_annotated_set_returning_call_feeding_file_write(self, tmp_charm: pathlib.Path):
         found = _lint_written_output(
             tmp_charm,
@@ -1196,20 +1181,6 @@ class TestUnsortedSetIterationFeedingOutput:
                 names = frozenset({"a", "b"})
                 content = "\\n".join(f"[{name}]" for name in names)
                 Path("/etc/app.conf").write_text(content)
-            """,
-        )
-        assert len(found) == 1
-        assert found[0].line == 4
-
-    def test_set_iteration_feeding_open_and_json_dump(self, tmp_charm: pathlib.Path):
-        found = _lint_written_output(
-            tmp_charm,
-            """\
-            def _on_changed(event):
-                dashboards = {1, 2}
-                for name in dashboards:
-                    with open(f"out/{name}.json", "w") as dashboard_file:
-                        json.dump(dashboard, dashboard_file, indent=4)
             """,
         )
         assert len(found) == 1
@@ -1248,21 +1219,6 @@ class TestUnsortedSetIterationFeedingOutput:
         )
         assert len(found) == 1
         assert found[0].line == 7
-
-    def test_set_iteration_feeding_template_render(self, tmp_charm: pathlib.Path):
-        found = _lint_written_output(
-            tmp_charm,
-            """\
-            class Charm:
-                def _render_configs(self):
-                    files = {"ganesha.conf", "other.conf"}
-                    for config_file in files:
-                        templating.render(
-                            os.path.basename(config_file), config_file, self.adapters)
-            """,
-        )
-        assert len(found) == 1
-        assert found[0].line == 5
 
     def test_self_attribute_assigned_set_feeding_file_write(self, tmp_charm: pathlib.Path):
         found = _lint_written_output(
@@ -1517,6 +1473,136 @@ class TestUnsortedSetIterationFeedingOutput:
 
             def _write_config():
                 Path("/etc/app.conf").write_text(",".join(names))
+            """,
+        )
+        assert not found
+
+    def test_enumerated_set_pushed_by_index(self, tmp_charm: pathlib.Path):
+        found = _lint_written_output(
+            tmp_charm,
+            """\
+            def _on_changed(event):
+                for index, cert in enumerate({"a", "b"}):
+                    container.push(f"/etc/{index}.crt", cert)
+            """,
+        )
+        assert [d.line for d in found] == [3]
+
+    def test_zipped_set_pushed_by_other_name(self, tmp_charm: pathlib.Path):
+        found = _lint_written_output(
+            tmp_charm,
+            """\
+            def _on_changed(event):
+                for name, cert in zip(names, {"a", "b"}):
+                    container.push(f"/etc/{name}.crt", cert)
+            """,
+        )
+        assert [d.line for d in found] == [3]
+
+    def test_items_written_to_one_open_file(self, tmp_charm: pathlib.Path):
+        found = _lint_written_output(
+            tmp_charm,
+            """\
+            def _on_changed(event):
+                with open("/etc/app.conf", "w") as f:
+                    for name in {"a", "b"}:
+                        f.write(name)
+            """,
+        )
+        assert [d.line for d in found] == [4]
+
+    def test_text_accumulated_over_a_set(self, tmp_charm: pathlib.Path):
+        found = _lint_written_output(
+            tmp_charm,
+            """\
+            def _on_changed(event):
+                content = ""
+                for name in {"a", "b"}:
+                    content += f"[{name}]"
+                Path("/etc/app.conf").write_text(content)
+            """,
+        )
+        assert [d.line for d in found] == [5]
+
+    def test_render_with_joined_set(self, tmp_charm: pathlib.Path):
+        found = _lint_written_output(
+            tmp_charm,
+            """\
+            def _on_changed(event):
+                templating.render("app.conf", "/etc/app.conf", {"names": ",".join({"a", "b"})})
+            """,
+        )
+        assert [d.line for d in found] == [2]
+
+    def test_yaml_dump_of_listed_set(self, tmp_charm: pathlib.Path):
+        found = _lint_written_output(
+            tmp_charm,
+            """\
+            def _on_changed(event):
+                with open("/etc/app.yaml", "w") as f:
+                    yaml.safe_dump({"names": list({"a", "b"})}, stream=f)
+            """,
+        )
+        assert [d.line for d in found] == [3]
+
+    def test_file_per_item_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_written_output(
+            tmp_charm,
+            """\
+            def _on_changed(event):
+                for name in {"a", "b"}:
+                    container.push(f"/etc/{name}.conf", name)
+                    path = Path("/etc") / name
+                    path.write_text(f"name = {name}")
+                    with open(f"out/{name}.json", "w") as f:
+                        json.dump({"name": name}, f)
+                    with path.open("w") as f:
+                        f.write(name)
+                    templating.render(os.path.basename(name), name, adapters)
+            """,
+        )
+        assert not found
+
+    def test_text_accumulated_for_one_item_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_written_output(
+            tmp_charm,
+            """\
+            def _on_changed(event):
+                for name in {"a", "b"}:
+                    content = "[app]"
+                    content += name
+                    container.push(f"/etc/{name}.conf", content)
+            """,
+        )
+        assert not found
+
+    def test_number_of_items_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_written_output(
+            tmp_charm,
+            """\
+            def _on_changed(event):
+                Path("/etc/app.conf").write_text(str(len({"a", "b"})))
+            """,
+        )
+        assert not found
+
+    def test_write_inside_inequality_check_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_written_output(
+            tmp_charm,
+            """\
+            def ensure_authorized(self, public_keys: set[str]):
+                if public_keys != self.authorized_keys:
+                    self._authorized_path.write_text(",".join(public_keys))
+            """,
+        )
+        assert not found
+
+    def test_dump_without_stream_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_written_output(
+            tmp_charm,
+            """\
+            def _on_changed(event):
+                text = yaml.safe_dump(list({"a", "b"}))
             """,
         )
         assert not found

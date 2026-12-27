@@ -58,7 +58,7 @@ config file overrides it per rule.
 | [CORRECTNESS-004](#correctness-004-non-deferrable-event-deferred) | `non-deferrable-event-deferred` | Error | event.defer() called in a handler for a non-deferrable event |
 | [CORRECTNESS-008](#correctness-008-observe-target-mismatch) | `observe-target-mismatch` | Error | framework.observe() names an event or handler that cannot exist |
 | [CORRECTNESS-009](#correctness-009-container-name-mismatch) | `container-name-mismatch` | Error | get_container() names a container not declared in containers: |
-| [CORRECTNESS-010](#correctness-010-unsorted-set-iteration-feeding-output) | `unsorted-set-iteration-feeding-output` | Warning | Set or frozenset iteration whose order reaches a file or container write |
+| [CORRECTNESS-010](#correctness-010-unsorted-set-iteration-feeding-output) | `unsorted-set-iteration-feeding-output` | Warning | File or container write whose content depends on the order of a set |
 | [DOCUMENTATION-001](#documentation-001-no-readme) | `no-readme` | Warning | No README file found |
 | [FEATURES-004](#features-004-no-assumes-juju-version) | `no-assumes-juju-version` | Info | No `assumes:` entry declaring a minimum Juju version |
 | [FEATURES-005](#features-005-no-set-workload-version) | `no-set-workload-version` | Info | Charm never calls set_workload_version() |
@@ -626,36 +626,35 @@ Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/ch
 
 ### CORRECTNESS-010 unsorted-set-iteration-feeding-output
 
-**Warning** — Set or frozenset iteration whose order reaches a file or container write
+**Warning** — File or container write whose content depends on the order of a set
 
-Flag iteration over a `set` or `frozenset` whose order reaches a written file.
+Flag a file or container write whose content depends on the order of a set.
 
-A set's iteration order depends on the process hash seed, which changes
-on every hook run. When such an iteration feeds a `Container.push`, a
-file write (`write_text`, `open(..., "w")`, `json.dump`) or a
-template `render(source, target, ...)` call, the written content
-differs between hooks even though nothing changed, and a charm that
-restarts its workload when a rendered file changes restarts it for
+A set of strings iterates in a different order in each Python process,
+and every hook is a new process. If that order decides what a charm
+writes, the file differs between hooks although nothing has changed. A
+charm that restarts its workload when a file changes then restarts it for
 nothing.
 
-The unordered source is recognised from its spelling (`{...}`,
-`set(...)`, `frozenset(...)`) and from type annotations: a call to a
-function annotated `-> Set[...]`, and an attribute assigned from a
-`Set`-annotated parameter (`event.certificates`, say), count as
-unordered. Annotations and the written-output calls are matched by their
-usual names — aliases (`from typing import Set as S`) and string-quoted
-annotations are not resolved.
+The rule reports a `Container.push`, a file write (`write_text`,
+`write`, `json.dump`), or a template `render(source, target, ...)` in
+two cases. In the first, the content is built from the whole set, such as
+`"\n".join(certificates)`. In the second, a loop over the set writes each
+item to a path that doesn't come from the item, such as
+`f"{index}.crt"` with `enumerate`.
 
-Passed over: iteration wrapped in `sorted(...)` anywhere in the chain;
-iteration over ordered sources such as lists, tuples, strings and dicts
-(`.keys()` and `.values()` follow the dict's insertion order); writes
-to relation data; results that only reach logging, a membership check or
-`len()`; a write that follows an equality check on the iterated value
-with an early return (`if keys == current: return` — the write then
-happens only on change); vendored libraries under `lib/charms/<other>/`;
-and a value whose iteration and write happen in different functions —
-only iteration and write in the same function, nested functions
-included, are matched.
+A set is recognised from `{...}`, `set(...)`, `frozenset(...)`, a
+function annotated as returning a set, or an attribute assigned from a
+parameter annotated as a set. The set and the write must be in the same
+function.
+
+These aren't reported:
+
+- anything sorted with `sorted(...)`
+- a loop that writes each item to a path named after the item
+- a write after the set has been compared with `==` or `!=`, because it
+  only happens when the set has changed
+- relation data
 
 ## DOCUMENTATION
 
