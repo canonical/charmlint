@@ -16,9 +16,10 @@ running as its own user:
   doesn't finish is charged that reservation, so cutting streams short or
   sending many requests at once doesn't get past the cap;
 - a few requests at a time;
-- a request whose stream starts with an error, before any content (a provider
-  out of capacity, for instance), is sent again to the same provider after a
-  pause, up to a few times, so a short outage doesn't end the agent's work.
+- a request for a stream that fails before any content (a provider out of
+  capacity or limiting requests, for instance), is sent again to the same
+  provider after a pause, up to a few times, so a short outage doesn't end the
+  agent's work. The failure can be an HTTP status or the stream's first event.
   Only SSE comments reach pi until the stream has content, and a comment is
   sent while waiting, so pi's idle timeout doesn't end the request first;
 - only paths on openrouter.ai, with the Host header the proxy sets.
@@ -82,7 +83,7 @@ FALLBACK_USD_PER_TOKEN = 10 / 1_000_000
 RESERVE_USD_PER_INPUT_BYTE = 2 / 1_000_000
 RESERVE_USD_PER_OUTPUT_TOKEN = 10 / 1_000_000
 MAX_OUTPUT_TOKENS = 32768
-# The pauses before each retry of a stream that started with an error. Every
+# The pauses before each retry of a stream that failed before any content. Every
 # retry goes to the same pinned provider, so a model's output doesn't change
 # with the provider that served it; about eight minutes in all covers a short
 # outage without using much of a run's deadline.
@@ -302,9 +303,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             cost = 0.0
             unfinished = False
             self.responded = False
+            # Only a stream can be kept open with comments while waiting.
+            can_retry = body is not None and json.loads(body).get("stream") is True
             try:
                 for delay in (*RETRY_DELAYS, None):
-                    outcome, spent = self.attempt(body, headers, reserve, retry=delay is not None)
+                    retry = can_retry and delay is not None
+                    outcome, spent = self.attempt(body, headers, reserve, retry=retry)
                     cost += spent
                     if outcome != "retry" or delay is None:
                         break
@@ -336,7 +340,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         been forwarded, "failed" if OpenRouter couldn't be reached (nothing is
         sent, so nothing is billed), or, when `retry` is set, "retry" for a
         stream whose first event is a retryable error, of which only comments were
-        forwarded, or for a retry answered with a 408, 429 or 5xx status.
+        forwarded, or for a 408, 429 or 5xx status. pi has a stream's headers
+        after a "retry", whichever it was.
         """
         conn = http.client.HTTPSConnection(
             UPSTREAM, timeout=900, context=ssl.create_default_context()
@@ -357,14 +362,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             stream = resp.status == 200 and (resp.getheader("Content-Type") or "").startswith(
                 "text/event-stream"
             )
+            if retry and is_transient(resp.status):
+                message = error_message(resp.read(), resp.reason)[:LOGGED_ERROR_CHARS]
+                self.log_message("OpenRouter error: %d %s", resp.status, message)
+                if not self.responded:
+                    self.start_stream()
+                return "retry", 0.0
             if self.responded and not stream:
                 # pi has a stream's headers already, so a retry answered with
                 # anything else reaches pi as an error event in that stream.
                 data = resp.read()
-                if retry and is_transient(resp.status):
-                    message = error_message(data, resp.reason)[:LOGGED_ERROR_CHARS]
-                    self.log_message("OpenRouter error: %d %s", resp.status, message)
-                    return "retry", 0.0
                 self.end_with_error(resp.status, error_message(data, resp.reason))
                 cost = self.cost_in(data)
                 if not cost and resp.status < 400 and body is not None:
@@ -418,6 +425,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return "done", cost
         finally:
             conn.close()
+
+    def start_stream(self) -> None:
+        """Send pi a stream's headers, so that it can be sent comments before a retry."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        self.responded = True
 
     def send_chunk(self, data: bytes) -> None:
         self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")

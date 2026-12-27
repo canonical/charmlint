@@ -442,6 +442,40 @@ def test_a_retry_answered_with_an_error_status_is_sent_again(
     assert key_proxy.State.reserved == pytest.approx(0.0)
 
 
+@pytest.mark.parametrize("status", [408, 429, 503])
+def test_a_first_answer_with_an_error_status_is_sent_again(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    unavailable = Response(status, "application/json", [b'{"error": {"message": "overloaded"}}'])
+    received, sent = proxy_with(
+        monkeypatch,
+        [unavailable, Response(200, SSE, stream(CONTENT, USAGE, "[DONE]"))],
+    )
+    assert len(sent) == 2
+    assert received.startswith(b": waiting to retry")
+    assert b"overloaded" not in received
+    assert b'"hello"' in received
+    assert key_proxy.State.spent == pytest.approx(0.25)
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_only_error_statuses_end_with_the_last_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    received, sent = proxy_with(
+        monkeypatch,
+        [
+            Response(429, "application/json", [b'{"error": {"message": "rate limited"}}'])
+            for _ in range(3)
+        ],
+    )
+    assert len(sent) == 3
+    events = [line for line in received.split(b"\n") if line.startswith(b"data:")]
+    assert [json.loads(line[5:]) for line in events] == [
+        {"error": {"code": 429, "message": "rate limited"}}
+    ]
+    assert key_proxy.State.spent == 0.0
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
 def test_a_last_retry_answered_with_an_error_status_reaches_pi(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
