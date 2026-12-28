@@ -94,6 +94,7 @@ config file overrides it per rule.
 | [TESTING-003](#testing-003-uses-harness) | `uses-harness` | Warning | Unit tests use the deprecated ops.testing.Harness |
 | [TESTING-004](#testing-004-uses-ops-scenario) | `uses-ops-scenario` | Warning | Tests depend on ops-scenario instead of ops[testing] |
 | [TESTING-005](#testing-005-no-day-two-integration-tests) | `no-day-two-integration-tests` | Warning | Integration tests never scale, remove, refresh or run an action |
+| [TESTING-006](#testing-006-endpoint-without-integration-test) | `endpoint-without-integration-test` | Warning | Relation endpoint is never integrated by an integration test |
 
 ## ACTIONS
 
@@ -1390,5 +1391,37 @@ Deliberately passed over: a charm with no integration tests at all;
 the Juju CLI run through `subprocess`; and model changes made only
 inside a helper defined outside `tests/integration/`. The rule does
 not follow calls across modules, so such a suite is still reported.
+
+Reference: <https://canonical.com/juju/docs/ops/latest/howto/write-integration-tests-for-a-charm/>
+
+### TESTING-006 endpoint-without-integration-test
+
+**Warning** — Relation endpoint is never integrated by an integration test
+
+Flag relation endpoints that no integration test relates.
+
+A declared `requires` or `provides` endpoint that no module under
+`tests/integration/` names in a relation call is reported at its
+declaration in the metadata. A relation call is `.integrate(...)`
+(Jubilant), `.add_relation(...)` or `.relate(...)`
+(pytest-operator/libjuju), matched on the method name whatever the
+receiver. An endpoint is covered when a literal argument names it as
+`app:endpoint` on either side of the relation.
+
+Helpers that bundle the relation setup sometimes name the endpoint
+in their own callee (`integrate_with_service_mesh(...)` covering
+`service-mesh`) or in a `True`-valued keyword
+(`deploy_and_assert_grafana_agent(..., metrics=True)` covering
+`metrics-endpoint`); those are treated as coverage too. A call that
+can't be read statically — an f-string, a variable, an
+application-only literal (`juju.integrate("my-charm", "other")`),
+or a `juju integrate` to the CLI — makes the whole suite's result
+unknown, so nothing is reported. The same applies to a bundle the
+suite deploys but the rule can't read.
+
+Deliberately passed over: `peers` endpoints, which Juju relates
+automatically; a charm with no integration tests at all; and
+relations expressed only in a framework or bundle the rule does not
+read.
 
 Reference: <https://canonical.com/juju/docs/ops/latest/howto/write-integration-tests-for-a-charm/>
