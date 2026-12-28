@@ -39,10 +39,10 @@ class DeprecatedSeries(Rule):
             return []
         return [
             self.diagnostic(
-                "'series' is deprecated in charm metadata — use 'bases' or 'platforms' instead",
+                "'series' is deprecated in charm metadata — use 'base' or 'platforms' instead",
                 path=series.source,
                 line=series.line,
-                fix_hint="Remove 'series' and use 'bases' or 'platforms'",
+                fix_hint="Remove 'series' and use 'base' or 'platforms'",
             )
         ]
 
@@ -308,18 +308,24 @@ class Entrypoint(Rule):
 
 
 class UnknownTopLevelField(Rule):
-    """Flag unrecognised top-level keys in charmcraft.yaml or metadata.yaml.
+    """Flag top-level keys that don't belong in charmcraft.yaml or metadata.yaml.
 
-    Catches typos like ``sumary`` instead of ``summary`` that would otherwise
-    go silently unnoticed. Only top-level keys are checked; user-defined
-    sub-keys inside ``config.options``, ``actions``, ``requires``, etc. are
-    left alone because their names are charm-specific.
+    Catches three kinds of key:
+
+    * Typos, like ``sumary`` instead of ``summary``.
+    * Keys in the wrong file, like ``platforms`` in ``metadata.yaml``.
+    * Keys that a newer key replaces, like ``min-juju-version`` in
+      ``charmcraft.yaml``, where an ``assumes`` entry is used instead.
+
+    Only top-level keys are checked. The keys inside ``config.options``,
+    ``actions``, ``requires`` and similar are left alone because their names
+    are charm-specific.
     """
 
     category = "CHARMCRAFT"
     number = 4
     name = "unknown-top-level-field"
-    description = "Unrecognised top-level field in charm metadata (possible typo)"
+    description = "Unrecognised, misplaced or replaced top-level field in charm metadata"
     default_severity = models.Severity.WARNING
     reference_url = (
         "https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/"
@@ -335,6 +341,17 @@ class UnknownTopLevelField(Rule):
                 _KNOWN_METADATA_FIELDS if source == "metadata.yaml" else _KNOWN_CHARMCRAFT_FIELDS
             )
             if key in known:
+                continue
+            replacement = _REPLACED_FIELDS.get((source, key))
+            if replacement is not None:
+                diagnostics.append(
+                    self.diagnostic(
+                        f"Field '{key}' isn't valid in {source}",
+                        path=source,
+                        line=field.line,
+                        fix_hint=replacement,
+                    )
+                )
                 continue
             # A key that is valid in the *other* file is a misplaced field
             # rather than a typo, and saying so is more useful than a
@@ -1243,16 +1260,14 @@ _KNOWN_CHARMCRAFT_FIELDS: frozenset[str] = frozenset({
     "charm-user",
     # Links block (Charmhub) — nested form, e.g. links.documentation.
     "links",
-    # Legacy top-level contact (now links.contact).
-    "contact",
     # Subordinate / assumes.
     "subordinate",
     "assumes",
     "terms",
     # Legacy (deprecated but still accepted).
-    "series",
-    "min-juju-version",
     "charmhub",
+    # Accepted, though charmcraft does nothing with it.
+    "version",
     # Analysis / linting config inside the file.
     "analysis",
 })
@@ -1295,7 +1310,10 @@ _METADATA_ONLY_FIELDS: frozenset[str] = frozenset({
     "deployment",
     # Legacy (deprecated but still accepted).
     "format",
-    "version",
+    # Legacy keys charmcraft still accepts here, but rejects in
+    # charmcraft.yaml.
+    "series",
+    "min-juju-version",
 })
 
 # Top-level keys valid in metadata.yaml (the separate legacy metadata file).
@@ -1305,6 +1323,18 @@ _METADATA_ONLY_FIELDS: frozenset[str] = frozenset({
 _KNOWN_METADATA_FIELDS: frozenset[str] = _METADATA_ONLY_FIELDS | (
     _KNOWN_CHARMCRAFT_FIELDS - _BUILD_ONLY_FIELDS
 )
+
+# Keys that a newer key replaces, by the file they're found in, with what to
+# use instead. Moving an older key to the other file isn't a fix. For some
+# keys it's invalid; for the rest it's useless.
+_REPLACED_FIELDS: dict[tuple[str, str], str] = {
+    ("charmcraft.yaml", "series"): "Remove it; 'base' or 'platforms' sets where the charm runs",
+    ("charmcraft.yaml", "min-juju-version"): (
+        "Use an 'assumes' entry of 'juju >= <version>' instead"
+    ),
+    ("charmcraft.yaml", "contact"): "Use 'links.contact' instead",
+    ("metadata.yaml", "contact"): "Use 'maintainers' instead",
+}
 
 # Keys recognised inside a ``resources.<name>`` block.
 _KNOWN_RESOURCE_FIELDS: frozenset[str] = frozenset({
