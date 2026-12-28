@@ -314,14 +314,15 @@ def no_exhausted_requests(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def proxy_with(
     monkeypatch: pytest.MonkeyPatch,
-    responses: list[Response | OSError],
+    responses: list[Response | OSError | http.client.HTTPException],
     *,
     stream: bool = True,
     status: int = 200,
 ) -> tuple[bytes, list[bytes]]:
     """POST through the proxy to an upstream giving `responses` in turn.
 
-    An OSError in `responses` is raised by that attempt's `connect()`.
+    An OSError in `responses` is raised by that attempt's `connect()`, and an
+    HTTPException by its `getresponse()`.
     `stream` is whether the request asks for a stream, and `status` is the one
     that pi should get.
 
@@ -347,6 +348,8 @@ def proxy_with(
 
         def getresponse(self) -> Response:
             response = responses.pop(0)
+            if isinstance(response, http.client.HTTPException):
+                raise response
             assert isinstance(response, Response)
             return response
 
@@ -572,6 +575,66 @@ def test_a_retry_that_cant_connect_ends_with_an_error(monkeypatch: pytest.Monkey
     ]
     assert key_proxy.State.spent == 0.0
     assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_a_retry_that_is_dropped_ends_with_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    received, sent = proxy_with(
+        monkeypatch, [Response(200, SSE, stream(ERROR)), http.client.BadStatusLine("")]
+    )
+    assert len(sent) == 2
+    events = [line for line in received.split(b"\n") if line.startswith(b"data:")]
+    assert [json.loads(line[5:]) for line in events] == [
+        {"error": {"code": 502, "message": "502: upstream error"}}
+    ]
+    # The retry was sent, so it may have been billed: the reservation is charged.
+    _, reserve = key_proxy.prepare({"model": "a/b", "messages": [], "stream": True})
+    assert key_proxy.State.spent == pytest.approx(reserve)
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_a_stream_dropped_after_content_gets_no_error_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Dropped(Response):
+        def read1(self, _: int) -> bytes:
+            if not self.chunks:
+                raise ConnectionResetError
+            return super().read1(_)
+
+    # It could land in the middle of an event, so pi gets a stream that's cut short.
+    with pytest.raises(http.client.IncompleteRead) as cut:
+        proxy_with(monkeypatch, [Dropped(200, SSE, stream(CONTENT))])
+    assert b'"hello"' in cut.value.partial
+    assert b"upstream error" not in cut.value.partial
+
+
+def test_pi_going_away_before_the_response_is_charged(monkeypatch: pytest.MonkeyPatch) -> None:
+    def gone(*_: object) -> None:
+        raise BrokenPipeError
+
+    monkeypatch.setattr(key_proxy.Handler, "send_error", gone)
+    with pytest.raises(http.client.RemoteDisconnected):
+        proxy_with(monkeypatch, [http.client.BadStatusLine("")])
+    _, reserve = key_proxy.prepare({"model": "a/b", "messages": [], "stream": True})
+    assert key_proxy.State.spent == pytest.approx(reserve)
+    assert key_proxy.State.reserved == pytest.approx(0.0)
+
+
+def test_the_providers_own_message_is_logged_and_reaches_pi(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    error = {
+        "code": 429,
+        "message": "Provider returned error",
+        "metadata": {"raw": "a/b is temporarily rate-limited upstream"},
+    }
+    body = json.dumps({"error": error}).encode()
+    received, _ = proxy_with(
+        monkeypatch, [Response(429, "application/json", [body]) for _ in range(3)]
+    )
+    message = "Provider returned error (a/b is temporarily rate-limited upstream)"
+    assert f"OpenRouter error: 429 {message}" in capsys.readouterr().err
+    assert json.loads(received.split(b"data: ")[1])["error"]["message"] == f"429: {message}"
 
 
 def test_an_error_that_isnt_transient_isnt_retried(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -173,11 +173,19 @@ def is_retryable(line: bytes) -> bool:
 
 
 def error_message(data: bytes, default: str) -> str:
-    """The message in an OpenRouter error body, or `default` if it has none."""
+    """The message in an OpenRouter error body, or `default` if it has none.
+
+    The provider's own message is added when there is one, because OpenRouter's
+    can be only "Provider returned error".
+    """
     with contextlib.suppress(ValueError):
         doc = json.loads(data)
         error = doc.get("error") if isinstance(doc, dict) else None
         if isinstance(error, dict) and isinstance(error.get("message"), str):
+            metadata = error.get("metadata")
+            raw = metadata.get("raw") if isinstance(metadata, dict) else None
+            if isinstance(raw, str) and raw:
+                return f"{error['message']} ({raw[:LOGGED_ERROR_CHARS]})"
             return error["message"]
     return default
 
@@ -226,6 +234,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     # Whether pi has been sent the response's status and headers.
     responded = False
+    # Whether pi has been sent more than comments, so an error event can't follow.
+    content_sent = False
 
     def do_GET(self) -> None:
         if self.path == "/proxy/spent":
@@ -308,6 +318,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             cost = 0.0
             unfinished = False
             self.responded = False
+            self.content_sent = False
             # pi sends a request again, unchanged, after some errors. Without this,
             # each of those would wait through all the pauses again.
             digest = hashlib.sha256(body or b"").digest()
@@ -331,10 +342,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         break
             except (OSError, http.client.HTTPException) as e:
                 self.log_error("upstream error: %s", e)
-                if not self.responded:
-                    self.send_error(502, "upstream error")
-                self.close_connection = True
                 unfinished = True
+                self.close_connection = True
+                # pi may be what went away, and it still has to be charged for.
+                with contextlib.suppress(OSError):
+                    if not self.responded:
+                        self.send_error(502, "upstream error")
+                    elif not self.content_sent:
+                        self.end_with_error(502, "upstream error")
             finally:
                 # A response that didn't finish may still have been billed:
                 # charge what was reserved for it.
@@ -401,15 +416,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # Until a stream's first event, hold back what isn't a whole line,
             # so the first event can be looked at before pi sees it.
             held = bytearray()
-            started = not stream
+            self.content_sent = not stream
             errored = False
             while chunk := resp.read1(65536):
                 seen += chunk
-                if started:
+                if self.content_sent:
                     self.send_chunk(chunk)
                     continue
                 held += chunk
-                while not started and b"\n" in held:
+                while not self.content_sent and b"\n" in held:
                     line, _, rest = bytes(held).partition(b"\n")
                     if not line.startswith(b"data:"):
                         self.send_chunk(line + b"\n")
@@ -420,7 +435,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         event = line[5:].decode(errors="replace").strip()
                         self.log_message("OpenRouter error: %s", event[:LOGGED_ERROR_CHARS])
                         return "retry", self.cost_in(bytes(seen))
-                    started = True
+                    self.content_sent = True
                     self.send_chunk(bytes(held))
                     held.clear()
             if held:
