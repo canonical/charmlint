@@ -58,6 +58,7 @@ config file overrides it per rule.
 | [CORRECTNESS-004](#correctness-004-non-deferrable-event-deferred) | `non-deferrable-event-deferred` | Error | event.defer() called in a handler for a non-deferrable event |
 | [CORRECTNESS-008](#correctness-008-observe-target-mismatch) | `observe-target-mismatch` | Error | framework.observe() names an event or handler that cannot exist |
 | [CORRECTNESS-009](#correctness-009-container-name-mismatch) | `container-name-mismatch` | Error | get_container() names a container not declared in containers: |
+| [CORRECTNESS-010](#correctness-010-unsorted-set-iteration-feeding-output) | `unsorted-set-iteration-feeding-output` | Warning | File or container write whose content depends on the order of a set |
 | [DOCUMENTATION-001](#documentation-001-no-readme) | `no-readme` | Warning | No README file found |
 | [FEATURES-004](#features-004-no-assumes-juju-version) | `no-assumes-juju-version` | Info | No `assumes:` entry declaring a minimum Juju version |
 | [FEATURES-005](#features-005-no-set-workload-version) | `no-set-workload-version` | Info | Charm never calls set_workload_version() |
@@ -622,6 +623,38 @@ charmlint never sees. Reporting those means reporting a charm we
 failed to understand.
 
 Reference: <https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/#charmcraft-yaml-key-containers>
+
+### CORRECTNESS-010 unsorted-set-iteration-feeding-output
+
+**Warning** — File or container write whose content depends on the order of a set
+
+Flag a file or container write whose content depends on the order of a set.
+
+A set of strings iterates in a different order in each Python process,
+and every hook is a new process. If that order decides what a charm
+writes, the file differs between hooks although nothing has changed. A
+charm that restarts its workload when a file changes then restarts it for
+nothing.
+
+The rule reports a `Container.push`, a file write (`write_text`,
+`write`, `json.dump`), or a template `render(source, target, ...)` in
+two cases. In the first, the content is built from the whole set, such as
+`"\n".join(certificates)`. In the second, a loop over the set writes each
+item to a path that doesn't come from the item, such as
+`f"{index}.crt"` with `enumerate`.
+
+A set is recognised from `{...}`, `set(...)`, `frozenset(...)`, a
+function annotated as returning a set, or an attribute assigned from a
+parameter annotated as a set. The set and the write must be in the same
+function.
+
+These aren't reported:
+
+- anything sorted with `sorted(...)`
+- a loop that writes each item to a path named after the item
+- a write after the set has been compared with `==` or `!=`, because it
+  only happens when the set has changed
+- relation data
 
 ## DOCUMENTATION
 
