@@ -258,6 +258,8 @@ class ConfigDefaultTypeMismatch(Rule):
 _DEFAULT_TYPES: dict[str, type | tuple[type, ...]] = {
     "string": str,
     "int": int,
+    # Juju 4.1 and later accept ``integer`` as another name for ``int``.
+    "integer": int,
     "float": (int, float),
     "boolean": bool,
     "secret": str,
@@ -272,7 +274,7 @@ def _is_stray_bool(declared: str, default: Any) -> bool:
     passes an ``isinstance`` check against ``int`` and ``float`` that
     it has no business passing.
     """
-    return declared in {"int", "float"} and isinstance(default, bool)
+    return declared in {"int", "integer", "float"} and isinstance(default, bool)
 
 
 def _yaml_type_name(default: Any) -> str:

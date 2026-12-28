@@ -343,6 +343,8 @@ class TestConfigDefaultTypeMismatch:
             ("int", "8080", "a string"),
             ("int", 80.5, "a float"),
             ("int", True, "a boolean"),
+            ("integer", "8080", "a string"),
+            ("integer", True, "a boolean"),
             ("float", "0.5", "a string"),
             ("float", False, "a boolean"),
             ("boolean", "yes", "a string"),
@@ -369,6 +371,7 @@ class TestConfigDefaultTypeMismatch:
         ("option_type", "default"),
         [
             ("int", 8080),
+            ("integer", 8080),
             ("float", 0.5),
             # A `float` option with an integer default doesn't cause any problems.
             ("float", 1),
@@ -411,7 +414,7 @@ class TestConfigDefaultTypeMismatch:
         assert not _diags(tmp_charm, "CONFIG-007")
 
     def test_unknown_type_clean(self, tmp_charm: pathlib.Path):
-        _write_options(tmp_charm, {"foo": {"type": "integer", "default": "8", "description": "x"}})
+        _write_options(tmp_charm, {"foo": {"type": "number", "default": "8", "description": "x"}})
         assert not _diags(tmp_charm, "CONFIG-007")
 
     def test_non_mapping_option_clean(self, tmp_charm: pathlib.Path):

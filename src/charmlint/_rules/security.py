@@ -16,7 +16,7 @@ _SECRET_KEYWORD_RE = re.compile(
 
 # A secret is always a string; 'inject-password: boolean' is a feature
 # flag, not a credential. 'type: secret' is a Juju secret already.
-_NON_SECRET_TYPES = frozenset({"boolean", "int", "float", "secret"})
+_NON_SECRET_TYPES = frozenset({"boolean", "int", "integer", "float", "secret"})
 
 
 class SecretInPlainConfig(Rule):

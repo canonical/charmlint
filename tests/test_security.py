@@ -40,7 +40,7 @@ class TestSecretInPlainConfig:
         report = lint(tmp_charm)
         assert "SECURITY-001" not in {d.rule_id for d in list(report)}
 
-    @pytest.mark.parametrize("option_type", ["secret", "boolean", "int", "float"])
+    @pytest.mark.parametrize("option_type", ["secret", "boolean", "int", "integer", "float"])
     def test_non_string_option_not_flagged(self, tmp_charm: pathlib.Path, option_type: str):
         write_charmcraft_yaml(
             tmp_charm,
