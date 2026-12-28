@@ -224,26 +224,48 @@ class EndpointWithoutIntegrationTest(Rule):
     A declared ``requires`` or ``provides`` endpoint that no module under
     ``tests/integration/`` names in a relation call is reported at its
     declaration in the metadata. A relation call is ``.integrate(...)``
-    (Jubilant), ``.add_relation(...)`` or ``.relate(...)``
-    (pytest-operator/libjuju), matched on the method name whatever the
-    receiver. An endpoint is covered when a literal argument names it as
-    ``app:endpoint`` on either side of the relation.
+    (Jubilant), ``.add_relation(...)`` or ``.relate(...)`` (pytest-operator
+    and libjuju), matched on the method name whatever the receiver. An
+    endpoint is covered when a literal argument names it as
+    ``app:endpoint``. When one side of the relation names the charm
+    itself, only that side counts, since the other side belongs to the
+    other application. When neither side does, both count, since the
+    charm may be deployed under another name.
 
-    Helpers that bundle the relation setup sometimes name the endpoint
-    in their own callee (``integrate_with_service_mesh(...)`` covering
-    ``service-mesh``) or in a ``True``-valued keyword
-    (``deploy_and_assert_grafana_agent(..., metrics=True)`` covering
-    ``metrics-endpoint``); those are treated as coverage too. A call that
-    can't be read statically — an f-string, a variable, an
-    application-only literal (``juju.integrate("my-charm", "other")``),
-    or a ``juju integrate`` to the CLI — makes the whole suite's result
-    unknown, so nothing is reported. The same applies to a bundle the
-    suite deploys but the rule can't read.
+    A bundle file a deploy call names is read too. The endpoints in its
+    ``relations`` cover what they name.
+
+    Three ``charmed_kubeflow_chisme.testing`` helpers bundle relation setup
+    behind keyword arguments, so the rule recognises them by their
+    imported name rather than by words in it.
+    ``deploy_and_assert_grafana_agent(...)`` relates ``metrics-endpoint``,
+    ``logging`` and ``grafana-dashboard`` when ``metrics``, ``logging`` and
+    ``dashboard`` are true. ``deploy_and_integrate_service_mesh_charms(...)``
+    and ``integrate_with_service_mesh(...)`` relate ``service-mesh``, and
+    ``istio-ingress-route`` or ``gateway-metadata`` when
+    ``relate_to_ingress_route_endpoint`` or
+    ``relate_to_ingress_gateway_endpoint`` is true. ``integrate_with_service_mesh(...)``
+    relates ``require-cmr-mesh`` and ``provide-cmr-mesh`` as well.
+
+    A suite whose relations the rule cannot see comes out unknown, and
+    nothing is reported:
+
+    * a relation argument that is not a literal, or that names an
+      application only, so Juju picks the endpoint;
+    * a suite that runs ``juju integrate``, ``juju relate`` or their
+      Juju 2.9 name ``add-relation`` through the CLI, however the
+      command is spelled out;
+    * a bundle a deploy call names that the rule cannot read, or one
+      from outside the repository (``ops_test.Bundle(...)`` fetches from
+      Charmhub);
+    * a suite whose relations are described outside Python: a
+      ``.feature`` file under ``tests/integration/``, or a
+      ``tests/tests.yaml``.
 
     Deliberately passed over: ``peers`` endpoints, which Juju relates
     automatically; a charm with no integration tests at all; and
-    relations expressed only in a framework or bundle the rule does not
-    read.
+    relations expressed only in another framework or file the rule does
+    not read.
     """
 
     category = "TESTING"
@@ -258,13 +280,19 @@ class EndpointWithoutIntegrationTest(Rule):
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         if not context.has_tests_integration:
             return []
+        if _unreadable_suite(context.charm_dir):
+            return []
         declared = _declared_endpoints(context)
         if not declared:
             return []
-        names = frozenset(name for _, name, _ in declared)
+        charm_name = context.metadata.get("name").value
+        if not isinstance(charm_name, str):
+            # Without the charm's own name the rule cannot tell which
+            # side of a relation is the charm's, so the result is unknown.
+            return []
         covered: set[str] = set()
         for module in context.modules(models.Scope.TESTS_INTEGRATION):
-            endpoints = _related_endpoints(module, context.charm_dir, names)
+            endpoints = _related_endpoints(module, context.charm_dir, charm_name)
             if endpoints is None:
                 return []
             covered.update(endpoints)
@@ -568,10 +596,81 @@ def _is_jubilant_action(call: ast.Call) -> bool:
 
 
 _RELATION_METHODS = frozenset({"integrate", "add_relation", "relate"})
-_ENDPOINT_PARAMETERS = frozenset({"app1", "app2", "relation1", "relation2"})
-_CLI_RELATION_COMMANDS = frozenset({"integrate", "relate"})
+_ENDPOINT_PARAMETERS = frozenset({
+    "app1",
+    "app2",
+    "relation1",
+    "relation2",
+    "endpoint1",
+    "endpoint2",
+})
+# ``relate`` and ``add-relation`` are the Juju 2.9 names of ``integrate``.
+_CLI_RELATION_COMMANDS = frozenset({"integrate", "relate", "add-relation"})
+# The functions a suite runs the Juju CLI through, synchronously or
+# under asyncio, resolved through the module's imports. A plain
+# ``.run(...)`` or ``.check_output(...)`` counts too: pytest-operator's
+# ``ops_test.run(...)`` sits on a fixture no import table can resolve.
+_CLI_RUNNERS = frozenset({
+    "subprocess.run",
+    "subprocess.call",
+    "subprocess.check_call",
+    "subprocess.check_output",
+    "subprocess.Popen",
+    "os.system",
+    "asyncio.create_subprocess_exec",
+    "asyncio.create_subprocess_shell",
+})
+# The keyword arguments a deploy call takes a bundle path in.
+_BUNDLE_ARGUMENTS = frozenset({"charm", "entity_url"})
 _BUNDLE_SUFFIXES = (".yaml", ".yml")
 _RELATION_SPEC = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]*):([A-Za-z0-9][A-Za-z0-9_-]*)")
+
+# The ``charmed_kubeflow_chisme.testing`` helpers that bundle relation
+# setup behind keyword arguments, keyed by the name the module's imports
+# resolve them to. Each value is what the helper relates on every call,
+# then the keyword that switches a relation on mapped to the endpoint it
+# relates. A keyword the call does not pass counts as false: the rule
+# only counts a relation it can see being switched on.
+_CHISME_HELPERS = {
+    "charmed_kubeflow_chisme.testing.deploy_and_assert_grafana_agent": (
+        frozenset(),
+        {
+            "metrics": "metrics-endpoint",
+            "logging": "logging",
+            "dashboard": "grafana-dashboard",
+        },
+    ),
+    "charmed_kubeflow_chisme.testing.deploy_and_integrate_service_mesh_charms": (
+        frozenset({"service-mesh"}),
+        {
+            "relate_to_beacon": "service-mesh",
+            "relate_to_ingress_route_endpoint": "istio-ingress-route",
+            "relate_to_ingress_gateway_endpoint": "gateway-metadata",
+        },
+    ),
+    # Puts the application on the mesh, which the cross-model endpoints
+    # are part of, unlike the deploying helper above.
+    "charmed_kubeflow_chisme.testing.integrate_with_service_mesh": (
+        frozenset({"service-mesh", "require-cmr-mesh", "provide-cmr-mesh"}),
+        {
+            "relate_to_ingress_route_endpoint": "istio-ingress-route",
+            "relate_to_ingress_gateway_endpoint": "gateway-metadata",
+        },
+    ),
+}
+
+
+def _unreadable_suite(charm_dir: pathlib.Path) -> bool:
+    """Whether the suite describes its relations somewhere other than Python.
+
+    A ``.feature`` file under ``tests/integration/`` names the endpoints
+    in its steps, and a ``tests/tests.yaml`` (Zaza) points at bundle
+    files and test classes. The rule reads neither, so what they relate
+    is unknown.
+    """
+    if any((charm_dir / "tests" / "integration").rglob("*.feature")):
+        return True
+    return (charm_dir / "tests" / "tests.yaml").exists()
 
 
 def _declared_endpoints(context: models.CharmContext) -> list[tuple[str, str, models.Yaml]]:
@@ -588,33 +687,35 @@ def _declared_endpoints(context: models.CharmContext) -> list[tuple[str, str, mo
 
 
 def _related_endpoints(
-    module: models.Module, charm_dir: pathlib.Path, declared: frozenset[str]
+    module: models.Module, charm_dir: pathlib.Path, charm_name: str
 ) -> set[str] | None:
-    """The endpoint names *module* relates explicitly, or ``None``.
+    """The endpoint names *module* relates, or ``None``.
 
-    ``None`` — unknown — when something in the module could have related
-    any endpoint: a runtime-built relation call, a ``juju integrate`` to
-    the CLI, or a bundle file the module names but the rule can't read.
+    ``None`` means unknown: something in the module could have related
+    any endpoint. A runtime-built relation call does, so does a
+    ``juju integrate`` run through the CLI, and so does a bundle file
+    a deploy call names but the rule cannot read.
     """
+    imports = _ast.Imports.of(module)
     covered: set[str] = set()
     for call in module.walk(ast.Call):
-        if isinstance(call.func, ast.Attribute) and call.func.attr in _RELATION_METHODS:
-            if (endpoints := _endpoints_in(call)) is None:
+        if isinstance(call.func, ast.Attribute):
+            if call.func.attr in _RELATION_METHODS:
+                if (endpoints := _endpoints_in(call, charm_name)) is None:
+                    return None
+                covered.update(endpoints)
+                continue
+            if call.func.attr == "Bundle":
+                # pytest-operator fetches the bundle from Charmhub when
+                # its argument is not a path, so its relations are not in
+                # the repository to read.
                 return None
-            covered.update(endpoints)
-        elif isinstance(call.func, ast.Attribute) and _is_cli_relation(call):
+        endpoints = _helper_endpoints(call, imports)
+        if endpoints is None:
             return None
-        else:
-            dotted = _ast.dotted_name(call.func) or ""
-            callee = _words(dotted.rpartition(".")[2])
-            covered.update(name for name in declared if _words(name) <= callee)
-            for keyword in call.keywords:
-                if keyword.arg is None:
-                    continue
-                if not (isinstance(keyword.value, ast.Constant) and keyword.value.value is True):
-                    continue
-                words = _words(keyword.arg)
-                covered.update(name for name in declared if words <= _words(name))
+        covered.update(endpoints)
+        if _is_cli_relation(call, imports):
+            return None
     endpoints = _bundle_endpoints(module, charm_dir)
     if endpoints is None:
         return None
@@ -622,94 +723,140 @@ def _related_endpoints(
     return covered
 
 
-def _endpoints_in(call: ast.Call) -> set[str] | None:
-    """The endpoint names a relation call spells out, or ``None``.
+def _endpoints_in(call: ast.Call, charm_name: str) -> set[str] | None:
+    """The endpoints a relation call spells out on the charm's side, or ``None``.
 
     ``None`` when any argument is not a constant ``app:endpoint`` string:
     Juju picks the endpoint for an application-only argument, and a
-    runtime-built argument could name anything.
+    runtime-built argument could name anything. When one side names the
+    charm itself, only that side counts, since the other side belongs to
+    the other application. When neither side does, both count, since the
+    charm may be deployed under another name.
     """
-    covered: set[str] = set()
+    sides: list[tuple[str, str]] = []
     for argument in [
         *call.args,
         *(kw.value for kw in call.keywords if kw.arg in _ENDPOINT_PARAMETERS),
     ]:
         if not isinstance(argument, ast.Constant) or not isinstance(argument.value, str):
             return None
-        _, separator, endpoint = argument.value.rpartition(":")
+        app, separator, endpoint = argument.value.rpartition(":")
         if not separator or not endpoint:
             return None
-        covered.add(endpoint)
+        sides.append((app, endpoint))
+    own = {endpoint for app, endpoint in sides if app == charm_name}
+    return own or {endpoint for _, endpoint in sides}
+
+
+def _helper_endpoints(call: ast.Call, imports: _ast.Imports) -> set[str] | None:
+    """The endpoints a helper that bundles relation setup relates, or ``None``.
+
+    Only the three ``charmed_kubeflow_chisme.testing`` helpers are known,
+    matched on the name the module's imports resolve them to. A keyword
+    that is present but not a literal ``True`` or ``False`` makes the
+    call unreadable, so the result is unknown.
+    """
+    target = _ast.call_target(call, imports)
+    if target not in _CHISME_HELPERS:
+        return set()
+    always, keywords = _CHISME_HELPERS[target]
+    covered = set(always)
+    for name, endpoint in keywords.items():
+        value = _ast.keyword(call, name)
+        if value is None:
+            continue
+        if not (isinstance(value, ast.Constant) and isinstance(value.value, bool)):
+            return None
+        if value.value:
+            covered.add(endpoint)
     return covered
 
 
-def _is_cli_relation(call: ast.Call) -> bool:
-    """Whether *call* runs ``juju integrate`` or ``juju relate`` itself.
+def _is_cli_relation(call: ast.Call, imports: _ast.Imports) -> bool:
+    """Whether *call* might run a relation command through the Juju CLI.
 
-    Covers ``ops_test.juju("integrate", ...)``, Jubilant's
-    ``juju.cli("integrate", ...)``, ``ops_test.run("juju",
-    "integrate", ...)`` and ``subprocess.run(["juju", "integrate",
-    ...])``. A ``juju`` call without a readable command is treated as
-    unknown too.
+    Two spellings are read, and nothing else: a call that merely mentions
+    ``juju`` does not count. A wrapper that takes the command as its
+    first argument, ``ops_test.juju(...)`` or Jubilant's
+    ``juju.cli(...)``, counts when the command is unreadable or is a
+    relation command. A command runner whose arguments spell the command
+    out does too, whatever spelling it uses: ``subprocess.run(["juju",
+    "integrate", ...])``, ``run(...)`` after ``from subprocess import
+    run``, ``subprocess.run("juju integrate ...", shell=True)`` and
+    ``asyncio.create_subprocess_exec("juju", "integrate", ...)``.
+    """
+    if isinstance(call.func, ast.Attribute) and call.func.attr in _CLI_METHODS:
+        words = _cli_words(call)
+        return not words or words[0] in _CLI_RELATION_COMMANDS
+    if not _is_command_runner(call, imports):
+        return False
+    words = _cli_words(call)
+    if words[:1] != ["juju"]:
+        return False
+    return len(words) < 2 or any(word in _CLI_RELATION_COMMANDS for word in words)
+
+
+def _is_command_runner(call: ast.Call, imports: _ast.Imports) -> bool:
+    """Whether *call* runs an external command.
+
+    ``subprocess.run`` and its siblings, and asyncio's
+    ``create_subprocess_exec`` and ``create_subprocess_shell``, resolve
+    through the module's imports, so ``from subprocess import run``
+    counts as well as ``subprocess.run``. An unresolved ``.run(...)`` or
+    ``.check_output(...)`` counts too: ``ops_test.run(...)`` sits on a
+    pytest-operator fixture no import table can resolve.
+    """
+    if _ast.call_target(call, imports) in _CLI_RUNNERS:
+        return True
+    return isinstance(call.func, ast.Attribute) and call.func.attr in {"run", "check_output"}
+
+
+def _cli_words(call: ast.Call) -> list[str]:
+    """The literal words a call passes, as the shell would split them.
+
+    A constant string is split on whitespace, so a shell command and a
+    list of arguments read the same way. An argument that is not literal
+    is skipped: the word it would have contributed is unknown, not
+    absent.
     """
     words: list[str] = []
     for argument in call.args:
         if isinstance(argument, ast.Starred):
-            break
-        if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
-            words.append(argument.value)
             continue
-        if not isinstance(argument, ast.List | ast.Tuple):
-            break
-        for item in argument.elts:
-            if not isinstance(item, ast.Constant) or not isinstance(item.value, str):
-                break
-            words.append(item.value)
-    if words[:1] == ["juju"]:
-        return len(words) < 2 or words[1] in _CLI_RELATION_COMMANDS
-    if not isinstance(call.func, ast.Attribute) or call.func.attr not in _CLI_METHODS:
-        return False
-    return not words or words[0] in _CLI_RELATION_COMMANDS
-
-
-def _words(name: str) -> frozenset[str]:
-    """The words of a name, hyphen- or underscore-separated, lowercased.
-
-    Endpoint names are hyphenated and Python identifiers underscored,
-    so a helper spelling out an endpoint matches whichever separator
-    either side used.
-    """
-    return frozenset(re.split(r"[-_]+", name.lower()))
+        literals: list[ast.expr]
+        if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+            literals = [argument]
+        elif isinstance(argument, ast.List | ast.Tuple):
+            literals = list(argument.elts)
+        else:
+            continue
+        for literal in literals:
+            if isinstance(literal, ast.Constant) and isinstance(literal.value, str):
+                words.extend(literal.value.split())
+    return words
 
 
 def _bundle_endpoints(module: models.Module, charm_dir: pathlib.Path) -> set[str] | None:
-    """The endpoints related by a bundle or overlay file the module names.
+    """The endpoints related by a bundle file a deploy call names.
 
-    Every ``.yaml``/``.yml`` path the module spells out is read, relative
-    to the charm directory and then to the module's own directory — but
-    only once resolved inside the repository that holds the charm (the
-    charm directory itself, outside one): an absolute path, or one that
-    climbs out with ``..``, names a file the rule may not open. ``None``
-    — unknown — when a named file exists but can't be read.
+    A ``.yaml``/``.yml`` path is read relative to the charm directory and
+    then to the module's own directory, but only once resolved inside
+    the repository that holds the charm, which outside a repository is
+    the charm directory itself: an absolute path, or one that climbs out
+    with ``..``, names a file the rule may not open. ``None`` means
+    unknown: a named file exists but cannot be read.
     """
     root = _repository_root(charm_dir)
     covered: set[str] = set()
-    for constant in module.walk(ast.Constant):
-        value = constant.value
-        if not isinstance(value, str) or not value.endswith(_BUNDLE_SUFFIXES):
-            continue
-        path: pathlib.Path | None = None
+    for name in _bundle_paths(module):
         for directory in (charm_dir, module.file.parent):
-            candidate = (directory / value).resolve()
+            candidate = (directory / name).resolve()
             if candidate.is_file() and candidate.is_relative_to(root):
-                path = candidate
+                endpoints = _bundle_relations(candidate)
+                if endpoints is None:
+                    return None
+                covered.update(endpoints)
                 break
-        if path is None:
-            continue
-        endpoints = _bundle_relations(path)
-        if endpoints is None:
-            return None
-        covered.update(endpoints)
     return covered
 
 
@@ -726,15 +873,57 @@ def _repository_root(charm_dir: pathlib.Path) -> pathlib.Path:
     return charm_dir
 
 
+def _bundle_paths(module: models.Module) -> Iterator[str]:
+    """The ``.yaml``/``.yml`` paths the module's deploy calls name.
+
+    Only a ``.deploy(...)`` call counts, so a YAML file the suite reads
+    for another purpose is not mistaken for a bundle. A path is read
+    however the call spells it out: as a literal, or through a name the
+    module assigns a literal string to, such as ``BUNDLE =
+    "bundle.yaml"``.
+    """
+    assigned = _assigned_literals(module)
+    for call in module.walk(ast.Call):
+        if not (isinstance(call.func, ast.Attribute) and call.func.attr == "deploy"):
+            continue
+        arguments = [
+            *call.args,
+            *(kw.value for kw in call.keywords if kw.arg in _BUNDLE_ARGUMENTS),
+        ]
+        for argument in arguments:
+            if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+                value: str | None = argument.value
+            elif isinstance(argument, ast.Name):
+                value = assigned.get(argument.id)
+            else:
+                continue
+            if value is not None and value.endswith(_BUNDLE_SUFFIXES):
+                yield value
+
+
+def _assigned_literals(module: models.Module) -> dict[str, str]:
+    """The literal strings the module assigns to a plain name."""
+    assigned: dict[str, str] = {}
+    for node in module.walk(ast.Assign, ast.AnnAssign):
+        value = node.value
+        if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            if isinstance(target, ast.Name):
+                assigned[target.id] = value.value
+    return assigned
+
+
 def _bundle_relations(path: pathlib.Path) -> set[str] | None:
     """The endpoint names in a bundle file's ``relations``, or ``None``.
 
     Read through the shared YAML loader, so every YAML spelling of a
     relation parses the same way. Bundles that pytest-operator renders
-    are templates — ``charm: {{charm}}`` — which no YAML loader accepts,
-    so a file the loader refuses is read as text instead: its
+    are templates, such as ``charm: {{charm}}``, which no YAML loader
+    accepts. A file the loader refuses is read as text instead: its
     ``relations`` block is plain YAML even when the rest is not. ``None``
-    only when the file can't be read at all.
+    only when the file cannot be read at all.
     """
     try:
         text = path.read_text()

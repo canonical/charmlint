@@ -1403,25 +1403,47 @@ Flag relation endpoints that no integration test relates.
 A declared `requires` or `provides` endpoint that no module under
 `tests/integration/` names in a relation call is reported at its
 declaration in the metadata. A relation call is `.integrate(...)`
-(Jubilant), `.add_relation(...)` or `.relate(...)`
-(pytest-operator/libjuju), matched on the method name whatever the
-receiver. An endpoint is covered when a literal argument names it as
-`app:endpoint` on either side of the relation.
+(Jubilant), `.add_relation(...)` or `.relate(...)` (pytest-operator
+and libjuju), matched on the method name whatever the receiver. An
+endpoint is covered when a literal argument names it as
+`app:endpoint`. When one side of the relation names the charm
+itself, only that side counts, since the other side belongs to the
+other application. When neither side does, both count, since the
+charm may be deployed under another name.
 
-Helpers that bundle the relation setup sometimes name the endpoint
-in their own callee (`integrate_with_service_mesh(...)` covering
-`service-mesh`) or in a `True`-valued keyword
-(`deploy_and_assert_grafana_agent(..., metrics=True)` covering
-`metrics-endpoint`); those are treated as coverage too. A call that
-can't be read statically — an f-string, a variable, an
-application-only literal (`juju.integrate("my-charm", "other")`),
-or a `juju integrate` to the CLI — makes the whole suite's result
-unknown, so nothing is reported. The same applies to a bundle the
-suite deploys but the rule can't read.
+A bundle file a deploy call names is read too. The endpoints in its
+`relations` cover what they name.
+
+Three `charmed_kubeflow_chisme.testing` helpers bundle relation setup
+behind keyword arguments, so the rule recognises them by their
+imported name rather than by words in it.
+`deploy_and_assert_grafana_agent(...)` relates `metrics-endpoint`,
+`logging` and `grafana-dashboard` when `metrics`, `logging` and
+`dashboard` are true. `deploy_and_integrate_service_mesh_charms(...)`
+and `integrate_with_service_mesh(...)` relate `service-mesh`, and
+`istio-ingress-route` or `gateway-metadata` when
+`relate_to_ingress_route_endpoint` or
+`relate_to_ingress_gateway_endpoint` is true. `integrate_with_service_mesh(...)`
+relates `require-cmr-mesh` and `provide-cmr-mesh` as well.
+
+A suite whose relations the rule cannot see comes out unknown, and
+nothing is reported:
+
+* a relation argument that is not a literal, or that names an
+  application only, so Juju picks the endpoint;
+* a suite that runs `juju integrate`, `juju relate` or their
+  Juju 2.9 name `add-relation` through the CLI, however the
+  command is spelled out;
+* a bundle a deploy call names that the rule cannot read, or one
+  from outside the repository (`ops_test.Bundle(...)` fetches from
+  Charmhub);
+* a suite whose relations are described outside Python: a
+  `.feature` file under `tests/integration/`, or a
+  `tests/tests.yaml`.
 
 Deliberately passed over: `peers` endpoints, which Juju relates
 automatically; a charm with no integration tests at all; and
-relations expressed only in a framework or bundle the rule does not
-read.
+relations expressed only in another framework or file the rule does
+not read.
 
 Reference: <https://canonical.com/juju/docs/ops/latest/howto/write-integration-tests-for-a-charm/>

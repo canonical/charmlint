@@ -1001,23 +1001,32 @@ class TestEndpointWithoutIntegrationTest:
         assert "logging" in findings[0].message
         assert "tracing" not in findings[0].message
 
-    def test_helper_callee_naming_endpoint_covers(self, tmp_charm: pathlib.Path):
+    def test_unrelated_call_name_does_not_cover(self, tmp_charm: pathlib.Path):
         findings = _endpoint_findings(
             tmp_charm,
             """\
             name: test-charm
             requires:
-              service-mesh:
-                interface: service_mesh
+              smtp:
+                interface: smtp
+              logging:
+                interface: loki_push_api
             """,
             {
                 "tests/integration/test_charm.py": """\
-                async def test_relate(app, model):
-                    await integrate_with_service_mesh(app=app, model=model)
+                import smtplib
+
+
+                def test_send():
+                    smtplib.SMTP("localhost")
+
+
+                def test_logging(juju):
+                    juju.integrate("test-charm:logging", "loki:logging")
                 """,
             },
         )
-        assert not findings
+        assert [d.message.split("`")[3] for d in findings] == ["smtp"]
 
     def test_helper_name_without_endpoint_token_does_not_cover(self, tmp_charm: pathlib.Path):
         findings = _endpoint_findings(
@@ -1045,6 +1054,48 @@ class TestEndpointWithoutIntegrationTest:
         assert "tracing" in findings[0].message
         assert "logging" not in findings[0].message
 
+    def test_remote_sides_endpoint_does_not_cover(self, tmp_charm: pathlib.Path):
+        findings = _endpoint_findings(
+            tmp_charm,
+            """\
+            name: test-charm
+            requires:
+              tracing:
+                interface: tracing
+              logging:
+                interface: loki_push_api
+            """,
+            {
+                "tests/integration/test_charm.py": """\
+                def test_relate(juju):
+                    juju.integrate("test-charm:logging", "otlp:tracing")
+                """,
+            },
+        )
+        assert [d.message.split("`")[3] for d in findings] == ["tracing"]
+
+    def test_neither_side_naming_charm_counts_both_sides(self, tmp_charm: pathlib.Path):
+        findings = _endpoint_findings(
+            tmp_charm,
+            """\
+            name: test-charm
+            requires:
+              tracing:
+                interface: tracing
+              logging:
+                interface: loki_push_api
+              certificates:
+                interface: tls-certificates
+            """,
+            {
+                "tests/integration/test_charm.py": """\
+                def test_relate(juju):
+                    juju.integrate("my-charm:tracing", "otlp:logging")
+                """,
+            },
+        )
+        assert [d.message.split("`")[3] for d in findings] == ["certificates"]
+
     @pytest.mark.parametrize(
         "charmcraft,source",
         [
@@ -1057,7 +1108,7 @@ class TestEndpointWithoutIntegrationTest:
                 """,
                 """\
                 def test_relate(juju):
-                    juju.integrate("test-charm:logging", "otlp:tracing")
+                    juju.integrate("my-charm:tracing", "otlp:tracing")
                 """,
             ),
             (
@@ -1084,6 +1135,34 @@ class TestEndpointWithoutIntegrationTest:
                 """\
                 def test_relate(juju):
                     juju.integrate(app1="test-charm:tracing", app2="otlp:tracing")
+                """,
+            ),
+            (
+                """\
+                name: test-charm
+                requires:
+                  tracing:
+                    interface: tracing
+                """,
+                """\
+                async def test_relate(ops_test):
+                    await ops_test.model.add_relation(
+                        endpoint1="test-charm:tracing", endpoint2="otlp:tracing"
+                    )
+                """,
+            ),
+            (
+                """\
+                name: test-charm
+                requires:
+                  tracing:
+                    interface: tracing
+                """,
+                """\
+                async def test_relate(ops_test):
+                    await ops_test.model.relate(
+                        endpoint1="test-charm:tracing", endpoint2="otlp:tracing"
+                    )
                 """,
             ),
             (
@@ -1182,6 +1261,51 @@ class TestEndpointWithoutIntegrationTest:
             def test_relate(juju: jubilant.Juju, cmd):
                 juju.cli(cmd)
             """,
+            """\
+            async def test_relate(ops_test):
+                await ops_test.juju("add-relation", "test-charm:tracing", "otlp:tracing")
+            """,
+            """\
+            import subprocess
+
+
+            def test_relate():
+                subprocess.run(["juju", "add-relation", "test-charm:tracing", "otlp:tracing"])
+            """,
+            """\
+            import subprocess
+
+
+            def test_relate(model):
+                subprocess.run(
+                    ["juju", "-m", model, "integrate", "test-charm:tracing", "otlp:tracing"]
+                )
+            """,
+            """\
+            import subprocess
+
+
+            def test_relate():
+                subprocess.run("juju integrate test-charm:tracing otlp:tracing", shell=True)
+            """,
+            """\
+            from subprocess import run
+
+
+            def test_relate():
+                run(["juju", "integrate", "test-charm:tracing", "otlp:tracing"])
+            """,
+            """\
+            async def test_relate(ops_test):
+                await ops_test.juju("relate", "test-charm:tracing", "otlp:tracing")
+            """,
+            """\
+            import subprocess
+
+
+            def test_relate():
+                subprocess.run(["juju", "relate", "test-charm:tracing", "otlp:tracing"])
+            """,
         ],
     )
     def test_cli_relation_call_unknown(self, tmp_charm: pathlib.Path, call: str):
@@ -1205,16 +1329,45 @@ class TestEndpointWithoutIntegrationTest:
             requires:
               tracing:
                 interface: tracing
+              logging:
+                interface: loki_push_api
             """,
             {
                 "tests/unit/test_charm.py": """\
                 def test_relate(juju):
                     juju.integrate("test-charm:tracing", "otlp:tracing")
                 """,
-                "tests/integration/test_charm.py": _DEPLOY_ONLY,
+                "tests/integration/test_charm.py": """\
+                import jubilant
+
+
+                def test_deploy(juju: jubilant.Juju, charm_path):
+                    juju.deploy(charm_path, app="test-charm")
+
+
+                def test_logging(juju):
+                    juju.integrate("test-charm:logging", "loki:logging")
+                """,
             },
         )
-        assert len(findings) == 1
+        assert [d.message.split("`")[3] for d in findings] == ["tracing"]
+
+    def test_charm_without_name_unknown(self, tmp_charm: pathlib.Path):
+        findings = _endpoint_findings(
+            tmp_charm,
+            """\
+            requires:
+              tracing:
+                interface: tracing
+            """,
+            {
+                "tests/integration/test_charm.py": """\
+                def test_relate(juju):
+                    juju.integrate("test-charm:logging", "otlp:tracing")
+                """,
+            },
+        )
+        assert not findings
 
     def test_no_integration_tests_no_diagnostic(self, tmp_charm: pathlib.Path):
         findings = _endpoint_findings(
@@ -1229,8 +1382,62 @@ class TestEndpointWithoutIntegrationTest:
         )
         assert not findings
 
+    def test_feature_file_suite_unknown(self, tmp_charm: pathlib.Path):
+        findings = _endpoint_findings(
+            tmp_charm,
+            """\
+            name: test-charm
+            requires:
+              tracing:
+                interface: tracing
+            """,
+            {
+                "tests/integration/features/tracing.feature": (
+                    "Feature: relating the charm\n"
+                    "  Scenario: relating tracing\n"
+                    '    Given the charm is related over "tracing"\n'
+                ),
+                "tests/integration/test_charm.py": _DEPLOY_ONLY,
+            },
+        )
+        assert not findings
+
+    def test_zaza_suite_unknown(self, tmp_charm: pathlib.Path):
+        findings = _endpoint_findings(
+            tmp_charm,
+            """\
+            name: test-charm
+            requires:
+              tracing:
+                interface: tracing
+            """,
+            {
+                "tests/tests.yaml": "tests:\n- zaza.charm_tests.test_tracing.TestTracing\n",
+                "tests/integration/test_charm.py": _DEPLOY_ONLY,
+            },
+        )
+        assert not findings
+
+    def test_charmhub_bundle_unknown(self, tmp_charm: pathlib.Path):
+        findings = _endpoint_findings(
+            tmp_charm,
+            """\
+            name: test-charm
+            requires:
+              tracing:
+                interface: tracing
+            """,
+            {
+                "tests/integration/test_charm.py": """\
+                async def test_deploy(ops_test):
+                    await ops_test.deploy(ops_test.Bundle("kubernetes-core", channel="latest"))
+                """,
+            },
+        )
+        assert not findings
+
     @pytest.mark.parametrize(
-        "charmcraft,source",
+        ("charmcraft", "source", "reported"),
         [
             (
                 """\
@@ -1243,11 +1450,15 @@ class TestEndpointWithoutIntegrationTest:
                     interface: prometheus_scrape
                 """,
                 """\
+                from charmed_kubeflow_chisme.testing import deploy_and_assert_grafana_agent
+
+
                 async def test_relate(model, app):
                     await deploy_and_assert_grafana_agent(
                         model, app, metrics=True, logging=True
                     )
                 """,
+                [],
             ),
             (
                 """\
@@ -1257,21 +1468,191 @@ class TestEndpointWithoutIntegrationTest:
                     interface: prometheus_scrape
                 """,
                 """\
+                from charmed_kubeflow_chisme.testing import deploy_and_assert_grafana_agent
+
+
                 async def test_relate(model, app):
                     await deploy_and_assert_grafana_agent(model, app, metrics=False)
                 """,
+                ["metrics-endpoint"],
+            ),
+            (
+                """\
+                name: test-charm
+                provides:
+                  grafana-dashboard:
+                    interface: grafana_dashboard
+                """,
+                """\
+                from charmed_kubeflow_chisme.testing import (
+                    deploy_and_assert_grafana_agent as deploy_agent,
+                )
+
+
+                async def test_relate(model, app):
+                    await deploy_agent(model, app, dashboard=True)
+                """,
+                [],
+            ),
+            (
+                """\
+                name: test-charm
+                requires:
+                  service-mesh:
+                    interface: service_mesh
+                  istio-ingress-route:
+                    interface: istio_ingress_route
+                """,
+                """\
+                from charmed_kubeflow_chisme.testing import (
+                    deploy_and_integrate_service_mesh_charms,
+                )
+
+
+                async def test_relate(ops_test):
+                    await deploy_and_integrate_service_mesh_charms(
+                        "test-charm", ops_test.model, relate_to_ingress_route_endpoint=True
+                    )
+                """,
+                [],
+            ),
+            (
+                """\
+                name: test-charm
+                requires:
+                  service-mesh:
+                    interface: service_mesh
+                  require-cmr-mesh:
+                    interface: cross_model_mesh
+                provides:
+                  provide-cmr-mesh:
+                    interface: cross_model_mesh
+                """,
+                """\
+                from charmed_kubeflow_chisme.testing import integrate_with_service_mesh
+
+
+                async def test_relate(ops_test):
+                    await integrate_with_service_mesh("test-charm", ops_test.model)
+                """,
+                [],
+            ),
+            (
+                """\
+                name: test-charm
+                requires:
+                  service-mesh:
+                    interface: service_mesh
+                  istio-ingress-route:
+                    interface: istio_ingress_route
+                """,
+                """\
+                from charmed_kubeflow_chisme.testing import integrate_with_service_mesh
+
+
+                async def test_relate(ops_test):
+                    await integrate_with_service_mesh(
+                        "test-charm", ops_test.model, relate_to_ingress_route_endpoint=True
+                    )
+                """,
+                [],
+            ),
+            (
+                """\
+                name: test-charm
+                requires:
+                  service-mesh:
+                    interface: service_mesh
+                  istio-ingress-route:
+                    interface: istio_ingress_route
+                """,
+                """\
+                from charmed_kubeflow_chisme.testing import integrate_with_service_mesh
+
+
+                async def test_relate(ops_test):
+                    await integrate_with_service_mesh(
+                        "test-charm", ops_test.model, relate_to_ingress_route_endpoint=False
+                    )
+                """,
+                ["istio-ingress-route"],
+            ),
+            (
+                """\
+                name: test-charm
+                requires:
+                  gateway-metadata:
+                    interface: gateway_metadata
+                """,
+                """\
+                from charmed_kubeflow_chisme.testing import (
+                    deploy_and_integrate_service_mesh_charms,
+                )
+
+
+                async def test_relate(ops_test):
+                    await deploy_and_integrate_service_mesh_charms(
+                        "test-charm",
+                        ops_test.model,
+                        relate_to_ingress_gateway_endpoint=True,
+                    )
+                """,
+                [],
+            ),
+            (
+                """\
+                name: test-charm
+                requires:
+                  service-mesh:
+                    interface: service_mesh
+                  istio-ingress-route:
+                    interface: istio_ingress_route
+                """,
+                """\
+                from charmed_kubeflow_chisme.testing import (
+                    deploy_and_integrate_service_mesh_charms,
+                )
+
+
+                async def test_relate(ops_test):
+                    await deploy_and_integrate_service_mesh_charms(
+                        "test-charm", ops_test.model, relate_to_ingress_route_endpoint=False
+                    )
+                """,
+                ["istio-ingress-route"],
             ),
         ],
     )
-    def test_helper_keyword_endpoint_coverage(
-        self, tmp_charm: pathlib.Path, charmcraft: str, source: str
+    def test_chisme_helper_endpoint_coverage(
+        self, tmp_charm: pathlib.Path, charmcraft: str, source: str, reported: list[str]
     ):
         findings = _endpoint_findings(
             tmp_charm,
             charmcraft,
             {"tests/integration/test_charm.py": source},
         )
-        assert len(findings) == (0 if "metrics=True" in source else 1)
+        assert [d.message.split("`")[3] for d in findings] == reported
+
+    def test_chisme_helper_unreadable_keyword_unknown(self, tmp_charm: pathlib.Path):
+        findings = _endpoint_findings(
+            tmp_charm,
+            """\
+            name: test-charm
+            provides:
+              metrics-endpoint:
+                interface: prometheus_scrape
+            """,
+            {
+                "tests/integration/test_charm.py": """\
+                from charmed_kubeflow_chisme.testing import deploy_and_assert_grafana_agent
+
+
+                async def test_relate(model, app, flag):
+                    await deploy_and_assert_grafana_agent(model, app, metrics=flag)
+                """,
+            },
+        )
+        assert not findings
 
     def test_bundle_yaml_relations_cover(self, tmp_charm: pathlib.Path):
         (tmp_charm / "tests" / "data").mkdir(parents=True)
