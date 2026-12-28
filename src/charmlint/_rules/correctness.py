@@ -2,7 +2,8 @@
 
 import ast
 import dataclasses
-from collections.abc import Callable, Iterator
+import enum
+from collections.abc import Callable, Iterator, Sequence
 
 from .. import _ast
 from .. import _models as models
@@ -88,8 +89,8 @@ class ExecResultNotConsumed(Rule):
     """Flag bare ``container.exec(...)`` calls whose result is discarded.
 
     A bare ``container.exec(...)`` starts the process but never waits for it,
-    never captures its exit code, and can stall the container if stdout or
-    stderr fills the pipe buffer. The result must either be assigned (so the
+    never captures its exit code, and can stall the container if ``stdout``
+    or ``stderr`` fills the pipe buffer. The result must either be assigned (so the
     caller can ``.wait()`` / ``.wait_output()`` later) or chained directly,
     e.g. ``container.exec(...).wait_output()``.
     """
@@ -757,6 +758,55 @@ class ContainerNameMismatch(Rule):
         return diagnostics
 
 
+class UnsortedSetIterationFeedingOutput(Rule):
+    """Flag a file or container write whose content depends on the order of a set.
+
+    A set of strings iterates in a different order in each Python process,
+    and every hook is a new process. If that order decides what a charm
+    writes, the file differs between hooks although nothing has changed. A
+    charm that restarts its workload when a file changes then restarts it for
+    nothing.
+
+    The rule reports a ``Container.push``, a file write (``write_text``,
+    ``write``, ``json.dump``), or a template ``render(source, target, ...)`` in
+    two cases. In the first, the content is built from the whole set, such as
+    ``"\\n".join(certificates)``. In the second, a loop over the set writes each
+    item to a path that doesn't come from the item, such as
+    ``f"{index}.crt"`` with ``enumerate``.
+
+    A set is recognised from ``{...}``, ``set(...)``, ``frozenset(...)``, a
+    function annotated as returning a set, or an attribute assigned from a
+    parameter annotated as a set. The set and the write must be in the same
+    function.
+
+    These aren't reported:
+
+    - anything sorted with ``sorted(...)``
+    - a loop that writes each item to a path named after the item
+    - a write after the set has been compared with ``==`` or ``!=``, because it
+      only happens when the set has changed
+    - relation data
+    """
+
+    category = "CORRECTNESS"
+    number = 10
+    name = "unsorted-set-iteration-feeding-output"
+    description = "File or container write whose content depends on the order of a set"
+    default_severity = models.Severity.WARNING
+
+    def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
+        return [
+            self.diagnostic(
+                f"what '{function}' writes here depends on the order of a set, which "
+                "differs between hooks, so the output changes even when nothing else did",
+                path=path,
+                line=line,
+                fix_hint="Sort the set first, for example `for item in sorted(items):`",
+            )
+            for path, line, function in _order_dependent_writes(context)
+        ]
+
+
 _GET_CONTAINER = "get_container"
 _NAME_KEYWORD = "container_name"
 
@@ -791,3 +841,366 @@ def _container_name(call: ast.Call) -> ast.Constant | None:
     if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
         return argument
     return None
+
+
+# Annotations that mark a value as a set: the builtins, and their ``typing``
+# and ``collections.abc`` spellings.
+_SET_ANNOTATIONS = frozenset({"set", "frozenset", "Set", "FrozenSet", "MutableSet", "AbstractSet"})
+_SET_CONSTRUCTORS = frozenset({"set", "frozenset"})
+# Calls whose result is in the same order as their argument.
+_ORDER_KEEPING_CALLS = frozenset({
+    "enumerate",
+    "filter",
+    "format",
+    "iter",
+    "join",
+    "list",
+    "map",
+    "repr",
+    "reversed",
+    "str",
+    "tuple",
+    "zip",
+})
+# Calls whose result says nothing about which item came last.
+_ORDER_FREE_CALLS = frozenset({"all", "any", "bool", "float", "int", "len", "max", "min", "sum"})
+_TEST_SCOPES = frozenset({
+    models.Scope.TESTS_UNIT,
+    models.Scope.TESTS_INTEGRATION,
+    models.Scope.TESTS_OTHER,
+})
+
+
+class _Taint(enum.IntEnum):
+    """How a value relates to a set."""
+
+    NONE = 0
+    # One item of a set, or something made from one item.
+    ITEM = 1
+    # The whole set, or something that has its order.
+    ORDER = 2
+
+
+@dataclasses.dataclass(frozen=True)
+class _SetSources:
+    """The names that give a set, wherever they appear in the charm's own code.
+
+    charmlint has no type inference, so a function that returns a set is
+    recognised by its name at the call site, and an event's set-valued
+    attribute by the name that its class stores the parameter under.
+    """
+
+    calls: frozenset[str] = frozenset()
+    attributes: frozenset[str] = frozenset()
+
+
+def _order_dependent_writes(context: models.CharmContext) -> Iterator[tuple[str, int, str]]:
+    """Yield the path, line, and function name of each write that depends on a set's order."""
+    sources = _set_sources(context)
+    for module in context.charm_sources():
+        for func in module.functions():
+            taints = dict.fromkeys(_set_params(func), _Taint.ORDER)
+            loop_locals: set[str] = set()
+            for statement in _statements(func.body):
+                _update_taints(statement, taints, loop_locals, sources)
+                for expr in _iter_exprs(statement):
+                    if isinstance(expr, ast.Call) and _is_order_dependent(expr, taints, sources):
+                        yield module.path, expr.lineno, func.name
+
+
+def _set_sources(context: models.CharmContext) -> _SetSources:
+    """Collect the functions and attributes that are annotated as sets.
+
+    Vendored libraries are read too, because the charm calls into them: the
+    annotation on a library's ``get_all_certificates()`` is what makes the
+    charm's call recognisable.
+    """
+    calls: set[str] = set()
+    attributes: set[str] = set()
+    for module in context.modules():
+        if module.scope in _TEST_SCOPES:
+            continue
+        for func in module.functions():
+            if _is_set_annotation(func.returns):
+                calls.add(func.name)
+            if params := _set_params(func):
+                attributes.update(_attrs_assigned_params(func, params))
+    return _SetSources(calls=frozenset(calls), attributes=frozenset(attributes))
+
+
+def _is_set_annotation(annotation: ast.expr | None) -> bool:
+    """Return whether *annotation* marks a value as a set or frozenset."""
+    if isinstance(annotation, ast.Name | ast.Attribute):
+        name = annotation.id if isinstance(annotation, ast.Name) else annotation.attr
+        return name in _SET_ANNOTATIONS
+    if isinstance(annotation, ast.Subscript):
+        return _is_set_annotation(annotation.value)
+    return False
+
+
+def _set_params(func: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Return the names of *func*'s parameters that are annotated as a set."""
+    return {
+        arg.arg
+        for arg in (func.args.args + func.args.posonlyargs + func.args.kwonlyargs)
+        if _is_set_annotation(arg.annotation)
+    }
+
+
+def _attrs_assigned_params(
+    func: ast.FunctionDef | ast.AsyncFunctionDef, params: set[str]
+) -> set[str]:
+    """Return the ``self.<attr>`` names that *func* assigns from one of *params*.
+
+    This is how an event class exposes a set: ``__init__`` stores its
+    parameter, sometimes with a fallback such as ``param or set()``.
+    """
+    taints = dict.fromkeys(params, _Taint.ORDER)
+    attrs: set[str] = set()
+    for node in ast.walk(func):
+        if not isinstance(node, ast.Assign | ast.AnnAssign) or node.value is None:
+            continue
+        if _taint(node.value, taints, _SetSources()) is not _Taint.ORDER:
+            continue
+        for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+            name = _ast.dotted_name(target)
+            if name is not None and name.startswith("self.") and name.count(".") == 1:
+                attrs.add(name.removeprefix("self."))
+    return attrs
+
+
+def _statements(body: Sequence[ast.stmt]) -> Iterator[ast.stmt]:
+    """Yield *body*'s statements in order, without those of nested definitions.
+
+    ``_ast.walk_statements`` goes into nested functions, which
+    ``Module.functions()`` already yields separately.
+    """
+    for statement in body:
+        yield statement
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            continue
+        for field in ("body", "orelse", "finalbody"):
+            yield from _statements(getattr(statement, field, []))
+        for handler in getattr(statement, "handlers", []):
+            yield from _statements(handler.body)
+
+
+def _update_taints(
+    statement: ast.stmt,
+    taints: dict[str, _Taint],
+    loop_locals: set[str],
+    sources: _SetSources,
+) -> None:
+    """Apply *statement*'s bindings to *taints*.
+
+    *loop_locals* collects the names that a loop's body assigns, so that text
+    built up within one iteration isn't mistaken for text built from them all.
+    """
+    if isinstance(statement, ast.Assign | ast.AnnAssign):
+        taint = _Taint.NONE
+        if statement.value is not None:
+            taint = _taint(statement.value, taints, sources)
+        if isinstance(statement, ast.AnnAssign) and _is_set_annotation(statement.annotation):
+            taint = _Taint.ORDER
+        targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+        for target in targets:
+            _bind(target, taint, taints)
+    elif isinstance(statement, ast.AugAssign):
+        added = _taint(statement.value, taints, sources)
+        name = _ast.dotted_name(statement.target)
+        if name is not None and added is not _Taint.NONE:
+            taints[name] = added if name in loop_locals else _Taint.ORDER
+    elif isinstance(statement, ast.For | ast.AsyncFor):
+        _bind_loop(statement.target, statement.iter, taints, sources)
+        for inner in _statements(statement.body):
+            if isinstance(inner, ast.Assign):
+                loop_locals.update(filter(None, map(_ast.dotted_name, inner.targets)))
+    elif isinstance(statement, ast.With | ast.AsyncWith):
+        for item in statement.items:
+            if item.optional_vars is not None:
+                _bind(item.optional_vars, _taint(item.context_expr, taints, sources), taints)
+    elif isinstance(statement, ast.If):
+        for name in _compared_names(statement):
+            # An explicit entry also overrides an attribute that's known to be a set.
+            taints[name] = _Taint.NONE
+
+
+def _taint(expr: ast.expr | None, taints: dict[str, _Taint], sources: _SetSources) -> _Taint:
+    """Return how *expr*'s value relates to a set."""
+
+    def strongest(*exprs: ast.expr | None) -> _Taint:
+        return max((_taint(e, taints, sources) for e in exprs), default=_Taint.NONE)
+
+    match expr:
+        case ast.Set():
+            return _Taint.ORDER
+        case ast.Name(id=name):
+            return taints.get(name, _Taint.NONE)
+        case ast.Attribute(value=value, attr=attr):
+            dotted = _ast.dotted_name(expr)
+            if dotted in taints:
+                return taints[dotted]
+            if attr in sources.attributes:
+                return _Taint.ORDER
+            return min(strongest(value), _Taint.ITEM)
+        case ast.Subscript(value=value, slice=index):
+            return min(strongest(value, index), _Taint.ITEM)
+        case ast.Call():
+            return _call_taint(expr, taints, sources)
+        case ast.ListComp() | ast.SetComp() | ast.GeneratorExp() | ast.DictComp():
+            return strongest(*(generator.iter for generator in expr.generators))
+        case ast.JoinedStr(values=values) | ast.BoolOp(values=values):
+            return strongest(*values)
+        case ast.FormattedValue(value=value) | ast.Starred(value=value):
+            return strongest(value)
+        case ast.BinOp(left=left, right=right):
+            return strongest(left, right)
+        case ast.IfExp(body=body, orelse=orelse):
+            return strongest(body, orelse)
+        case ast.List(elts=elts) | ast.Tuple(elts=elts):
+            return strongest(*elts)
+        case ast.Dict(keys=keys, values=values):
+            return strongest(*keys, *values)
+    return _Taint.NONE
+
+
+def _call_taint(call: ast.Call, taints: dict[str, _Taint], sources: _SetSources) -> _Taint:
+    """Return how the result of *call* relates to a set.
+
+    A call that isn't recognised might sort its argument, so it isn't taken to
+    keep a set's order. What it makes from one item still belongs to that item.
+    """
+    name = _call_name(call)
+    if name in sources.calls or name in _SET_CONSTRUCTORS:
+        return _Taint.ORDER
+    if name in _ORDER_FREE_CALLS:
+        return _Taint.NONE
+    inputs = [*call.args, *(kw.value for kw in call.keywords)]
+    if isinstance(call.func, ast.Attribute):
+        inputs.append(call.func.value)
+    found = {_taint(value, taints, sources) for value in inputs}
+    if name in _ORDER_KEEPING_CALLS and _Taint.ORDER in found:
+        return _Taint.ORDER
+    return _Taint.ITEM if _Taint.ITEM in found else _Taint.NONE
+
+
+def _call_name(call: ast.Call) -> str | None:
+    """Return the name being called, else ``None``.
+
+    ``ch_templating.render`` → ``"render"``, ``"\\n".join`` → ``"join"``. The
+    file-writing and templating APIs the rule matches are reached under too
+    many import spellings — and on receivers as varied as a module alias, a
+    ``Path(...)`` constructor and a string literal — for the full dotted
+    name to help.
+    """
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    return None
+
+
+def _bind(target: ast.expr, taint: _Taint, taints: dict[str, _Taint]) -> None:
+    """Record *taint* for each name that *target* binds.
+
+    A subscript is skipped: ``d[k] = item`` doesn't give ``d`` a set's order.
+    """
+    if isinstance(target, ast.Tuple | ast.List):
+        for element in target.elts:
+            _bind(element, taint, taints)
+    elif isinstance(target, ast.Starred):
+        _bind(target.value, taint, taints)
+    elif (name := _ast.dotted_name(target)) is not None:
+        taints[name] = taint
+
+
+def _bind_loop(
+    target: ast.expr, iterable: ast.expr, taints: dict[str, _Taint], sources: _SetSources
+) -> None:
+    """Bind the names of a ``for`` loop over *iterable*.
+
+    The index from ``enumerate`` isn't made from the item, and neither is what
+    ``zip`` pairs it with, so those names aren't tainted by the set.
+    """
+    if isinstance(iterable, ast.Call) and isinstance(target, ast.Tuple):
+        name = _call_name(iterable)
+        if name == "enumerate" and iterable.args and len(target.elts) == 2:
+            _bind(target.elts[0], _Taint.NONE, taints)
+            _bind_loop(target.elts[1], iterable.args[0], taints, sources)
+            return
+        if name == "zip" and len(iterable.args) == len(target.elts):
+            for element, zipped in zip(target.elts, iterable.args, strict=True):
+                _bind_loop(element, zipped, taints, sources)
+            return
+    _bind(target, min(_taint(iterable, taints, sources), _Taint.ITEM), taints)
+
+
+def _compared_names(statement: ast.If) -> Iterator[str]:
+    """Yield the names that *statement* uses to check whether something changed.
+
+    These are the names in ``if keys == current: return`` and in
+    ``if keys != current:``. charmlint can't tell whether the other side is
+    what the write would replace, so any such comparison counts.
+    """
+    leaves = _ast.is_terminal(statement.body[-1])
+    for node in ast.walk(statement.test):
+        if isinstance(node, ast.Compare) and any(
+            isinstance(op, ast.NotEq) or (leaves and isinstance(op, ast.Eq)) for op in node.ops
+        ):
+            yield from filter(None, map(_ast.dotted_name, [node.left, *node.comparators]))
+
+
+def _iter_exprs(node: ast.AST) -> Iterator[ast.expr]:
+    """Yield the expressions of *node*, not descending into nested statements.
+
+    Each statement reached through ``_statements`` checks its own expressions
+    only, so a call inside a loop body is reported from the body statement
+    that holds it, exactly once.
+    """
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.stmt):
+            continue
+        if isinstance(child, ast.expr):
+            yield child
+        yield from _iter_exprs(child)
+
+
+def _is_order_dependent(call: ast.Call, taints: dict[str, _Taint], sources: _SetSources) -> bool:
+    """Return whether *call* writes something that depends on a set's order."""
+    write = _destination_and_content(call)
+    if write is None:
+        return False
+    destination, content = write
+    written = max((_taint(value, taints, sources) for value in content), default=_Taint.NONE)
+    if written is _Taint.ITEM:
+        # Each item has its own destination, so the order makes no difference.
+        return _taint(destination, taints, sources) is not _Taint.ITEM
+    return written is _Taint.ORDER
+
+
+def _destination_and_content(call: ast.Call) -> tuple[ast.expr, list[ast.expr]] | None:
+    """Return where *call* writes and what it writes there, or ``None`` if it doesn't write.
+
+    A Jinja ``Template.render(**context)`` only returns a string, so ``render``
+    counts only when it's given a target. The same goes for a ``dump`` with no
+    stream.
+    """
+    if not isinstance(call.func, ast.Attribute | ast.Name):
+        return None
+    keywords = {kw.arg: kw.value for kw in call.keywords if kw.arg is not None}
+    arguments = [*call.args, *keywords.values()]
+    match _call_name(call):
+        case "write" | "write_text" | "write_bytes" if isinstance(call.func, ast.Attribute):
+            return call.func.value, arguments
+        case "push":
+            position, keyword = 0, "path"
+        case "dump" | "safe_dump":
+            position, keyword = 1, "stream"
+        case "render":
+            position, keyword = 1, "target"
+        case _:
+            return None
+    destination = call.args[position] if len(call.args) > position else keywords.get(keyword)
+    if destination is None:
+        return None
+    return destination, [value for value in arguments if value is not destination]

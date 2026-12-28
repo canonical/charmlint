@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help lint ruff-check ruff-format-check typecheck format test test-network docs docs-check lock lock-check
+.PHONY: help lint ruff-check ruff-format-check typecheck format test test-network rules-doc rules-doc-check corpus docs lock lock-check
 
 help:  ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -8,7 +8,13 @@ help:  ## Show this help
 # Extra arguments for pytest, for example: make test PYTEST_ARGS="--maxfail=1 -q"
 PYTEST_ARGS ?=
 
-lint: ruff-check ruff-format-check typecheck docs-check lock-check  ## Everything CI's lint job runs: ruff, ty, and the docs and lock checks
+# The checkout to measure, where the findings go, and extra arguments for
+# tools/corpus_run.py, for example: make corpus CORPUS_ARGS="--limit 20"
+CORPUS_CHECKOUT ?= .
+CORPUS_OUT ?= corpus-findings.jsonl
+CORPUS_ARGS ?=
+
+lint: ruff-check ruff-format-check typecheck rules-doc-check lock-check  ## Everything CI's lint job runs: ruff, ty, and the rule reference and lock checks
 
 ruff-check:  ## Check for lint errors with ruff
 	uv run --group dev ruff check
@@ -29,11 +35,18 @@ test:  ## Run unit tests
 test-network:  ## Run the tests that need internet access (reference URLs)
 	uv run --group dev pytest -m network
 
-docs:  ## Regenerate docs/rules.md from the rule registry
+rules-doc:  ## Regenerate docs/reference/rules.md from the rule registry
 	uv run python tools/generate_rules_doc.py
 
-docs-check:  ## Fail if docs/rules.md is out of date
+rules-doc-check:  ## Fail if docs/reference/rules.md is out of date
 	uv run python tools/generate_rules_doc.py --check
+
+corpus:  ## Run every rule over the hyrum charm cache and write the findings as JSON lines
+	uv run --no-project --python 3.14 --with pyyaml python -I tools/corpus_run.py \
+		--checkout $(CORPUS_CHECKOUT) --out $(CORPUS_OUT) $(CORPUS_ARGS)
+
+docs: rules-doc  ## Regenerate docs/reference/rules.md, then build the documentation site
+	$(MAKE) -C docs html
 
 lock:  ## Refresh uv.lock
 	uv lock

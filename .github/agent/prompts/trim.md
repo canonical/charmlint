@@ -40,6 +40,6 @@ Don't change:
 - The rule's ID, name, severity, message wording or reference URL.
 - Anything outside the files the change already touches.
 
-Run `make format`, `make lint`, `make test` and `make docs` (where the
+Run `make format`, `make lint`, `make test` and `make rules-doc` (where the
 Makefile has them) when you're done; the runner also throws the edit away
 if a check fails. Finish with a short list of what you removed and why.

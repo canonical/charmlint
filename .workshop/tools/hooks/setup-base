@@ -1,4 +1,5 @@
-# make is the command runner for the workshop's actions, and isn't in the base
-# image.
+# make is the command runner for the workshop's actions, and python3-venv is
+# what docs/Makefile builds the docs site's virtual environment with. Neither
+# is in the base image.
 apt-get update -qq
-apt-get install -yqq make
+apt-get install -yqq make python3-venv

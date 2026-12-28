@@ -80,6 +80,14 @@ repos:
         pass_filenames: false
         require_serial: true
 
+      - id: rules-doc
+        name: regenerate the rules reference
+        entry: make rules-doc
+        language: system
+        files: ^(src/charmlint/(_rules/.*|_models)\.py|tools/generate_rules_doc\.py|docs/reference/(rules|id-scheme)\.md)$
+        pass_filenames: false
+        require_serial: true
+
       - id: pytest
         name: pytest
         entry: make test PYTEST_ARGS="--maxfail=1 -q"

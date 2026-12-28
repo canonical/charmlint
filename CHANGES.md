@@ -1,3 +1,33 @@
+# 0.6.0 - 17 December 2026
+
+## Features
+
+* Add FEATURES-008 (charm-observes-no-events) ([#465](https://github.com/canonical/charmlint/pull/465))
+* Check storage definitions (CHARMCRAFT-012 and -014) ([#462](https://github.com/canonical/charmlint/pull/462))
+* Check the entrypoint when charmcraft generates dispatch ([#468](https://github.com/canonical/charmlint/pull/468))
+* Add CHARMCRAFT-011 (snapcraft-in-override) ([#460](https://github.com/canonical/charmlint/pull/460))
+* Add FEATURES-009 (no-assumes-k8s-api) ([#534](https://github.com/canonical/charmlint/pull/534))
+* Add github and sarif output formats ([#443](https://github.com/canonical/charmlint/pull/443))
+* Add TESTING-005 (no-day-two-integration-tests) ([#533](https://github.com/canonical/charmlint/pull/533))
+* Add JUJU-001 (no-secret-changed-observer) ([#538](https://github.com/canonical/charmlint/pull/538))
+
+## Fixes
+
+* Skip empty tokens in --select and --ignore ([#399](https://github.com/canonical/charmlint/pull/399))
+
+## Documentation
+
+* Add a Sphinx Stack documentation site ([#494](https://github.com/canonical/charmlint/pull/494))
+* Bring the moved docs pages up to house style ([#497](https://github.com/canonical/charmlint/pull/497))
+* Point to published docs instead of `.md` files ([#535](https://github.com/canonical/charmlint/pull/535))
+* Add "How this documentation is organized" to homepage ([#549](https://github.com/canonical/charmlint/pull/549))
+
+## CI
+
+* Make releases with the propose and draft-release workflows ([#438](https://github.com/canonical/charmlint/pull/438))
+* Route the agent's models to zero-data-retention providers ([#527](https://github.com/canonical/charmlint/pull/527))
+* Publish one corpus report for PR revisions by @PRAZPC ([#546](https://github.com/canonical/charmlint/pull/546))
+
 # 0.5.0 - 4 December 2026
 
 ## Features

@@ -90,9 +90,9 @@ class NamingConventions(Rule):
 class Entrypoint(Rule):
     """Check that a hand-written ``dispatch`` runs a real entrypoint.
 
-    charmcraft generates ``dispatch`` at pack time, so most charm repos
-    have none and the rule says nothing about them. A ``dispatch``
-    committed to the repo is the charm author's own, and a mistake in
+    charmcraft generates ``dispatch`` at pack time, so most charm
+    repositories have none and the rule says nothing about them. A ``dispatch``
+    committed to the repository is the charm author's own, and a mistake in
     it kills every hook: the entrypoint it names may not exist, may not
     be a regular file, or — when dispatch runs it directly rather than
     handing it to an interpreter — may not carry the executable bit.
@@ -565,7 +565,7 @@ class OpsMainCall(Rule):
     name = "no-ops-main-call"
     description = "Charm entrypoint does not call ops.main()"
     default_severity = models.Severity.WARNING
-    reference_url = "https://canonical.com/juju/docs/ops/latest/reference/ops-main-entrypoint/"
+    reference_url = "https://canonical.com/juju/docs/ops/latest/reference/ops/#ops.main"
 
     def check(self, context: models.CharmContext) -> list[models.Diagnostic]:
         entrypoint = _entrypoint(context)

@@ -22,7 +22,7 @@ uv add --dev charmlint
 uv run charmlint
 ```
 
-charmlint doesn't follow SemVer: a minor release can add or tighten rules, so an upgrade may turn a clean run into a failing one. If you set version bounds, see [docs/versioning.md](docs/versioning.md#pinning-charmlint) for how to pin.
+charmlint doesn't follow SemVer: a minor release can add or tighten rules, so an upgrade may turn a clean run into a failing one. If you set version bounds, see [Versioning](https://canonical.com/juju/docs/charmlint/explanation/versioning/#pinning-charmlint) for how to pin.
 
 Common options:
 
@@ -33,6 +33,34 @@ uvx charmlint --ignore no-readme --strict .
 ```
 
 `charmlint --help` lists the rest. charmlint exits 1 when it finds errors, or warnings too with `--strict`. Exit code 2 means charmlint could not run (for example, a bad path or configuration). To report errors only, hiding warnings and info, use `--min-severity error`.
+
+### In GitHub Actions
+
+`--format github` prints each finding as a workflow command, so it shows up as an annotation on the pull request's diff:
+
+```yaml
+- uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+- run: uvx charmlint --format github --strict .
+```
+
+GitHub shows at most 10 error and 10 warning annotations per step. To keep every finding, and track them over time, use `--format sarif` and upload the result to code scanning:
+
+```yaml
+- run: uvx charmlint --format sarif . > charmlint.sarif
+- uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+  if: always()
+  with:
+    sarif_file: charmlint.sarif
+    category: charmlint
+```
+
+If you run charmlint separately for each charm, for example in a matrix, give each upload its own `category`.
+
+An error makes the charmlint step fail. To make code scanning the only signal, set `continue-on-error: true` on that step.
+
+Uploading needs the `security-events: write` permission. A private repository also needs the `contents: read` permission and GitHub Advanced Security.
+
+In GitHub Actions, both formats name files relative to the repository root, whichever directory you lint and whatever the step's `working-directory`. Elsewhere, they're relative to the directory you run charmlint from.
 
 ## Configuration
 
@@ -46,15 +74,11 @@ ignore = ["METADATA-002"]
 
 You can also use a standalone `charmlint.toml` or `.charmlint.toml` file, with the same keys at the top level (no `[tool.charmlint]` header).
 
-Individual findings can be suppressed inline with `# charmlint: ignore[SECURITY-001]`. See [docs/configuration.md](docs/configuration.md) for all settings and suppression directives.
+Individual findings can be suppressed inline with `# charmlint: ignore[SECURITY-001]`. See [Configuration](https://canonical.com/juju/docs/charmlint/reference/configuration/) for all settings and suppression directives.
 
 ## Documentation
 
-- [docs/rules.md](docs/rules.md) — every rule and what it checks for
-- [docs/id-scheme.md](docs/id-scheme.md) — rule IDs and the category catalogue
-- [docs/configuration.md](docs/configuration.md) — configuration and inline suppression
-- [docs/versioning.md](docs/versioning.md) — versioning and compatibility policy
-- [SECURITY.md](SECURITY.md) — reporting vulnerabilities
+The documentation is published at [canonical.com/juju/docs/charmlint](https://canonical.com/juju/docs/charmlint/). For guidance about reporting vulnerabilities, see [SECURITY.md](SECURITY.md).
 
 ## Community and support
 

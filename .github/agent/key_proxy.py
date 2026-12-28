@@ -6,7 +6,7 @@ another user, and pi is pointed here with a placeholder key. Everything the
 runner enforces lives here, because the agent can rewrite or stop anything
 running as its own user:
 
-- only the listed models, each pinned to its first-party provider;
+- only the listed models, each pinned to one zero-data-retention provider;
 - no fallback models, plugins (such as web search), routing overrides,
   server-side tools or files and images for OpenRouter to fetch: they reach
   other models or the network, or are billed in ways the reservation
@@ -18,7 +18,8 @@ running as its own user:
 - a few requests at a time;
 - only paths on openrouter.ai, with the Host header the proxy sets.
 
-    echo "$KEY" | python3 key_proxy.py --port 8787 --budget 9 --models a/b,c/d &
+    echo "$KEY" | python3 key_proxy.py --port 8787 --budget 9 --models a/b,c/d \\
+        [--overrides "$AGENT_MODELS"] &
 """
 
 from __future__ import annotations
@@ -50,15 +51,23 @@ HOP_BY_HOP = {
     "content-length",
     "accept-encoding",
 }
-# Pin each model to its first-party provider: the cheap OpenRouter providers
-# serve these models at fp4, and routing between providers is the largest
-# source of run-to-run variation. `order` is not honoured reliably once other
-# filters apply; `only` is. The pipeline asks for the same routing (run.py
-# imports this), and the proxy sets it whatever was asked.
+# Pin each model to one provider that keeps no data (OpenRouter's ZDR): the
+# organisation's OpenRouter guardrail refuses every other endpoint, the
+# first-party ones included. The provider is one that serves the model at its
+# released precision, since the cheap ones serve these models at fp4, and
+# routing between providers is the largest source of run-to-run variation.
+# `quantizations`, and the `zdr` that `pins` adds, make a provider that changes
+# either fail the request rather than serve it differently. `order` is not
+# honoured reliably once other filters apply; `only` is. The pipeline asks for
+# the same routing (run.py uses `pins` too), and the proxy sets it whatever was
+# asked. The AGENT_MODELS repository variable can add or replace pins.
 ROUTING = {
-    "z-ai/": {"only": ["z-ai"], "allow_fallbacks": False},
-    "moonshotai/": {"only": ["moonshotai"], "allow_fallbacks": False},
+    "z-ai/glm-5.3": {"only": ["sail-research"], "quantizations": ["fp8"]},
+    # Kimi K2 models are released at int4.
+    "moonshotai/kimi-k2.7-code": {"only": ["coreweave"], "quantizations": ["int4"]},
 }
+# What every pin gets, whatever an override says.
+REQUIRED_ROUTING = {"zdr": True, "allow_fallbacks": False}
 # When a response carries token counts but no cost, assume a price above any
 # allowed model's, so the cap errs towards stopping early.
 FALLBACK_USD_PER_TOKEN = 10 / 1_000_000
@@ -73,6 +82,7 @@ class State:
     key = ""
     budget = 0.0
     models: frozenset[str] = frozenset()
+    routing: dict[str, dict] = {}
     spent = 0.0
     reserved = 0.0
     lock = threading.Lock()
@@ -84,6 +94,33 @@ def cost_of(usage: dict) -> float:
         return float(usage["cost"])
     tokens = (usage.get("prompt_tokens") or 0) + (usage.get("completion_tokens") or 0)
     return tokens * FALLBACK_USD_PER_TOKEN
+
+
+def pins(overrides: str = "") -> dict[str, dict]:
+    """Each model's routing: ROUTING, with the pins in an AGENT_MODELS value on top.
+
+    An override names one provider and, optionally, the quantizations to accept.
+    It can't allow fallbacks or endpoints that keep data. ValueError, with the
+    reason, for a value that isn't valid.
+    """
+    data = json.loads(overrides) if overrides.strip() else {}
+    if not isinstance(data, dict) or set(data) - {"stages", "routing"}:
+        raise ValueError("AGENT_MODELS is a JSON object with `stages` and `routing`")
+    given = data.get("routing", {})
+    if not isinstance(given, dict):
+        raise ValueError("AGENT_MODELS `routing` maps models to their pins")
+    for model, pin in given.items():
+        if not isinstance(pin, dict) or set(pin) - {"only", "quantizations"}:
+            raise ValueError(f"{model}: a pin has only `only` and `quantizations`")
+        if not is_names(pin.get("only")) or len(pin["only"]) != 1:
+            raise ValueError(f"{model}: `only` names exactly one provider")
+        if "quantizations" in pin and not is_names(pin["quantizations"]):
+            raise ValueError(f"{model}: `quantizations` is a list of names")
+    return {model: {**pin, **REQUIRED_ROUTING} for model, pin in {**ROUTING, **given}.items()}
+
+
+def is_names(value: object) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(v, str) and v for v in value)
 
 
 def prepare(body: object) -> tuple[bytes, float]:
@@ -109,8 +146,7 @@ def prepare(body: object) -> tuple[bytes, float]:
             url = str((part.get("image_url") or {}).get("url", "")) if kind == "image_url" else ""
             if kind != "text" and not (kind == "image_url" and url.startswith("data:")):
                 raise PermissionError(f"content of type {kind} isn't allowed")
-    routing = next((r for prefix, r in ROUTING.items() if model.startswith(prefix)), None)
-    if routing:
+    if routing := State.routing.get(model):
         body["provider"] = routing
     # Always report the cost, so the cap can count it.
     body["usage"] = {"include": True}
@@ -284,14 +320,19 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--budget", type=float, required=True)
     parser.add_argument("--models", required=True, help="comma-separated OpenRouter slugs")
+    parser.add_argument("--overrides", default="", help="the AGENT_MODELS variable")
     args = parser.parse_args()
     State.key = sys.stdin.readline().strip()
     if not State.key:
         raise SystemExit("no key on standard input")
     State.budget = args.budget
     State.models = frozenset(m.strip() for m in args.models.split(",") if m.strip())
-    # Every model is pinned to its own provider: refuse one that can't be.
-    if unpinned := sorted(m for m in State.models if not any(m.startswith(p) for p in ROUTING)):
+    try:
+        State.routing = pins(args.overrides)
+    except ValueError as e:
+        raise SystemExit(f"AGENT_MODELS: {e}") from None
+    # Every model is pinned to a provider: refuse one that isn't.
+    if unpinned := sorted(State.models - State.routing.keys()):
         raise SystemExit(f"no provider pin for {', '.join(unpinned)}")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     server.serve_forever()

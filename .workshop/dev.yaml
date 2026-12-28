@@ -3,6 +3,8 @@ base: ubuntu@26.04
 sdks:
   - name: uv
     channel: latest/stable
+  - name: pi
+    channel: latest/stable
   # The project- prefix tells Workshop to load this SDK from .workshop/tools/
   # rather than the store, and the directory and the name in its sdk.yaml must
   # both match what follows the prefix. It installs make, which the actions
@@ -13,9 +15,13 @@ sdks:
 actions:
   format: make format
   lint: make lint
-  test: make test
+  # A run with arguments is usually a filtered one, which can't reach the
+  # coverage floor, so it doesn't enforce it.
+  test: make test PYTEST_ARGS="${*:+$* --cov-fail-under=0}"
+  rules-doc: make rules-doc
+  rules-doc-check: make rules-doc-check
   docs: make docs
-  docs-check: make docs-check
+  pi: pi "$@"
   # Run this checkout's charmlint, from the charms mount (see tools/sdk.yaml),
   # so that the default path and relative paths are charms rather than the
   # charmlint project.
