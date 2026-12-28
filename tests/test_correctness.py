@@ -1597,6 +1597,29 @@ class TestUnsortedSetIterationFeedingOutput:
         )
         assert not found
 
+    def test_write_after_attribute_compared_not_flagged(self, tmp_charm: pathlib.Path):
+        found = _lint_written_output(
+            tmp_charm,
+            """\
+            class CertificatesEvent:
+                def __init__(self, certificates: set[str]):
+                    self.certificates = certificates
+
+            def _on_inequality(self, event):
+                if event.certificates != self.current:
+                    Path("/etc/ca.crt").write_text(",".join(event.certificates))
+
+            def _on_equality(self, event):
+                if event.certificates == self.current:
+                    return
+                Path("/etc/ca.crt").write_text(",".join(event.certificates))
+
+            def _on_unchecked(self, event):
+                Path("/etc/ca.crt").write_text(",".join(event.certificates))
+            """,
+        )
+        assert [d.line for d in found] == [15]
+
     def test_dump_without_stream_not_flagged(self, tmp_charm: pathlib.Path):
         found = _lint_written_output(
             tmp_charm,

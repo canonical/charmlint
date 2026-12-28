@@ -1021,7 +1021,8 @@ def _update_taints(
                 _bind(item.optional_vars, _taint(item.context_expr, taints, sources), taints)
     elif isinstance(statement, ast.If):
         for name in _compared_names(statement):
-            taints.pop(name, None)
+            # An explicit entry also overrides an attribute that's known to be a set.
+            taints[name] = _Taint.NONE
 
 
 def _taint(expr: ast.expr | None, taints: dict[str, _Taint], sources: _SetSources) -> _Taint:
