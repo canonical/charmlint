@@ -16,4 +16,5 @@ reimplementation
 snapcraftctl
 subprocess
 systemd
+uv
 vendored
