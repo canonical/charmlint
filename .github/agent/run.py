@@ -1052,18 +1052,8 @@ class Pipeline:
         listed = os.environ.get("CLA_REFERENCE_PAGES")
         if not listed or not pathlib.Path(listed).is_file():
             return ""
-        proc = subprocess.run(
-            ["uv", "run", "--frozen", "python", "-c", RULE_URLS],
-            cwd=self.repo,
-            capture_output=True,
-            text=True,
-            timeout=5 * 60,
-            check=False,
-        )
-        try:
-            current = json.loads(proc.stdout)
-        except ValueError:
-            # The rules don't import: lint and the tests say why.
+        current = rule_urls(self.repo)
+        if current is None:
             return ""
         pages = pathlib.Path(listed).read_text().split()
         texts = []
@@ -2057,6 +2047,25 @@ def review_feedback(blocking: list[dict], shoulds: list[dict]) -> str:
     return text + "Then run the checks again."
 
 
+def rule_urls(repo: pathlib.Path) -> dict[str, str] | None:
+    """The reference_url of each rule in REPO that has one, or None if they can't be listed."""
+    proc = subprocess.run(
+        ["uv", "run", "--frozen", "python", "-c", RULE_URLS],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        timeout=5 * 60,
+        check=False,
+    )
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        # If the rules don't import, lint and the tests say why. Anything else
+        # that stops this would turn the check off, so it goes in the log.
+        log(f"can't list the rules' URLs, so not checking them: {tail(proc.stderr, 5)}")
+        return None
+
+
 def same_page(url: str) -> str:
     """URL without its fragment or trailing slash, to compare pages by."""
     return urllib.parse.urldefrag(url).url.rstrip("/")
@@ -2119,13 +2128,17 @@ def unconfirmed_urls(
     no anchors, so a URL with a fragment is only confirmed by a known URL with
     the same fragment. A URL on a docs site with no pages in PAGES isn't
     checked: its page list couldn't be fetched, which says nothing about the
-    URL.
+    URL. Nor is one on a host with no docs sites, which has no page list: CI
+    fetches it. One that's on a docs site's host but not on a docs site is
+    checked, since it's most likely the wrong version, such as Ops's /stable/.
     """
+    hosts = {urllib.parse.urlsplit(site).hostname for site, _ in SITES}
     unlisted = [site for site, _ in SITES if not any(page.startswith(site) for page in pages)]
     checked = {
         rule: url
         for rule, url in sorted(current.items())
-        if not any(url.startswith(site) for site in unlisted)
+        if urllib.parse.urlsplit(url).hostname in hosts
+        and not any(url.startswith(site) for site in unlisted)
     }
     confirmed = {same_page(url) for url in known}
     anchors = {same_anchor(url) for url in known}

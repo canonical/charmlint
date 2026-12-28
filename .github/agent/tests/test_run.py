@@ -649,18 +649,15 @@ def test_stage_models_refuses_what_isnt_valid(overrides: object) -> None:
 
 
 def test_a_listed_or_known_reference_url_is_confirmed() -> None:
+    jubilant = "https://canonical.com/juju/docs/jubilant/"
     current = {
-        "A-001": "https://docs.example/a/page/#section",
-        "A-002": "https://docs.example/a/other",
-        "A-003": "https://docs.example/from-the-issue/",
+        "A-001": f"{jubilant}page/#section",
+        "A-002": f"{jubilant}other",
+        "A-003": f"{jubilant}from-the-issue/",
     }
-    pages = ["https://docs.example/a/page/", "https://docs.example/a/other/"]
+    pages = [f"{jubilant}page/", f"{jubilant}other/"]
     # Another rule's URL, with the anchor, and one from the issue.
-    known = [
-        *pages,
-        "https://docs.example/a/page/#section",
-        "https://docs.example/from-the-issue",
-    ]
+    known = [*pages, f"{jubilant}page/#section", f"{jubilant}from-the-issue"]
     assert run.unconfirmed_urls(current, known, pages, "pages.txt") == ""
 
 
@@ -675,7 +672,7 @@ def test_an_unlisted_reference_url_is_refused_with_nearby_pages() -> None:
         {
             "T-005": f"{jubilant}latest/",
             "T-001": pages[2],
-            "T-002": "https://elsewhere.example/x/",
+            "T-002": "https://canonical.com/juju/docs/ops/stable/howto/",
         },
         pages,
         pages,
@@ -683,7 +680,10 @@ def test_an_unlisted_reference_url_is_refused_with_nearby_pages() -> None:
     )
     assert f"T-005: {jubilant}latest/" in feedback
     assert "T-001" not in feedback
-    assert "T-002: https://elsewhere.example/x/\n  (not on a docs site" in feedback
+    assert (
+        "T-002: https://canonical.com/juju/docs/ops/stable/howto/\n  (not on a docs site"
+        in feedback
+    )
     assert "/srv/agent/in/reference-pages.txt" in feedback
     nearby = [line.split(": ", 1)[1] for line in feedback.splitlines() if "nearby:" in line]
     # Only pages on the rule's own site, nearest first.
@@ -819,6 +819,81 @@ def test_a_url_on_a_site_with_no_pages_listed_isnt_checked() -> None:
     assert "T-001" not in feedback
     assert f"T-002: {jubilant}invented/" in feedback
     assert run.unconfirmed_urls({"T-001": f"{pebble}reference/"}, [], [], "p") == ""
+
+
+def test_a_url_on_a_host_with_no_docs_site_isnt_checked() -> None:
+    pages = ["https://canonical.com/juju/docs/jubilant/howto/"]
+    current = {
+        "T-001": "https://packaging.python.org/en/latest/specifications/pyproject-toml/#x",
+        "T-002": "https://documentation.ubuntu.com/lxd/latest/",
+    }
+    assert run.unconfirmed_urls(current, pages, pages, "p") == ""
+
+
+def checked_pipeline(monkeypatch: pytest.MonkeyPatch, repo: pathlib.Path) -> run.Pipeline:
+    """A pipeline on REPO whose make targets all fail, with nothing else to check."""
+    pipeline = object.__new__(run.Pipeline)
+    pipeline.repo = repo
+    pipeline.start_sha = "HEAD"
+    (repo / "Makefile").write_text("lint:\n")
+    monkeypatch.setattr(run, "run_bounded", lambda cmd, *_, **__: (2, " ".join(cmd)))
+    monkeypatch.setattr(run, "git", lambda *_: "")
+    monkeypatch.setattr(run, "check_tree", lambda *_: [])
+    monkeypatch.setattr(pipeline, "unconfirmed_urls", lambda: "")
+    return pipeline
+
+
+def test_checks_run_the_docs_checks_if_the_docs_environment_is_there(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    pipeline = checked_pipeline(monkeypatch, tmp_path)
+    assert pipeline.checks() == {"make lint": "make lint"}
+    (tmp_path / "docs" / ".venv").mkdir(parents=True)
+    assert pipeline.checks() == {
+        "make lint": "make lint",
+        "make -C docs spelling": "make -C docs spelling",
+        "make -C docs woke": "make -C docs woke",
+    }
+
+
+def test_checks_report_an_unconfirmed_url(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    pipeline = checked_pipeline(monkeypatch, tmp_path)
+    monkeypatch.setattr(pipeline, "unconfirmed_urls", lambda: "T-001: invented")
+    assert pipeline.checks()["reference URLs"] == "T-001: invented"
+
+
+def test_the_pipeline_confirms_urls_from_the_pages_the_base_and_the_issue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    jubilant = "https://canonical.com/juju/docs/jubilant/"
+    listed = tmp_path / "pages.txt"
+    listed.write_text(f"{jubilant}listed/\n")
+    pipeline = object.__new__(run.Pipeline)
+    pipeline.repo = tmp_path
+    pipeline.base_sha = "base"
+    pipeline.feedback = None
+    pipeline.task = {"issue": 1, "title": "t", "body": f"See {jubilant}issue/.", "comments": []}
+    monkeypatch.setattr(run, "git", lambda *_: "")
+    monkeypatch.setattr(run, "base_rule_urls", lambda _repo, _sha: [f"{jubilant}base/"])
+    names = ("listed", "base", "issue", "invented")
+    monkeypatch.setattr(run, "rule_urls", lambda _repo: {n: f"{jubilant}{n}/" for n in names})
+
+    monkeypatch.delenv("CLA_REFERENCE_PAGES", raising=False)
+    assert pipeline.unconfirmed_urls() == ""
+    monkeypatch.setenv("CLA_REFERENCE_PAGES", str(listed))
+    feedback = pipeline.unconfirmed_urls()
+    assert [n for n in names if f"{n}: {jubilant}{n}/" in feedback] == ["invented"]
+
+
+def test_rules_that_cant_be_listed_are_logged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    failed = subprocess.CompletedProcess([], 1, stdout="", stderr="ImportError: no get_all_rules")
+    monkeypatch.setattr(subprocess, "run", lambda *_, **__: failed)
+    assert run.rule_urls(tmp_path) is None
+    assert "ImportError: no get_all_rules" in capsys.readouterr().err
 
 
 def test_each_failing_check_is_headed_by_its_name(monkeypatch: pytest.MonkeyPatch) -> None:
