@@ -39,10 +39,10 @@ class DeprecatedSeries(Rule):
             return []
         return [
             self.diagnostic(
-                "'series' is deprecated in charm metadata — use 'bases' or 'platforms' instead",
+                "'series' is deprecated in charm metadata — use 'base' or 'platforms' instead",
                 path=series.source,
                 line=series.line,
-                fix_hint="Remove 'series' and use 'bases' or 'platforms'",
+                fix_hint="Remove 'series' and use 'base' or 'platforms'",
             )
         ]
 

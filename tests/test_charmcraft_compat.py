@@ -26,6 +26,7 @@ class TestDeprecatedSeries:
         assert len(diags) == 1
         assert diags[0].severity == Severity.WARNING
         assert diags[0].path == "charmcraft.yaml"
+        assert diags[0].fix_hint == "Remove 'series' and use 'base' or 'platforms'"
 
     def test_no_series(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"name": "test"})
