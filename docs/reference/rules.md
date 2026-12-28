@@ -89,6 +89,7 @@ config file overrides it per rule.
 | [SUPPLYCHAIN-001](#supplychain-001-oci-image-missing-upstream-source) | `oci-image-missing-upstream-source` | Info | oci-image resource declared without an `upstream-source` |
 | [SUPPLYCHAIN-005](#supplychain-005-ops-dependency-unpinned) | `ops-dependency-unpinned` | Warning | ops dependency has no version specifier |
 | [SUPPLYCHAIN-006](#supplychain-006-ops-dependency-exactly-pinned) | `ops-dependency-exactly-pinned` | Info | ops dependency pinned with `==` |
+| [SUPPLYCHAIN-007](#supplychain-007-pyproject-missing-requires-python) | `pyproject-missing-requires-python` | Warning | pyproject.toml packaging manifest has no Python version requirement |
 | [TESTING-001](#testing-001-no-unit-tests) | `no-unit-tests` | Warning | No unit tests found in tests/unit/ or unit_tests/ |
 | [TESTING-003](#testing-003-uses-harness) | `uses-harness` | Warning | Unit tests use the deprecated ops.testing.Harness |
 | [TESTING-004](#testing-004-uses-ops-scenario) | `uses-ops-scenario` | Warning | Tests depend on ops-scenario instead of ops[testing] |
@@ -1273,6 +1274,21 @@ Flag an `ops` dependency with no version specifier.
 **Info** — ops dependency pinned with `==`
 
 Flag an `ops` dependency pinned with `==`.
+
+### SUPPLYCHAIN-007 pyproject-missing-requires-python
+
+**Warning** — pyproject.toml packaging manifest has no Python version requirement
+
+Flag a packaging manifest in `pyproject.toml` with no Python version requirement.
+
+A `[project]` table needs `requires-python`; a Poetry project can declare
+`python` in `[tool.poetry.dependencies]` instead. An empty value is reported,
+but a `requires-python` listed in `dynamic` is not (the build backend provides
+it), and neither is a `pyproject.toml` that only configures tools. Without the
+requirement, tooling cannot catch the charm using a Python feature its bases do
+not ship.
+
+Reference: <https://packaging.python.org/en/latest/specifications/pyproject-toml/#requires-python>
 
 ## TESTING
 

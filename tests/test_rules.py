@@ -222,19 +222,22 @@ class TestDocumentationRules:
 # A documentation host may throttle or hiccup; that is not a broken
 # reference. Only a settled non-2xx answer counts as a failure.
 _TRANSIENT_CODES = frozenset({408, 429, 500, 502, 503, 504})
+# Some sites answer 403 to urllib's default user agent, whatever the page.
+_HEADERS = {"User-Agent": "charmlint-tests"}
 
 
 def _fetch_status(url: str) -> int:
     """Return the HTTP status for *url*, retrying transient answers."""
     for attempt in range(3):
         try:
-            request = urllib.request.Request(url, method="HEAD")  # ruff: ignore[suspicious-url-open-usage]
+            request = urllib.request.Request(url, headers=_HEADERS, method="HEAD")  # ruff: ignore[suspicious-url-open-usage]
             with urllib.request.urlopen(request, timeout=10) as response:  # ruff: ignore[suspicious-url-open-usage]
                 return response.status
         except urllib.error.HTTPError as exc:
             if exc.code == 405:
                 # HEAD not allowed — retry with GET.
-                with urllib.request.urlopen(url, timeout=10) as response:  # ruff: ignore[suspicious-url-open-usage]
+                request = urllib.request.Request(url, headers=_HEADERS)  # ruff: ignore[suspicious-url-open-usage]
+                with urllib.request.urlopen(request, timeout=10) as response:  # ruff: ignore[suspicious-url-open-usage]
                     return response.status
             if exc.code not in _TRANSIENT_CODES or attempt == 2:
                 raise
