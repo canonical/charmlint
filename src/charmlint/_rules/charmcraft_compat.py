@@ -308,18 +308,24 @@ class Entrypoint(Rule):
 
 
 class UnknownTopLevelField(Rule):
-    """Flag unrecognised top-level keys in charmcraft.yaml or metadata.yaml.
+    """Flag top-level keys that don't belong in charmcraft.yaml or metadata.yaml.
 
-    Catches typos like ``sumary`` instead of ``summary`` that would otherwise
-    go silently unnoticed. Only top-level keys are checked; user-defined
-    sub-keys inside ``config.options``, ``actions``, ``requires``, etc. are
-    left alone because their names are charm-specific.
+    Catches three kinds of key:
+
+    * Typos, like ``sumary`` instead of ``summary``.
+    * Keys in the wrong file, like ``platforms`` in ``metadata.yaml``.
+    * Keys that a newer key replaces, like ``min-juju-version`` in
+      ``charmcraft.yaml``, where an ``assumes`` entry is used instead.
+
+    Only top-level keys are checked. The keys inside ``config.options``,
+    ``actions``, ``requires`` and similar are left alone because their names
+    are charm-specific.
     """
 
     category = "CHARMCRAFT"
     number = 4
     name = "unknown-top-level-field"
-    description = "Unrecognised top-level field in charm metadata (possible typo)"
+    description = "Unrecognised, misplaced or replaced top-level field in charm metadata"
     default_severity = models.Severity.WARNING
     reference_url = (
         "https://canonical.com/juju/docs/charmcraft/stable/reference/files/charmcraft-yaml-file/"
