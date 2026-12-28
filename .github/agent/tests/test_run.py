@@ -830,6 +830,18 @@ def test_a_url_on_a_host_with_no_docs_site_isnt_checked() -> None:
     assert run.unconfirmed_urls(current, pages, pages, "p") == ""
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://documentation.ubuntu.com/juju/3.6/reference/hook/",
+        "https://canonical-charmcraft-staging.readthedocs-hosted.com/4/reference/platforms/",
+    ],
+)
+def test_a_url_on_another_copy_of_a_docs_site_is_refused(url: str) -> None:
+    pages = ["https://canonical.com/juju/docs/jubilant/howto/"]
+    assert f"T-001: {url}" in run.unconfirmed_urls({"T-001": url}, pages, pages, "p")
+
+
 def checked_pipeline(monkeypatch: pytest.MonkeyPatch, repo: pathlib.Path) -> run.Pipeline:
     """A pipeline on REPO whose make targets all fail, with nothing else to check."""
     pipeline = object.__new__(run.Pipeline)

@@ -2131,13 +2131,18 @@ def unconfirmed_urls(
     URL. Nor is one on a host with no docs sites, which has no page list: CI
     fetches it. One that's on a docs site's host but not on a docs site is
     checked, since it's most likely the wrong version, such as Ops's /stable/.
+    So is one on another copy of a docs site, such as Charmcraft's staging host,
+    which CI's fetch would accept.
     """
     hosts = {urllib.parse.urlsplit(site).hostname for site, _ in SITES}
     unlisted = [site for site, _ in SITES if not any(page.startswith(site) for page in pages)]
     checked = {
         rule: url
         for rule, url in sorted(current.items())
-        if urllib.parse.urlsplit(url).hostname in hosts
+        if (
+            urllib.parse.urlsplit(url).hostname in hosts
+            or any(re.match(prefix, url) for _, prefix in SITES)
+        )
         and not any(url.startswith(site) for site in unlisted)
     }
     confirmed = {same_page(url) for url in known}
