@@ -33,8 +33,9 @@ Requirements:
   can't open the web, so the runner checks it against the pages the docs
   sites list, and refuses one it can't find there, in another rule, or in
   the issue. It can't check an anchor (`#...`) against the page, so only use
-  one that another rule or the issue gives. If no page covers the problem,
-  leave `reference_url` out.
+  one that another rule or the issue gives. A page on another site is only
+  checked in CI, so only use one you're sure exists. If no page covers the
+  problem, leave `reference_url` out.
 - Report every independent problem, not only the first. Don't swallow errors:
   a file that is present but broken is never reported as missing.
 - Size: the plan's Size section names a neighbouring rule and its size.
@@ -48,7 +49,8 @@ Requirements:
 When you're done, run `make lint`, `make test` and `make rules-doc-check` (where
 the Makefile has them), and `make -C docs spelling` if `docs/.venv` exists, and
 fix anything that fails. The rule's docstring is what the spelling check reads.
-Finish with a short summary of what you did.
+You can't add to its word list, so use another word, or code formatting if it's
+an identifier. Finish with a short summary of what you did.
 
 A corpus of real charms is at `{corpus}` if you want to check behaviour on
 real code while developing.
