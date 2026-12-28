@@ -1319,9 +1319,8 @@ _KNOWN_METADATA_FIELDS: frozenset[str] = _METADATA_ONLY_FIELDS | (
 )
 
 # Keys that a newer key replaces, by the file they're found in, with what to
-# use instead. Each is reported with that fix rather than as misplaced, since
-# moving it to the other file isn't the fix: a charm with `platforms` usually
-# has no metadata.yaml, and nothing reads a metadata.yaml `contact`.
+# use instead. Moving an older key to the other file isn't a fix. For some
+# keys it's invalid; for the rest it's useless.
 _REPLACED_FIELDS: dict[tuple[str, str], str] = {
     ("charmcraft.yaml", "series"): "Remove it; 'base' or 'platforms' sets where the charm runs",
     ("charmcraft.yaml", "min-juju-version"): (
