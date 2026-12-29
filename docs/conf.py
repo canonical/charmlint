@@ -60,6 +60,7 @@ html_context = {
     "mattermost": "",
     "matrix": "https://matrix.to/#/#charmhub-charmdev:ubuntu.com",
     "github_url": "https://github.com/canonical/charmlint",
+    "repo_branch": "main",
     # Feedback and edit/view links require a valid `github_url`.
     "feedback": True,
     # Brand configuration for the leftmost entry in the banner
@@ -153,7 +154,6 @@ if os.environ.get("READTHEDOCS"):
 # A regex list of URLs that are ignored by 'make linkcheck'
 linkcheck_ignore = [
     "http://127.0.0.1:8000",
-    "https://github.com",
     r"https://matrix\.to/.*",
     "https://example.com",
     # SourceForge domains often block linkcheck
@@ -198,6 +198,8 @@ extensions = [
     # [BEYOND SPHINX STACK] The accessible "In this documentation" index on the home page,
     # as in Pebble's docs.
     "sphinx_structured_toc",
+    # [BEYOND SPHINX STACK] Enables the link checker to ignore a baseline of assumed-good links.
+    "sphinx_linkcheck_diff",
 ]
 
 # Excludes files or directories from processing
