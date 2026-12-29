@@ -344,6 +344,7 @@ class TestConfigDefaultTypeMismatch:
             ("int", 80.5, "a float"),
             ("int", True, "a boolean"),
             ("integer", "8080", "a string"),
+            ("integer", 80.5, "a float"),
             ("integer", True, "a boolean"),
             ("float", "0.5", "a string"),
             ("float", False, "a boolean"),
