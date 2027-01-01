@@ -78,7 +78,7 @@ jobs:
       start_sha: ${{ steps.trigger.outputs.start_sha }}
       attempt: ${{ steps.trigger.outputs.attempt }}
     steps:
-      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c  # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -125,7 +125,7 @@ jobs:
       group: agent-issue-${{ needs.triage.outputs.issue }}
       cancel-in-progress: false
     steps:
-      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c  # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -429,7 +429,7 @@ jobs:
     environment: agent-publish
     permissions: {}
     steps:
-      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c  # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
