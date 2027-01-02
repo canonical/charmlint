@@ -236,6 +236,20 @@ class TestLintMultiCharm:
             if diagnostic.path is not None:
                 assert diagnostic.path.startswith("charms/")
 
+    def test_bundle_at_the_root_lints_the_charms_below_it(self, tmp_path: pathlib.Path):
+        # kfp-operators and the other Kubeflow repositories: a bundle at the
+        # root, the charms under charms/. The bundle's charmcraft.yaml lacks
+        # the fields a charm needs, so linting it as a charm would report
+        # findings without a charms/ prefix.
+        repo = self._repo(tmp_path)
+        write_charmcraft_yaml(repo, {"type": "bundle"})
+        report = lint(repo)
+        assert "FATAL" not in {d.rule_id for d in report}
+        paths = {d.path for d in report}
+        assert all(p is not None and p.startswith("charms/") for p in paths)
+        assert any(p.startswith("charms/alpha/") for p in paths)
+        assert any(p.startswith("charms/beta/") for p in paths)
+
     def test_single_charm_paths_are_left_charm_relative(self, tmp_charm: pathlib.Path):
         # The common case must be untouched: no prefix when the path the
         # user gave is itself the charm.
