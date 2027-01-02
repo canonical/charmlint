@@ -177,6 +177,10 @@ def _build(node: yaml.Node, loader: Any, source: str, line: int | None) -> model
         return models.Yaml(
             value=loader.construct_object(node, deep=True), source=source, line=line
         )
+    # Expand ``<<: *anchor`` merge keys in place, as PyYAML's own
+    # constructor does before building a mapping: the merged entries come
+    # first, so the mapping's own keys override them.
+    loader.flatten_mapping(node)
     children: dict[Any, models.Yaml] = {}
     for key_node, value_node in node.value:
         key = loader.construct_object(key_node, deep=True)
