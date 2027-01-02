@@ -1484,7 +1484,7 @@ def loose_words(pattern: str) -> list[str]:
     """
     if "|" in pattern:
         return []
-    literal = re.sub(r"\w*\[(?:\\.|[^\]])*\]\w*|\\.|\(\?[^)]*\)", " ", pattern)
+    literal = re.sub(r"\w*\[(?:\\.|[^\]\\])*\]\w*|\\.|\(\?[^)]*\)", " ", pattern)
     return sorted(set(re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", literal)))
 
 
