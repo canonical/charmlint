@@ -26,6 +26,15 @@ class TestCLI:
         exit_code = main([str(tmp_path)])
         assert exit_code == 1
 
+    def test_charmcraft_yaml_that_is_not_utf8(
+        self, tmp_charm: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ):
+        (tmp_charm / "charmcraft.yaml").write_bytes(b"name: test\nsummary: caf\xe9\n")
+        assert main([str(tmp_charm)]) == 1
+        out = capsys.readouterr().out
+        assert "charmcraft.yaml FATAL" in out
+        assert "UTF-8" in out
+
     def test_bad_charm_returns_error(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(tmp_charm, {"display-name": "X"})
         exit_code = main([str(tmp_charm)])

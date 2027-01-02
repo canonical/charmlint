@@ -12,6 +12,7 @@ import pathlib
 from typing import Any
 
 import yaml
+import yaml.reader
 
 from . import _models as models
 
@@ -35,6 +36,11 @@ class FileLoadError(Exception):
         self.reason = reason
 
 
+def not_utf8(exc: UnicodeDecodeError) -> str:
+    """Say where the bytes that aren't UTF-8 start, as a line number."""
+    return f"not UTF-8 (line {exc.object[: exc.start].count(b'\n') + 1})"
+
+
 def load(path: pathlib.Path) -> models.Yaml:
     """Load a YAML file into a :class:`~charmlint._models.Yaml` tree.
 
@@ -51,13 +57,32 @@ def load(path: pathlib.Path) -> models.Yaml:
     if not path.exists():
         return models.Yaml.absent(source)
     try:
-        with path.open() as f:
-            loader = _SafeLoader(f)
-            try:
-                node = loader.get_single_node()
-                root = None if node is None else _build(node, loader, source, line=None)
-            finally:
-                loader.dispose()
+        data = path.read_bytes()
+        # Decoded as UTF-8 here rather than by PyYAML, which would also accept
+        # UTF-16: charmcraft reads these files as text, so a file that isn't
+        # UTF-8 doesn't build. PyYAML drops a leading byte order mark itself.
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise FileLoadError(path, f"could not read: {not_utf8(exc)}") from exc
+        loader = _SafeLoader(text)
+        try:
+            node = loader.get_single_node()
+            root = None if node is None else _build(node, loader, source, line=None)
+        finally:
+            loader.dispose()
+    except yaml.reader.ReaderError as exc:
+        # A character YAML doesn't allow, such as a control character. The
+        # loaders word this differently, and libyaml's position counts bytes
+        # where the pure-Python loader's counts characters, so the line comes
+        # from the first occurrence of the character instead: the reader stops
+        # at the first one.
+        character = chr(exc.character)
+        line = text[: text.index(character)].count("\n") + 1
+        raise FileLoadError(
+            path,
+            f"could not read: character U+{exc.character:04X} isn't allowed in YAML (line {line})",
+        ) from exc
     except yaml.YAMLError as exc:
         raise FileLoadError(path, str(exc)) from exc
     except OSError as exc:
