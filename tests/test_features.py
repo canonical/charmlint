@@ -44,16 +44,76 @@ class TestNoAssumesJujuVersion:
         write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju >= 3.6"]})
         assert not _hits(tmp_charm)
 
-    def test_mapping_form_suppresses(self, tmp_charm: pathlib.Path):
-        write_charmcraft_yaml(
-            tmp_charm,
-            {"name": "x", "assumes": [{"juju": ">= 3.6"}, "k8s-api"]},
-        )
+    def test_upper_bound_only_flagged(self, tmp_charm: pathlib.Path):
+        # `juju < 4` caps the version; it says nothing about the oldest
+        # controller the charm can run on.
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju < 4"]})
+        assert len(_hits(tmp_charm)) == 1
+
+    def test_upper_and_lower_bound_suppresses(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju >= 3.6", "juju < 4"]})
         assert not _hits(tmp_charm)
 
-    def test_upper_bound_only_suppresses(self, tmp_charm: pathlib.Path):
-        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju < 4"]})
+    @pytest.mark.parametrize(
+        "version", ["3", "3.6.1", "3.6-beta", "3.6-beta1", "3.6-beta1.2", "3.6.1.4"]
+    )
+    def test_version_forms_juju_accepts_suppress(self, tmp_charm: pathlib.Path, version: str):
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": [f"juju >= {version}"]})
         assert not _hits(tmp_charm)
+
+    def test_string_form_without_spaces_suppresses(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju>=3.6"]})
+        assert not _hits(tmp_charm)
+
+    def test_surrounding_whitespace_suppresses(self, tmp_charm: pathlib.Path):
+        # Juju trims the entry before parsing it.
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": [" juju >= 3.6 "]})
+        assert not _hits(tmp_charm)
+
+    def test_other_feature_minimum_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["k8s-api >= 1.19"]})
+        assert len(_hits(tmp_charm)) == 1
+
+    @pytest.mark.parametrize("version", [">= 3.6", ">=3.6", "< 4"])
+    def test_mapping_form_flagged(self, tmp_charm: pathlib.Path, version: str):
+        # Juju reads any mapping in `assumes` as an `any-of` or `all-of`
+        # group, so `{juju: ">= 3.6"}` is not a version constraint.
+        write_charmcraft_yaml(
+            tmp_charm,
+            {"name": "x", "assumes": [{"juju": version}, "k8s-api"]},
+        )
+        assert len(_hits(tmp_charm)) == 1
+
+    def test_mapping_form_in_group_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(
+            tmp_charm,
+            {"name": "x", "assumes": [{"any-of": [{"juju": ">= 3.6"}, "k8s-api"]}]},
+        )
+        assert len(_hits(tmp_charm)) == 1
+
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            "juju > 3.6",
+            "juju == 3.6",
+            "juju = 3.6",
+            "JUJU >= 3.6",
+            "juju >= latest",
+            "juju >= 3.x",
+            "juju >= \u0663.\u0666",
+            "juju\u00a0>= 3.6",
+        ],
+    )
+    def test_expression_juju_rejects_flagged(self, tmp_charm: pathlib.Path, expression: str):
+        # Juju's assumes parser only accepts a lowercase feature name with
+        # `>=` or `<` and a numeric version in ASCII digits, so none of
+        # these sets a minimum version.
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": [expression]})
+        assert len(_hits(tmp_charm)) == 1
+
+    def test_operator_without_version_flagged(self, tmp_charm: pathlib.Path):
+        write_charmcraft_yaml(tmp_charm, {"name": "x", "assumes": ["juju >="]})
+        assert len(_hits(tmp_charm)) == 1
 
     def test_any_of_group_suppresses(self, tmp_charm: pathlib.Path):
         write_charmcraft_yaml(
