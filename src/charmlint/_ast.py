@@ -229,6 +229,37 @@ def keyword(call: ast.Call, name: str) -> ast.expr | None:
     return None
 
 
+# Method names that emit a log record on a standard-library logger.
+_LOG_METHODS = frozenset({
+    "debug",
+    "info",
+    "warning",
+    "warn",
+    "error",
+    "critical",
+    "fatal",
+    "exception",
+    "log",
+})
+
+# Receiver names that, by convention, hold a logger. Compared after
+# lower-casing and stripping underscores, so ``LOGGER`` and ``_logger`` match.
+_LOGGER_NAMES = frozenset({"logger", "log", "logging"})
+
+
+def is_logging_call(call: ast.Call) -> bool:
+    """Whether *call* is a level method on a receiver named like a logger.
+
+    Matches ``logger.info(...)``, ``self._logger.warning(...)`` and
+    ``logging.error(...)``; a call on an inline ``logging.getLogger(...)``
+    isn't matched, since its receiver has no name.
+    """
+    if not isinstance(call.func, ast.Attribute) or call.func.attr not in _LOG_METHODS:
+        return False
+    name = receiver(call)
+    return name is not None and name.replace("_", "").lower() in _LOGGER_NAMES
+
+
 # --- Observers -------------------------------------------------------------
 
 # ``framework.observe`` is reached as ``self.framework.observe`` and as a bare
@@ -350,11 +381,8 @@ def _handler_name(expr: ast.expr) -> str | None:
 
 # --- Statements ------------------------------------------------------------
 
-# Bodies that hold a statement list. ``orelse`` covers else on if/for/while
-# and ``finalbody`` the finally clause; except handlers are reached
-# separately, since they hang off ``handlers`` rather than an attribute of
-# statements.
-_BODY_FIELDS = ("body", "orelse", "finalbody")
+_SCOPE_STATEMENTS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_LOOPS = (ast.For, ast.AsyncFor, ast.While)
 
 
 def walk_statements(
@@ -362,38 +390,103 @@ def walk_statements(
 ) -> Iterator[tuple[ast.stmt, ast.stmt | None]]:
     """Yield each statement in *body*, recursively, with what runs next.
 
-    The continuation is the statement that executes after this one when it
-    completes normally, or ``None`` when nothing does — the answer to "is
-    this ``event.defer()`` followed by a ``return``?", which ``ast.walk``
-    cannot give because it discards ordering.
+    The continuation is the statement that executes after this one, or
+    ``None`` when nothing does — the answer to "is this ``event.defer()``
+    followed by a ``return``?", which ``ast.walk`` cannot give because it
+    discards ordering.
 
     *after* is the continuation for the last statement of *body*: at the end
     of an ``if`` branch, control resumes after the whole ``if``.
 
-    Two deliberate approximations, both favouring false negatives over false
-    positives: a loop body's last statement is reported as having nothing
-    after it rather than looping back, and a ``finally`` block is walked as
-    if it were reached normally. A nested function or class body gets a
+    Within a ``try``, the last statement of the body continues into the
+    ``else`` clause, and the last statement of the body, the handlers and the
+    ``else`` continues into the ``finally`` clause, when there is one. A
+    ``break`` continues after its loop, skipping the loop's ``else``, and a
+    ``continue`` has ``None``. Each ``case`` of a ``match`` resumes after the
+    whole ``match``.
+
+    Approximations: a loop body's last statement continues into whatever
+    runs once the loop finishes (its ``else``, or the statement after it)
+    rather than looping back, or ``None`` if the loop is a ``while True``. A
+    ``finally`` clause is walked as if it were reached normally, so its last
+    statement continues after the whole ``try`` even if only a ``return``
+    enters it. A ``break`` or ``continue`` inside a ``try`` doesn't pass
+    through its ``finally`` clause. A nested function or class body gets a
     ``None`` continuation, because its statements do not run here at all.
+
+    The walk keeps its own stack rather than recursing, so deep nesting —
+    a long ``elif`` chain is nested ``orelse`` blocks — can't hit Python's
+    recursion limit.
     """
-    for index, statement in enumerate(body):
-        # The last statement of this body is followed by whatever follows the
-        # block that contains it.
-        following = body[index + 1] if index + 1 < len(body) else after
+    # Each frame is the rest of one block, plus the continuation of a
+    # ``break`` within it (``None`` outside any loop).
+    stack: list[tuple[Iterator[tuple[ast.stmt, ast.stmt | None]], ast.stmt | None]] = [
+        (_with_continuations(body, after), None)
+    ]
+    while stack:
+        block, loop_exit = stack[-1]
+        pair = next(block, None)
+        if pair is None:
+            stack.pop()
+            continue
+        statement, following = pair
+        if isinstance(statement, ast.Break):
+            following = loop_exit
+        elif isinstance(statement, ast.Continue):
+            following = None
         yield statement, following
-        nested = (
-            None
-            if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
-            else following
-        )
-        for field in _BODY_FIELDS:
-            inner = getattr(statement, field, None)
-            # On a lambda or a conditional expression, ``body`` is a single
-            # expression node rather than a statement list.
-            if isinstance(inner, list):
-                yield from walk_statements(inner, nested)
-        for handler in getattr(statement, "handlers", []):
-            yield from walk_statements(handler.body, nested)
+        inner = list(_inner_blocks(statement, following, loop_exit))
+        # Push in reverse so the blocks are walked in source order.
+        for inner_body, inner_after, inner_exit in reversed(inner):
+            stack.append((_with_continuations(inner_body, inner_after), inner_exit))
+
+
+def _with_continuations(
+    body: Sequence[ast.stmt], after: ast.stmt | None
+) -> Iterator[tuple[ast.stmt, ast.stmt | None]]:
+    """Pair each statement of *body* with the next one, and the last with *after*."""
+    for index, statement in enumerate(body):
+        yield statement, body[index + 1] if index + 1 < len(body) else after
+
+
+def _first(body: Sequence[ast.stmt], otherwise: ast.stmt | None) -> ast.stmt | None:
+    return body[0] if body else otherwise
+
+
+def _inner_blocks(
+    statement: ast.stmt, following: ast.stmt | None, loop_exit: ast.stmt | None
+) -> Iterator[tuple[list[ast.stmt], ast.stmt | None, ast.stmt | None]]:
+    """Yield ``(body, after, loop_exit)`` for each block nested in *statement*."""
+    if isinstance(statement, _SCOPE_STATEMENTS):
+        yield statement.body, None, None
+    elif isinstance(statement, _LOOPS):
+        after_loop = _first(statement.orelse, following)
+        yield statement.body, None if _is_endless(statement) else after_loop, following
+        yield statement.orelse, following, loop_exit
+    elif isinstance(statement, ast.Try | ast.TryStar):
+        after_all = _first(statement.finalbody, following)
+        yield statement.body, _first(statement.orelse, after_all), loop_exit
+        for handler in statement.handlers:
+            yield handler.body, after_all, loop_exit
+        yield statement.orelse, after_all, loop_exit
+        yield statement.finalbody, following, loop_exit
+    elif isinstance(statement, ast.Match):
+        for case in statement.cases:
+            yield case.body, following, loop_exit
+    elif isinstance(statement, ast.If):
+        yield statement.body, following, loop_exit
+        yield statement.orelse, following, loop_exit
+    elif isinstance(statement, ast.With | ast.AsyncWith):
+        yield statement.body, following, loop_exit
+
+
+def _is_endless(loop: ast.stmt) -> bool:
+    """Whether *loop* is ``while True`` or similar, which only a jump can leave."""
+    return (
+        isinstance(loop, ast.While)
+        and isinstance(loop.test, ast.Constant)
+        and bool(loop.test.value)
+    )
 
 
 def is_terminal(statement: ast.stmt | None) -> bool:
