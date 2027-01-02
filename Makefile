@@ -42,7 +42,7 @@ rules-doc-check:  ## Fail if docs/reference/rules.md is out of date
 	uv run python tools/generate_rules_doc.py --check
 
 corpus:  ## Run every rule over the hyrum charm cache and write the findings as JSON lines
-	uv run --no-project --python 3.14 --with pyyaml python -I tools/corpus_run.py \
+	uv run --no-project --python 3.14 --with pyyaml --with 'python-hcl2>=8.2,<9' python -I tools/corpus_run.py \
 		--checkout $(CORPUS_CHECKOUT) --out $(CORPUS_OUT) $(CORPUS_ARGS)
 
 docs: rules-doc  ## Regenerate docs/reference/rules.md, then build the documentation site

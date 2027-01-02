@@ -43,13 +43,14 @@ Label a finding by whether the reason for the rule holds in that charm, not by w
 
 - Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/); PR-title types enforced by `.github/workflows/validate-pr-title.yaml` (see [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests) for the list).
 - Rule IDs follow `CATEGORY-###` (`SECURITY-001`, `METADATA-003`) — see [docs/reference/id-scheme.md](docs/reference/id-scheme.md) for the category catalogue.
-- Runtime dependencies are kept minimal (PyYAML only); the `_pypi_attest.py` helper is stdlib-only by design.
+- Runtime dependencies are kept minimal (PyYAML, and `python-hcl2` in the optional `terraform` extra); the `_pypi_attest.py` helper is stdlib-only by design.
 
 ## Writing a rule
 
 - Cover every way charms write the problem. Before writing the matcher, search the hyrum cache for the problem and its variants: a keyword argument as well as a dict key, the `ops` enum as well as the string, a constructor such as `CheckDict(...)` as well as a literal. `_ast.call_target()` and `_ast.Imports` already resolve calls through imports and aliases, and `_ast.keyword()` finds a keyword argument. Only leave a variant for later if it needs a change outside the rule modules, `_ast.py`, `_yaml.py` and `_toml.py`, or another issue covers it. Say which in the PR.
 - Find the existing rule closest in shape and keep the new rule about its size, using its code and tests as the measure. Write a positive and a negative test for each case the docstring names, not one per spelling of it.
 - Report a finding on the line a suppression comment for it would go on. For YAML, that is the `line` of the most specific node at fault, such as the list element that is wrong rather than the key that holds the list. `_yaml.load()` already records it.
+- A rule that checks a charm's Terraform modules goes in the `TERRAFORM` category and reads `context.terraform_modules`, which is only filled in when a rule in that category is enabled. Report a finding with the block's or value's `source` and `line`. Use `module.is_charm_module` to tell a module for one charm from a product module, and leave out anything that tflint's `terraform` ruleset already checks.
 
 ### Module layout
 

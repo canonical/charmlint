@@ -1,4 +1,4 @@
-"""Ruff-style suppression comments, applied to a charm's YAML and Python files.
+"""Ruff-style suppression comments, applied to a charm's YAML, Python and Terraform files.
 
 charmlint borrows ruff's directive syntax, but only where ruff's shape
 is a design rather than an inheritance: ruff carries ``# noqa`` for
@@ -37,8 +37,11 @@ Diagnostics are line-anchored only when a rule records a line;
 everything else anchors to the file, so it can still be silenced with a
 file-level directive.
 
+In a Terraform file, ``//`` starts a comment as well as ``#``. A
+``/* */`` comment is not recognised, because it can span lines.
+
 Like every comment-based linter directive, this is a line scan rather
-than a full YAML or Python parse: a ``#`` is treated as starting a
+than a full YAML, Python or HCL parse: a ``#`` is treated as starting a
 comment only when it is at the start of the line or preceded by
 whitespace, matching YAML's own comment rule. A ``#`` embedded inside a
 quoted string can still be misread, exactly as ruff's own tokeniser has
@@ -61,6 +64,10 @@ _IGNORE_RE = re.compile(r"(?:^|\s)#\s*charmlint:\s*ignore(?:\[(?P<codes>[^\]]*)\
 # The legacy bare form, YAML-only: line-level, like the trailing
 # ``ignore`` it predates.
 _LEGACY_INLINE_RE = re.compile(r"(?:^|\s)#\s*noqa(?::(?P<codes>[^#]*))?", re.IGNORECASE)
+
+# HCL's other line comment. The same rule applies to it as to ``#``: it starts a
+# comment at the start of the line or after whitespace.
+_SLASH_COMMENT_RE = re.compile(r"(^|\s)//")
 
 # In a legacy bare directive the codes are not delimited, so anything
 # that does not look like one is dropped and a trailing free-text reason
@@ -124,11 +131,12 @@ class FileNoqa:
         return False
 
 
-def parse(text: str, *, legacy_noqa: bool = True) -> FileNoqa:
+def parse(text: str, *, legacy_noqa: bool = True, slash_comments: bool = False) -> FileNoqa:
     """Parse all suppression directives out of *text*.
 
     *legacy_noqa* enables the bare ``# noqa`` forms, which are for YAML:
-    in a Python file those comments are ruff's, not ours.
+    in a Python file those comments are ruff's, not ours. *slash_comments*
+    treats ``//`` as starting a comment too, which is for Terraform.
     """
     file_level: list[_Directive] = []
     by_line: dict[int, list[_Directive]] = {}
@@ -136,6 +144,8 @@ def parse(text: str, *, legacy_noqa: bool = True) -> FileNoqa:
     pending: list[_Directive] = []
 
     for lineno, line in enumerate(text.splitlines(), start=1):
+        if slash_comments:
+            line = _SLASH_COMMENT_RE.sub(r"\1#", line)
         _scan(line, lineno, legacy_noqa, file_level, by_line, pending)
         # A code line takes the pending directives even when it carries a
         # trailing directive of its own.
