@@ -201,6 +201,30 @@ class TestLintFiltering:
         assert "No charmcraft.yaml" not in diag.message
         assert "Could not load charmcraft.yaml" in diag.message
 
+    def test_every_diagnostic_path_is_charm_relative(self, tmp_charm: pathlib.Path):
+        # Every output format prints a diagnostic's path as the rule reported
+        # it, and a multi-charm run prefixes it with the charm's directory,
+        # so a rule must not build one from an absolute filesystem path.
+        make_full_charm(tmp_charm)
+        write_charm_source(
+            tmp_charm,
+            "def a(self, event):\n    event.defer()\n    self.more()\n\n"
+            "def b(self, event):\n    event.defer()\n    raise RuntimeError\n",
+            filename="handlers.py",
+        )
+        lib_dir = tmp_charm / "lib" / "charms" / "hydra" / "v0"
+        lib_dir.mkdir(parents=True)
+        (lib_dir / "oauth.py").write_text('"""stub"""\n')
+        diagnostics = list(lint(tmp_charm))
+        # Make sure rules that report on Python files and on vendored
+        # libraries are among those checked.
+        assert {"CORRECTNESS-001", "CORRECTNESS-002", "LIBRARY-001"} <= {
+            d.rule_id for d in diagnostics
+        }
+        for diagnostic in diagnostics:
+            if diagnostic.path is not None:
+                assert not pathlib.PurePosixPath(diagnostic.path).is_absolute(), diagnostic
+
 
 class TestLintMultiCharm:
     """Linting a repository that holds several charms.
