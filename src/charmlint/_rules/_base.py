@@ -62,6 +62,9 @@ class Rule(abc.ABC):
     description: str
     default_severity: models.Severity
     reference_url: str | None = None
+    # Whether the rule needs the network. One that does only runs when the
+    # user turns the network on, and only such a rule can use ``context.links``.
+    needs_network: bool = False
 
     @property
     @abc.abstractmethod

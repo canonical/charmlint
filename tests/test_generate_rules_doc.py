@@ -7,6 +7,8 @@ import pathlib
 
 import pytest
 
+from charmlint._rules import get_all_rules
+
 _SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "tools" / "generate_rules_doc.py"
 _spec = importlib.util.spec_from_file_location("generate_rules_doc", _SCRIPT)
 assert _spec is not None and _spec.loader is not None
@@ -55,3 +57,14 @@ def test_markdown(text: str, expected: str):
 )
 def test_description(text: str, expected: str):
     assert generate_rules_doc.description(text) == expected
+
+
+@pytest.mark.parametrize("needs_network", [True, False])
+def test_entry_says_when_a_rule_needs_the_network(
+    monkeypatch: pytest.MonkeyPatch, needs_network: bool
+):
+    rule = get_all_rules()["METADATA-001"]
+    monkeypatch.setattr(rule, "needs_network", needs_network)
+    assert (
+        "only runs when the network is turned on" in generate_rules_doc.entry(rule)
+    ) is needs_network

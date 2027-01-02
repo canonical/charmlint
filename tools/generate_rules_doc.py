@@ -72,6 +72,11 @@ Severity is what the rule reports *by default*; `per-rule-severity` in the
 config file overrides it per rule.
 """
 
+_NEEDS_NETWORK = (
+    "This rule needs the network, so it only runs when the network is turned on. "
+    "See [Rules that need the network](configuration.md#rules-that-need-the-network)."
+)
+
 _SEVERITY_LABELS = {
     Severity.ERROR: "Error",
     Severity.WARNING: "Warning",
@@ -208,6 +213,8 @@ def entry(rule: Rule) -> str:
     body = explanation(rule)
     if body:
         lines.extend([body, ""])
+    if rule.needs_network:
+        lines.extend([_NEEDS_NETWORK, ""])
     if rule.reference_url:
         lines.extend([f"Reference: <{rule.reference_url}>", ""])
     return "\n".join(lines)

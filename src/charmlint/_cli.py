@@ -175,6 +175,16 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--network",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Run the rules that need the network, such as ones that follow links. "
+            "They're off by default. --no-network turns them off if the config "
+            "file turns them on."
+        ),
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help=(
@@ -248,6 +258,8 @@ def main(argv: list[str] | None = None) -> int:
     config.ignore.extend(cli_ignore)
     if args.min_severity:
         config.min_severity = models.Severity(args.min_severity)
+    if args.network is not None:
+        config.network = args.network
 
     unknown = sorted({
         token for token in (*config.select, *config.ignore) if not _selectors.resolve(token)
@@ -298,6 +310,14 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 # Empty-state message goes to stderr; exit code stays zero.
                 print(summary, file=sys.stderr)
+
+    # To stderr, so that it's seen with every format without changing the output.
+    if report.skipped_network and not args.quiet:
+        print(
+            f"Skipped {', '.join(report.skipped_network)}: use --network to run "
+            "the rules that need the network.",
+            file=sys.stderr,
+        )
 
     # Exit codes.
     if report.error_count > 0:

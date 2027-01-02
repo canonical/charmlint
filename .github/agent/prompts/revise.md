@@ -22,8 +22,9 @@ The same limits apply as when the change was written:
   files of its own. Do not touch `pyproject.toml`, `uv.lock`, `.github/`, or any
   other file, and don't delete any. Do not add dependencies.
 - Rule code only parses charm files. Never import, execute or fetch anything
-  from a charm, and no `eval`, `exec`, `subprocess`, `importlib` or network
-  access.
+  from a charm, and no `eval`, `exec`, `subprocess` or `importlib`. The only
+  network access is through `context.links` or the `_pypi_attest.py`
+  helper, in a rule with `needs_network = True`.
 
 A corpus of about 650 real charms is at `{corpus}`; the runner reruns the
 rule over it after you, so check any change to what the rule matches

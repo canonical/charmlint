@@ -38,6 +38,21 @@ On the command line, `--select` sets the rules to run, and the configuration's `
 
 `--ignore` adds to `ignore`. `--select` and `--ignore` together follow the configuration's rule that the more specific spelling wins. For example, `--select SECURITY --ignore SECURITY-001` runs every security rule except SECURITY-001. A command line that selects and ignores the same rule, such as `--select SECURITY-001 --ignore SECURITY-001`, is an error, as it is in the config file. This is how ruff behaves.
 
+## Rules that need the network
+
+Some rules need the network, for example to follow a link. They're off by default. To run them, use `--network`, or set `network` in the config:
+
+```toml
+[tool.charmlint]
+network = true
+```
+
+`--no-network` turns them off again for one run. Use it to lint a charm you don't trust, because the charm's own config can turn the network on, and these rules request URLs that the charm chooses.
+
+When the network is off, charmlint lists the rules that it skipped. With `--format json`, they're also in `skipped`. `--select` doesn't turn the network on.
+
+The result can change from one run to the next, because it depends on other sites. If a site doesn't answer, or asks charmlint to wait, charmlint tries again and then reports nothing for that link.
+
 ## Suppressing findings inline
 
 Individual findings can be silenced from within a charm's YAML and Python files, with ruff-style suppression comments. Codes inside a directive are the same three spellings as `select` and `ignore` accept: rule ID, rule name, or category.

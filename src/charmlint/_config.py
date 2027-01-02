@@ -12,6 +12,8 @@ Keys under ``[tool.charmlint]``:
 - ``ignore`` / ``extend-ignore``: rules to skip
 - ``per-rule-severity``: per-rule severity overrides (e.g.
   ``"SECURITY-001" = "error"``)
+- ``network``: whether to run the rules that need the network (default:
+  ``false``)
 
 Everywhere a rule is named — ``select``, ``ignore``, and the keys of
 ``per-rule-severity`` — it may be spelled as a rule ID
@@ -52,6 +54,7 @@ class LintConfig:
     select: list[str] = dataclasses.field(default_factory=list)
     ignore: list[str] = dataclasses.field(default_factory=list)
     min_severity: models.Severity | None = None
+    network: bool = False
     source_path: pathlib.Path | None = None
 
     @classmethod
@@ -77,6 +80,8 @@ class LintConfig:
             select=select,
             ignore=ignore,
             min_severity=min_severity,
+            # Only a real ``true``, so that ``network = "false"`` doesn't turn it on.
+            network=data.get("network") is True,
         )
 
 

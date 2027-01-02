@@ -6,7 +6,10 @@ import dataclasses
 import enum
 import pathlib
 from collections.abc import Iterable, Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from . import _network
 
 
 @dataclasses.dataclass(frozen=True)
@@ -265,6 +268,15 @@ class CharmContext:
     readme_content: str = ""
     has_tests_unit: bool = False
     has_tests_integration: bool = False
+    # Set only for a rule with ``needs_network``. Use it through ``links``.
+    link_checker: "_network.LinkChecker | None" = None
+
+    @property
+    def links(self) -> "_network.LinkChecker":
+        """Follows links, for a rule with ``needs_network`` set."""
+        if self.link_checker is None:
+            raise RuntimeError("Only a rule with needs_network set can use the network.")
+        return self.link_checker
 
     def modules(self, *scopes: Scope) -> Iterator[Module]:
         """Yield the parsed modules, restricted to *scopes*.
@@ -294,13 +306,18 @@ class LintReport:
     by_severity: dict[Severity, list[Diagnostic]] = dataclasses.field(
         default_factory=lambda: {s: [] for s in Severity}
     )
+    # The IDs of the enabled rules that didn't run because the network is off.
+    skipped_network: list[str] = dataclasses.field(default_factory=list)
 
     @classmethod
     def from_diagnostics(
-        cls, charm_dir: pathlib.Path, diagnostics: list[Diagnostic]
+        cls,
+        charm_dir: pathlib.Path,
+        diagnostics: list[Diagnostic],
+        skipped_network: list[str] | None = None,
     ) -> "LintReport":
         """Build a report from a flat list of diagnostics."""
-        report = cls(charm_dir=charm_dir)
+        report = cls(charm_dir=charm_dir, skipped_network=skipped_network or [])
         for d in diagnostics:
             report.by_severity[d.severity].append(d)
         return report
@@ -337,4 +354,5 @@ class LintReport:
             "warnings": self.warning_count,
             "info": self.info_count,
             "diagnostics": [d.to_dict() for d in self],
+            "skipped": [{"rule_id": r, "reason": "network"} for r in self.skipped_network],
         }
