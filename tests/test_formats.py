@@ -185,7 +185,7 @@ class TestSarif:
     def test_output_matches_the_sarif_schema(self, log: dict, tmp_path: pathlib.Path):
         sarif = tmp_path / "charmlint.sarif"
         sarif.write_text(json.dumps(log))
-        result = subprocess.run(  # ruff: ignore[S603]
+        result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
             [
                 sys.executable,
                 "-m",
