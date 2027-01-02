@@ -4,6 +4,7 @@ configurators
 Cookiecutter
 craftctl
 [Dd]eduplicated
+Dependabot
 hardcoded
 hyrum
 iterable
@@ -13,6 +14,8 @@ mixin
 [Mm]onorepo
 pyright
 reimplementation
+ruleset
+Sigstore
 snapcraftctl
 subprocess
 systemd
